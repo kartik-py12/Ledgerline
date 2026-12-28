@@ -8,7 +8,7 @@ One Gradle build for the Kotlin side (`:shared`, `:ui`, `:desktopPreview`, `:hub
 ```bash
 # Anywhere with JDK 17+ (tested with JDK 21) and Maven Central. No Android SDK needed.
 ./gradlew :shared:desktopTest :ui:desktopTest :hubclient:test :desktopPreview:renderScreens
-#   -> unit tests on the JVM, and docs/screenshots/<id>.png for every PreviewCatalog screen
+#   -> unit tests on the JVM, and docs/screenshots/phone/<id>.png for every PreviewCatalog screen
 
 # Here (no Google Maven), after scripts/make-local-sdk.sh: everything that runs without the Android SDK
 ./gradlew -Pledgerline.android=false --max-workers=2 :shared:desktopTest :ui:desktopTest :hubclient:test \
@@ -176,7 +176,7 @@ the build here).
 * **jvm**: JDK 21, Gradle cache, the local `android.jar` (`scripts/make-local-sdk.sh`, cached), then
   `-Pledgerline.android=false :shared:desktopTest :ui:desktopTest :hubclient:test :appCheck:test
   :androidCheck:compileKotlin :wearPreview:test :wearPreview:androidFrameworkCheck
-  :desktopPreview:renderScreens :wearPreview:renderWatchScreens`; uploads `docs/screenshots/*.png`,
+  :desktopPreview:renderScreens :wearPreview:renderWatchScreens`; uploads `docs/screenshots/phone/*.png`,
   `docs/screenshots/watch/*.png` and test reports.
 * **android**: JDK 21, `android-actions/setup-android`, installs `platforms;android-37` and
   build-tools 36.0.0, then `-Pledgerline.android=true :androidApp:assembleDebug :wear:assembleDebug
