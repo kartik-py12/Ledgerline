@@ -63,4 +63,5 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.wear.compose.ui.tooling)
     testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
