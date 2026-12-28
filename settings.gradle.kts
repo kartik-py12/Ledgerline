@@ -86,6 +86,16 @@ include(":shared")
 include(":ui")
 include(":desktopPreview")
 
+// Local compile check for framework-only Android code (tools/android-check, docs/BUILD.md). Needs the
+// android.jar from scripts/make-local-sdk.sh; never used when real Android modules are ON.
+val localAndroidJar = providers.gradleProperty("ledgerline.localAndroidJar").orNull
+    ?: file("build-local-sdk/platforms/android-37/android.jar").takeIf { it.isFile }?.absolutePath
+if (!androidEnabled && localAndroidJar != null) {
+    include(":androidCheck")
+    project(":androidCheck").projectDir = file("tools/android-check")
+    gradle.beforeProject { extensions.extraProperties.set("ledgerline.localAndroidJar", localAndroidJar) }
+}
+
 if (androidEnabled) {
     include(":capture")
     include(":androidApp")

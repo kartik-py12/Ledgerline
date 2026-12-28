@@ -11,3 +11,4 @@ dist/
 tools/androidx-shim/*/src/
 tools/androidx-shim/build/
 docs/screenshots/*.png
+build-local-sdk/
