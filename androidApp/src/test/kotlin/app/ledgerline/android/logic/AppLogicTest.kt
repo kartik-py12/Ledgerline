@@ -51,7 +51,7 @@ class AppLogicTest {
     private val now = month.now
     private val exec = Executors.newSingleThreadExecutor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val writer = LedgerWriter(book, scope, exec.asCoroutineDispatcher())
+    private val writer = LedgerWriter({ book }, scope, exec.asCoroutineDispatcher())
     private val mapper = ReplicaMapper(ByteArray(32) { 7 })
 
     @After fun tearDown() { scope.cancel(); exec.shutdownNow() }

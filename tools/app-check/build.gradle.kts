@@ -4,12 +4,13 @@
 //
 // It compiles androidApp/src/main/kotlin with plain kotlin-jvm against android.jar, :shared (desktop
 // variant), :hubclient and :androidCheck (the capture classes), skipping files that import androidx.*
-// or com.google.* (Compose, Activity, Play services, Credential Manager, WorkManager, SQLCipher's
+// or com.google.* (Activity, Play services, Credential Manager, WorkManager, SQLCipher's
 // androidx.sqlite glue). androidApp/src/test/kotlin is pure JVM and runs here as well as on CI
 // (testDebugUnitTest). `./gradlew :appCheck:skippedFiles` lists what only CI compiles.
 plugins {
     id("org.jetbrains.kotlin.jvm")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 val androidJar: String = extra["ledgerline.localAndroidJar"] as String
@@ -17,7 +18,8 @@ val appSrc = rootProject.layout.projectDirectory.dir("androidApp/src/main/kotlin
 val appTest = rootProject.layout.projectDirectory.dir("androidApp/src/test/kotlin").asFile
 
 fun usesGoogleMavenOnly(text: String): Boolean =
-    Regex("""^import\s+(androidx\.|com\.google\.|net\.zetetic\.|app\.cash\.sqldelight\.driver\.android)""", RegexOption.MULTILINE).containsMatchIn(text)
+    // androidx.compose.* is checked against Compose Multiplatform's desktop jars (same packages and API).
+    Regex("""^import\s+(androidx\.(?!compose\.)|com\.google\.|net\.zetetic\.|app\.cash\.sqldelight\.driver\.android)""", RegexOption.MULTILINE).containsMatchIn(text)
 
 // Computed at configuration time: a filter lambda calling a script function breaks the configuration cache.
 // Transitive, across capture/ too: a file that uses a skipped class is skipped as well.
@@ -68,6 +70,12 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.datetime)
     compileOnly(libs.ktor.client.android)
+    // The desktop (JVM) flavour of the same Compose Multiplatform version the app uses.
+    val cmp = libs.versions.compose.multiplatform.get()
+    listOf("runtime:runtime", "foundation:foundation", "material3:material3", "ui:ui").forEach { m ->
+        compileOnly("org.jetbrains.compose.$m-desktop:$cmp")
+        testCompileOnly("org.jetbrains.compose.$m-desktop:$cmp") // the compose compiler checks for the runtime
+    }
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

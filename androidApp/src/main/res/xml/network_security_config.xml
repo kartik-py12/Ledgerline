@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext is needed for one peer only: the Wristline hub on the owner's Mac, reached over plain
+  ws:// on the home LAN (usually by IP, which a network security config cannot match by range).
+  That channel is end-to-end encrypted at the application layer (ECDH P-256 + AES-256-GCM,
+  Wristline PROTOCOL.md), and the hub client refuses any address outside loopback, private LAN,
+  link-local and Tailscale ranges before it opens a socket (HostPolicy). Every other request is
+  HTTPS: the Gmail API is https by URL, and AppGraph refuses a sharing server URL that isn't https.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

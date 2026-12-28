@@ -19,12 +19,13 @@ import kotlinx.coroutines.launch
  * dedicated thread, so the SQLDelight store never sees concurrent writers and the in-memory
  * [app.ledgerline.core.Ledger] is never touched from two threads.
  *
- * [submit] never blocks and never drops (unbounded queue): it is what the capture layer's
+ * [submit] never blocks and never drops (unbounded queue, also before the book has opened): it is what the capture layer's
  * EvidenceSink calls. After each drained burst [version] goes up once, which is what the watch
  * sender and the hub sync listen to.
  */
 class LedgerWriter(
-    private val book: LedgerBook,
+    /** Opened on the writer thread: rebuilding the ledger from evidence must not run on the main thread. */
+    private val openBook: () -> LedgerBook,
     scope: CoroutineScope,
     dispatcher: CoroutineDispatcher,
     private val onError: (String, Throwable) -> Unit = { _, _ -> },
@@ -45,8 +46,11 @@ class LedgerWriter(
 
     data class IngestStats(val received: Long = 0, val created: Long = 0, val attached: Long = 0, val duplicates: Long = 0, val failed: Long = 0)
 
+    private lateinit var book: LedgerBook
+
     init {
         scope.launch(dispatcher) {
+            book = try { openBook() } catch (e: Throwable) { onError("could not open the ledger", e); throw e }
             for (first in inbox) {
                 var changed = handle(first)
                 // Drain whatever queued up meanwhile, then announce once.
