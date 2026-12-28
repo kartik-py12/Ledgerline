@@ -1,14 +1,17 @@
 # Building Ledgerline
 
-One Gradle build for the Kotlin side (`:shared`, `:ui`, `:desktopPreview`, `:androidApp`, `:capture`,
-`:wear`), plus two Node packages (`server/`, `hub-worker/`) with their own `package.json`.
+One Gradle build for the Kotlin side (`:shared`, `:ui`, `:desktopPreview`, `:hubclient`, `:androidApp`,
+`:capture`, `:wear`), plus two Node packages (`server/`, `hub-worker/`) with their own `package.json`.
 
 ## TL;DR
 
 ```bash
 # Anywhere with JDK 17+ (tested with JDK 21) and Maven Central. No Android SDK needed.
-./gradlew :shared:desktopTest :ui:desktopTest :desktopPreview:renderScreens
+./gradlew :shared:desktopTest :ui:desktopTest :hubclient:test :desktopPreview:renderScreens
 #   -> unit tests on the JVM, and docs/screenshots/<id>.png for every PreviewCatalog screen
+
+# Here (no Google Maven), after scripts/make-local-sdk.sh: type-check and unit-test the Android code
+./gradlew -Pledgerline.android=false :androidCheck:compileKotlin :appCheck:test :appCheck:skippedFiles
 
 # Where the Android SDK and Google Maven are reachable (a laptop with Android Studio, or CI):
 ./gradlew :androidApp:assembleDebug :wear:assembleDebug testDebugUnitTest
@@ -51,7 +54,10 @@ buildscript classpath (one classloader for KGP and AGP, and AGP can be left off 
 | Compose Multiplatform | **1.6.11 (pinned)** | see "Why Compose Multiplatform 1.6.11" |
 | kotlinx-coroutines / serialization / datetime | 1.11.0 / 1.13.0 / 0.9.1 | Maven Central latest stable |
 | SQLDelight | 2.4.1 | `LedgerDb`, package `app.ledgerline.db`, `shared/src/commonMain/sqldelight` |
-| SQLCipher for Android | 4.22.0 | declared in the catalog (`net.zetetic:sqlcipher-android`), wired by the app builder |
+| SQLCipher for Android | 4.22.0 | `net.zetetic:sqlcipher-android` (Maven Central); the app opens `ledger.db` through `SupportOpenHelperFactory` |
+| Ktor client | 3.6.3 | sharing-server client in `:shared` commonMain; engine from the app (`ktor-client-android`), `ktor-client-mock` in tests |
+| OkHttp (+ mockwebserver3) | 5.5.1 | hub WebSocket in `:hubclient` (needs compileSdk 37, which we have) |
+| Credential Manager / googleid / play-services-auth | 1.5.0 / 1.1.1 / 21.3.0 | Google sign-in for sharing, Gmail read-only authorisation; Google Maven only, so not resolved here (first resolved on CI) |
 | compileSdk / targetSdk / minSdk | 37 / 36 / 26 (watch 30) | |
 | AndroidX | activity 1.13.1, core 1.20.0, work 2.12.0, lifecycle 2.11.1, sqlite 2.7.1 | from the AndroidX release pages |
 | Wear OS | compose 1.7.2, tiles 1.6.2, protolayout 1.4.2, watchface(complications) 1.3.0, ongoing 1.1.1 | |
@@ -133,7 +139,7 @@ What works and what does not, exactly:
 
 Third-party mirrors of Google Maven were deliberately not used.
 
-### `:androidCheck` (local type-check for `capture/`)
+### `:androidCheck` and `:appCheck` (local type-checks for `capture/` and `androidApp/`)
 
 ```bash
 scripts/make-local-sdk.sh            # once: ~230 MB download of org.robolectric:android-all (API 37)
@@ -146,20 +152,55 @@ scripts/make-local-sdk.sh            # once: ~230 MB download of org.robolectric
 `tools/android-check` as `:androidCheck`, which compiles `capture/src/main/kotlin` with plain
 kotlin-jvm against `android.jar` + `:shared`. It catches type errors in AccessibilityService,
 NotificationListenerService and TileService code. Limits: files importing `androidx.*`/`com.google.*`
-are skipped; `R` references fail; `android-all` contains hidden APIs, so CI is the final word.
+are skipped, and so is any file that imports a skipped file's class (BootReceiver uses GmailSyncWorker);
+`R` references fail; `android-all` contains hidden APIs, so CI is the final word.
+
+`:appCheck` (`tools/app-check`) does the same for `androidApp/src/main/kotlin` against `android.jar`,
+`:shared`, `:hubclient` and `:androidCheck`'s capture classes, and also **runs `androidApp/src/test`**
+(pure-JVM tests of the ledger writer, replica minimisation, watch payloads and messages, UPI link
+checks; CI runs the same tests in `testDebugUnitTest`). `androidx.compose.*` imports are checked
+against Compose Multiplatform's desktop jars (same packages), so the shell UI is type-checked too.
+Files that need Google-Maven-only libraries (Activity, WorkManager, SQLCipher's androidx.sqlite glue,
+Play services, Credential Manager) are CI-only; `./gradlew :appCheck:skippedFiles` lists them.
+Both modules compute their skip lists at configuration time (configuration-cache safe).
 The script deliberately does not write `local.properties` (that would switch Android ON and break
 the build here).
 
 ## CI (`.github/workflows/ci.yml`)
 
 * **jvm**: JDK 21, Gradle cache, `-Pledgerline.android=false :shared:desktopTest :ui:desktopTest
-  :desktopPreview:renderScreens`; uploads `docs/screenshots/*.png` and test reports.
+  :hubclient:test :desktopPreview:renderScreens`; uploads `docs/screenshots/*.png` and test reports.
 * **android**: JDK 21, `android-actions/setup-android`, installs `platforms;android-37` and
   build-tools 36.0.0, then `-Pledgerline.android=true :androidApp:assembleDebug :wear:assembleDebug
-  testDebugUnitTest`; uploads both APKs.
-* **node** (matrix `server`, `hub-worker`): skipped until the folder has a `package.json`; otherwise
-  Node 22, `npm ci` (or `npm install` without a lockfile) and `npm test`, with a Postgres 16 service
-  and `DATABASE_URL=postgres://ledgerline:ledgerline@localhost:5432/ledgerline_test`.
+  testDebugUnitTest :hubclient:test`; uploads both APKs (`ledgerline-phone-debug`, `ledgerline-wear-debug`).
+  The optional build switches below come from repository *variables* of the same names.
+* **server**: Node 22, `npm ci && npm run lint && npm test` in `server/` (PGlite, no database service;
+  the server's tests also run the Kotlin split vectors from `docs/vectors/splits.json`).
+* **hub-worker**: Node 22 (≥ 22.13 for the worker), `npm ci && npm test` in `hub-worker/`.
+  Both Node jobs skip themselves until their folder has a `package.json`.
+
+## App build switches (never committed)
+
+| Gradle property / env var | Effect when set | When empty (default) |
+| --- | --- | --- |
+| `ledgerline.sharingBaseUrl` / `LEDGERLINE_SHARING_BASE_URL` | https URL of the sharing server | sharing hidden |
+| `ledgerline.googleServerClientId` / `LEDGERLINE_GOOGLE_SERVER_CLIENT_ID` | OAuth *web* client id: Google sign-in for sharing and the Gmail read-only switch | Gmail capture and sharing sign-in off |
+
+Both become `BuildConfig` fields of `:androidApp`. Gmail authorisation also needs an Android OAuth
+client (package `app.ledgerline` + the signing certificate's SHA-1) in the same Google Cloud project;
+that is the owner's step.
+
+## `:hubclient` (Ledgerline <-> Wristline hub)
+
+Pure Kotlin/JVM, always built. `app.ledgerline.hub.protocol` is the Wristline protocol library
+vendored under MIT (see `hubclient/NOTICE.md`: source commit, the one added parameter, how to update);
+`testvectors/vectors.json` are Wristline's Node-computed vectors and must keep passing. On top of it:
+`LedgerlineHubClient` (QR pairing, `hub.hello` negotiation, LAN first via mDNS, relay only when the
+owner allows it, asks, insights, what-if answers, off switch, unpair/revoke), the minimised replica
+DTOs and sync engine (`replica/`), and the section 10 state machine (`HubState.kt`). It does not
+depend on `:shared` (a JVM module next to the app's Android variant of `:shared` would duplicate
+classes); the app maps its ledger to the replica DTOs (`androidApp/.../logic/ReplicaMapper.kt`).
+Tests drive a fake hub over a real WebSocket (`FakeHub.kt`).
 
 ## Where builders put code
 
@@ -173,7 +214,9 @@ the build here).
 | phone UI | `ui/src/commonMain`; register screens in `PreviewCatalog` to get a PNG |
 | capture services | `capture/src/main` |
 | watch | `wear/src/main` |
-| phone app wiring | `androidApp/src/main` |
+| phone app wiring | `androidApp/src/main` (pure logic in `.../android/logic` and `.../android/watch`) |
+| sharing-server client | `shared/src/commonMain/kotlin/app/ledgerline/net` (tests in `shared/src/desktopTest`) |
+| hub client | `hubclient/` |
 
 Machine etiquette: `org.gradle.jvmargs=-Xmx1536m`, Kotlin daemon `-Xmx1536m`, one daemon each; use
 `--max-workers=2` if Maven Central starts answering 429 (it rate-limits when many builds resolve at

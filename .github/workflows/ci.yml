@@ -31,8 +31,10 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
       # Android OFF = the same Maven-Central-only graph (with the AndroidX shim) builders use locally.
-      - name: Tests (shared, ui) and screenshot render
-        run: ./gradlew -Pledgerline.android=false :shared:desktopTest :ui:desktopTest :desktopPreview:renderScreens --stacktrace
+      # :shared covers the domain, parsers, store and the sharing-server client (Ktor MockEngine);
+      # :hubclient covers the vendored Wristline protocol (shared test vectors) and the Ledgerline hub client.
+      - name: Tests (shared, ui, hubclient) and screenshot render
+        run: ./gradlew -Pledgerline.android=false :shared:desktopTest :ui:desktopTest :hubclient:test :desktopPreview:renderScreens --stacktrace
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -64,8 +66,13 @@ jobs:
           COMPILE_SDK=$(sed -n 's/^android-compileSdk *= *"\([0-9]*\)".*/\1/p' gradle/libs.versions.toml)
           sdkmanager --install "platforms;android-${COMPILE_SDK}" "build-tools;36.0.0" "platform-tools"
       - uses: gradle/actions/setup-gradle@v4
+      # Optional build switches come from repository variables (never secrets in the APK by accident:
+      # both are public identifiers). Empty = the feature is off in the app.
       - name: Assemble debug APKs and run Android unit tests
-        run: ./gradlew -Pledgerline.android=true :androidApp:assembleDebug :wear:assembleDebug testDebugUnitTest --stacktrace
+        env:
+          LEDGERLINE_SHARING_BASE_URL: ${{ vars.LEDGERLINE_SHARING_BASE_URL }}
+          LEDGERLINE_GOOGLE_SERVER_CLIENT_ID: ${{ vars.LEDGERLINE_GOOGLE_SERVER_CLIENT_ID }}
+        run: ./gradlew -Pledgerline.android=true :androidApp:assembleDebug :wear:assembleDebug testDebugUnitTest :hubclient:test --stacktrace
       - name: Upload phone APK
         uses: actions/upload-artifact@v4
         with:
@@ -86,41 +93,61 @@ jobs:
           path: "**/build/reports/tests/"
           if-no-files-found: ignore
 
-  node:
-    name: Node (${{ matrix.dir }})
+  server:
+    name: Sharing server (NestJS)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        dir: [server, hub-worker]
-    services:
-      # Available to the sharing server's tests; harmless for hub-worker.
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: ledgerline
-          POSTGRES_PASSWORD: ledgerline
-          POSTGRES_DB: ledgerline_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U ledgerline" --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      DATABASE_URL: postgres://ledgerline:ledgerline@localhost:5432/ledgerline_test
-      CI: "true"
+    defaults:
+      run:
+        working-directory: server
     steps:
       - uses: actions/checkout@v4
       - name: Check for package.json
         id: pkg
+        working-directory: .
         run: |
-          if [ -f "${{ matrix.dir }}/package.json" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No ${{ matrix.dir }}/package.json yet; skipping."; fi
+          if [ -f server/package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No server/package.json yet; skipping."; fi
       - uses: actions/setup-node@v4
         if: steps.pkg.outputs.present == 'true'
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      # Tests run on an in-process Postgres (PGlite), and pick up the Kotlin split vectors from
+      # docs/vectors/splits.json in this checkout, so the two split engines are checked against each other.
+      - name: Install, lint, test
+        if: steps.pkg.outputs.present == 'true'
+        env:
+          CI: "true"
+        run: |
+          npm ci
+          npm run lint
+          npm test
+
+  hub-worker:
+    name: Hub worker (Ledgerline on the Wristline hub)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: hub-worker
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for package.json
+        id: pkg
+        working-directory: .
+        run: |
+          if [ -f hub-worker/package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No hub-worker/package.json yet; skipping."; fi
+      - uses: actions/setup-node@v4
+        if: steps.pkg.outputs.present == 'true'
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: hub-worker/package-lock.json
       - name: Install and test
         if: steps.pkg.outputs.present == 'true'
-        working-directory: ${{ matrix.dir }}
+        env:
+          CI: "true"
         run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          npm ci
           npm test
