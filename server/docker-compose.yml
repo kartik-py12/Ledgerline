@@ -1,0 +1,35 @@
+# Self-hosting: cp .env.example .env, fill it in, then `docker compose up -d`.
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ledgerline
+      POSTGRES_USER: ledgerline
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledgerline -d ledgerline"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://ledgerline:${POSTGRES_PASSWORD}@db:5432/ledgerline
+    ports:
+      - "127.0.0.1:3000:3000"
+    # FCM is optional. To enable push, mount the service-account JSON read-only
+    # and set FCM_SERVICE_ACCOUNT_PATH=/run/secrets/fcm.json in .env:
+    # volumes:
+    #   - ./fcm-service-account.json:/run/secrets/fcm.json:ro
+
+volumes:
+  pgdata:

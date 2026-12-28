@@ -25,6 +25,7 @@ export function buildUpiLink(input: UpiLinkInput): string {
   if (input.amountPaise <= 0) throw new Error('amount must be positive');
   const clean = (s: string, max: number) =>
     s
+      // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001f\u007f]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()

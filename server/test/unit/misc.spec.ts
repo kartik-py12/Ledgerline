@@ -52,3 +52,10 @@ describe('misc', () => {
     expect(redactUrl('/groups')).toBe('/groups');
   });
 });
+
+describe('Google verifier', () => {
+  it('refuses to verify when no client IDs are configured (no network call)', async () => {
+    const { GoogleAuthLibraryVerifier } = await import('../../src/auth/google-verifier');
+    await expect(new GoogleAuthLibraryVerifier([]).verify('anything')).rejects.toMatchObject({ status: 401 });
+  });
+});

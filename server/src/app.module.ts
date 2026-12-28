@@ -57,6 +57,7 @@ export class AppModule {
             redact: ['req.headers.authorization', 'req.headers.cookie'],
             serializers: {
               req: (req: IncomingMessage & { id?: unknown }) => ({ id: req.id, method: req.method, url: redactUrl(req.url) }),
+              res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
             },
             customProps: (req) => ({ userId: (req as IncomingMessage & { user?: { userId: string } }).user?.userId }),
             autoLogging: { ignore: (req) => req.url === '/health' },
