@@ -29,6 +29,33 @@ import app.ledgerline.ui.screens.goals.GoalsScreen
 import app.ledgerline.ui.screens.goals.GoalsUiState
 import app.ledgerline.core.goals.Lane
 import app.ledgerline.core.time.plusDays
+import app.ledgerline.ui.screens.accounts.AccountsActions
+import app.ledgerline.ui.screens.accounts.AccountsPresenter
+import app.ledgerline.ui.screens.accounts.AccountsScreen
+import app.ledgerline.ui.screens.accounts.AccountsUiState
+import app.ledgerline.ui.screens.shared.GroupActions
+import app.ledgerline.ui.screens.shared.GroupPresenter
+import app.ledgerline.ui.screens.shared.GroupScreen
+import app.ledgerline.ui.screens.shared.GroupUiState
+import app.ledgerline.ui.screens.shared.SharedActions
+import app.ledgerline.ui.screens.shared.SharedPresenter
+import app.ledgerline.ui.screens.shared.SharedScreen
+import app.ledgerline.ui.screens.shared.SharedUiState
+import app.ledgerline.ui.screens.capture.CaptureActions
+import app.ledgerline.ui.screens.capture.CapturePresenter
+import app.ledgerline.ui.screens.capture.CaptureScreen
+import app.ledgerline.ui.screens.ask.AskActions
+import app.ledgerline.ui.screens.ask.AskPresenter
+import app.ledgerline.ui.screens.ask.AskSheet
+import app.ledgerline.ui.screens.ask.AskUiState
+import app.ledgerline.ui.screens.settings.SettingsActions
+import app.ledgerline.ui.screens.settings.SettingsPresenter
+import app.ledgerline.ui.screens.settings.SettingsScreen
+import app.ledgerline.ui.screens.onboarding.OnboardingActions
+import app.ledgerline.ui.screens.onboarding.OnboardingPresenter
+import app.ledgerline.ui.screens.onboarding.OnboardingScreen
+import app.ledgerline.ui.screens.onboarding.OnboardingStep
+import app.ledgerline.ui.data.ForgetReceipt
 import app.ledgerline.ui.screens.timeline.TimelineActions
 import app.ledgerline.ui.screens.timeline.TimelineFilter
 import app.ledgerline.ui.screens.timeline.TimelinePresenter
@@ -81,7 +108,7 @@ internal fun chaiAt(minuteAfterNow: Int, rupees: Long, name: String = "Chai Poin
 }
 
 object PreviewCatalog {
-    val screens: List<PreviewScreen> by lazy { today() + timeline() + detail() + insights() + goals() }
+    val screens: List<PreviewScreen> by lazy { today() + timeline() + detail() + insights() + goals() + accounts() + shared() + capture() + ask() + settings() + onboarding() }
 
     private fun todayEntry(id: String, toast: String? = null, state: () -> TodayUiState) =
         PreviewScreen(id) { val s = state(); Phone(Tab.Today, toast = toast ?: (s as? TodayUiState.Content)?.toast) { TodayScreen(s, NoTodayActions) } }
@@ -193,5 +220,118 @@ object PreviewCatalog {
         goalsEntry("goals-empty") { gl(repo(empty = true)) },
         goalsEntry("goals-loading") { GoalsUiState.Loading },
     )
-}
 
+    private object NoAccounts : AccountsActions
+    private object NoShared : SharedActions
+    private object NoGroup : GroupActions
+    private object NoCapture : CaptureActions
+    private object NoAsk : AskActions
+    private object NoSettings : SettingsActions
+    private object NoOnboarding : OnboardingActions
+
+    private fun accounts(): List<PreviewScreen> = listOf(
+        PreviewScreen("accounts-content") { val s = AccountsPresenter(repo(), PreviewScope).also { it.refresh() }.state.value; Phone(null) { AccountsScreen(s, NoAccounts) } },
+        PreviewScreen("accounts-mismatch") {
+            val s = AccountsPresenter(repo(), PreviewScope, "SBI looks ₹450 off from your last statement.").also { it.refresh() }.state.value
+            Phone(null) { AccountsScreen(s, NoAccounts) }
+        },
+        PreviewScreen("accounts-loading") { Phone(null) { AccountsScreen(AccountsUiState.Loading, NoAccounts) } },
+        PreviewScreen("accounts-empty") { Phone(null) { AccountsScreen(AccountsUiState.Empty, NoAccounts) } },
+    )
+
+    private fun group(id: String, setup: (GroupPresenter, FakeRepository) -> Unit = { _, _ -> }): GroupUiState {
+        val r = repo()
+        return GroupPresenter(r, PreviewScope, id).also { it.refresh(); setup(it, r) }.state.value
+    }
+
+    private fun groupEntry(id: String, state: () -> GroupUiState) =
+        PreviewScreen(id) { val s = state(); Phone(null, toast = (s as? GroupUiState.Content)?.toast) { GroupScreen(s, NoGroup) } }
+
+    private fun shared(): List<PreviewScreen> = listOf(
+        PreviewScreen("shared-content") { val s = SharedPresenter(repo(), PreviewScope).also { it.refresh() }.state.value; Phone(Tab.Shared) { SharedScreen(s, NoShared) } },
+        PreviewScreen("shared-empty") { val s = SharedPresenter(repo(empty = true), PreviewScope).also { it.refresh() }.state.value; Phone(Tab.Shared) { SharedScreen(s, NoShared) } },
+        PreviewScreen("shared-loading") { Phone(Tab.Shared) { SharedScreen(SharedUiState.Loading, NoShared) } },
+        groupEntry("group-flat") { group("group_flat") },
+        groupEntry("group-goa-you-owe") { group("group_goa") },
+        groupEntry("group-settle-pay") { group("group_goa") { p, _ -> (p.state.value as GroupUiState.Content).transfers.first { it.mine }.let(p::openSettle) } },
+        groupEntry("group-settle-returned") { group("group_goa") { p, _ -> (p.state.value as GroupUiState.Content).transfers.first { it.mine }.let(p::openSettle); p.payWithUpi() } },
+        groupEntry("group-settle-seen") {
+            group("group_goa") { p, r ->
+                val tr = (p.state.value as GroupUiState.Content).transfers.first { it.mine }
+                p.openSettle(tr); p.payWithUpi()
+                r.setNow(SampleData.NOW + 3 * 60_000)
+                r.simulateIncoming(chaiAt(3, tr.amountPaise / 100, "Ravi Nair", "ravi.nair@okaxis"))
+                p.refresh()
+            }
+        },
+        groupEntry("group-settle-mark") { group("group_flat") { p, _ -> (p.state.value as GroupUiState.Content).transfers.first().let(p::openSettle) } },
+    )
+
+    private fun captureEntry(id: String, r: () -> FakeRepository) = PreviewScreen(id) {
+        val p = CapturePresenter(r(), PreviewScope).also { it.refresh() }
+        Phone(null) { CaptureScreen(p.state.value, NoCapture) }
+    }
+
+    private fun capture(): List<PreviewScreen> = listOf(
+        captureEntry("capture-on") { repo() },
+        captureEntry("capture-paused") { repo().also { it.pauseCapture(60 * 60_000L) } },
+        captureEntry("capture-degraded") { repo().also { it.setPermissions(Permission.entries.map { p -> PermissionStatus(p, p != Permission.NOTIFICATIONS) }) } },
+    )
+
+    /** Ask renders as its sheet over Today, as on the phone. */
+    private fun askEntry(id: String, hub: HubStatus = HubStatus(HubState.CONNECTED_LAN, lastInsightAt = SampleData.NOW - 18 * 60_000L), delay: Long = 0, setup: (AskPresenter) -> Unit = {}) =
+        PreviewScreen(id) {
+            val r = FakeRepository(hub = hub, stageDelayMillis = delay)
+            val today = todayState(r)
+            val p = AskPresenter(r, PreviewScope).also { it.refresh(); setup(it) }
+            val s: AskUiState = p.state.value
+            LedgerTheme(LedgerMotion(reduced = true)) {
+                AppFrame(tab = Tab.Today, showAsk = false, overlay = { AskSheet(s, NoAsk) }) { TodayScreen(today, NoTodayActions) }
+            }
+        }
+
+    private val levels = listOf(0.2f, 0.35f, 0.6f, 0.8f, 0.5f, 0.3f, 0.55f, 0.9f, 0.7f, 0.4f, 0.25f, 0.5f, 0.75f, 0.95f, 0.6f, 0.35f, 0.2f, 0.45f, 0.7f, 0.5f, 0.3f, 0.15f, 0.1f, 0.08f)
+
+    private fun hub(state: HubState) = HubStatus(state, lastInsightAt = SampleData.NOW - 18 * 60_000L, pendingChanges = 42, queueLength = 1,
+        resumeAt = SampleData.days.at(SampleData.TODAY.plusDays(1), 16, 30), receipt = ForgetReceipt(12, 3_250_000, SampleData.NOW - 2 * 86_400_000L))
+
+    private fun ask(): List<PreviewScreen> = listOf(
+        askEntry("ask-idle"),
+        askEntry("ask-listening") { it.startListening(); it.onSpeech("Can I buy the smart glasses", "right now", levels) },
+        askEntry("ask-listening-on-phone", hub(HubState.DEGRADED_VOICE)) { it.startListening(); it.onSpeech("How's food", "this month", levels) },
+        askEntry("ask-thinking", delay = 600_000) { it.send("Can I buy the smart glasses right now?"); it.tick(4) },
+        askEntry("ask-answer") { it.send("Can I buy the smart glasses right now?") },
+        askEntry("ask-answer-spoken") { it.send("Can I buy the smart glasses right now?"); it.toggleSpoken(1) },
+        askEntry("ask-answer-no-web", hub(HubState.DEGRADED_WEB)) { it.send("Can I buy the smart glasses right now?") },
+        askEntry("ask-quick-add") { it.send("250 chai from Slice") },
+        askEntry("ask-away-queued", hub(HubState.AWAY_LAN_ONLY)) { it.send("Can I buy the smart glasses right now?") },
+    ) + HubState.entries.map { st ->
+        askEntry("ask-hub-${st.wire.replace('_', '-')}", hub(st), delay = if (st in setOf(HubState.AGENT_STARTING, HubState.BUSY, HubState.SYNCING, HubState.CONNECTING)) 600_000 else 0) { p ->
+            if (st in setOf(HubState.AGENT_STARTING, HubState.BUSY, HubState.SYNCING, HubState.CONNECTING)) { p.send("How much did food cost this week?"); p.tick(2) }
+        }
+    }
+
+    private fun settings(): List<PreviewScreen> = listOf(
+        PreviewScreen("settings-content") { val s = SettingsPresenter(repo(), PreviewScope).also { it.refresh() }.state.value; Phone(null) { SettingsScreen(s, NoSettings) } },
+        PreviewScreen("settings-turn-off-mac") { val s = SettingsPresenter(repo(), PreviewScope).also { it.refresh(); it.open("turnoff") }.state.value; Phone(null) { SettingsScreen(s, NoSettings) } },
+        PreviewScreen("settings-receipt") { val s = SettingsPresenter(repo(), PreviewScope).also { it.refresh(); it.confirmTurnOff() }.state.value; Phone(null) { SettingsScreen(s, NoSettings) } },
+    )
+
+    private fun onboardingEntry(id: String, step: OnboardingStep, setup: (OnboardingPresenter) -> Unit = {}) = PreviewScreen(id) {
+        val s = OnboardingPresenter(step).also(setup).state.value
+        Phone(null, timelineBadge = false) { OnboardingScreen(s, NoOnboarding) }
+    }
+
+    private fun onboarding(): List<PreviewScreen> = listOf(
+        onboardingEntry("onboarding-1-welcome", OnboardingStep.Welcome),
+        onboardingEntry("onboarding-2-income", OnboardingStep.Income),
+        onboardingEntry("onboarding-3-accessibility", OnboardingStep.Accessibility),
+        onboardingEntry("onboarding-3-accessibility-on", OnboardingStep.Accessibility) { it.onPermissionResult(Permission.ACCESSIBILITY, true) },
+        onboardingEntry("onboarding-4-notifications-denied", OnboardingStep.Notifications) { it.onPermissionResult(Permission.NOTIFICATIONS, false) },
+        onboardingEntry("onboarding-5-battery", OnboardingStep.Battery),
+        onboardingEntry("onboarding-6-gmail", OnboardingStep.Gmail),
+        onboardingEntry("onboarding-6-pair", OnboardingStep.Pair),
+        onboardingEntry("onboarding-6-paired", OnboardingStep.Pair) { it.onPaired("Kartik's MacBook Air") },
+        onboardingEntry("onboarding-7-done", OnboardingStep.Done) { it.onPermissionResult(Permission.ACCESSIBILITY, true); it.onPermissionResult(Permission.BATTERY, true) },
+    )
+}

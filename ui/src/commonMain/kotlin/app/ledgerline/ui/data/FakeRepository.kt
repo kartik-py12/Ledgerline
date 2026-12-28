@@ -91,10 +91,9 @@ class FakeRepository(
     override fun wishPlans(): List<WishPlan> = book.wishlistPlan(clock)
     override fun canIAfford(name: String, pricePaise: Long): AffordAnswer = book.canIAfford(name, pricePaise, clock)
 
-    /** A credit card and cash so the accounts screen shows every kind (not spendable / spendable). */
+    /** A credit card so the accounts screen shows a not-spendable account (cash stays untracked, as in the spec). */
     private val extraAccounts: List<Account> = if (empty) emptyList() else listOf(
         Account("acc_card", "SBI Card", AccountKind.CARD, "9012", listOf("sbi card"), openingBalancePaise = -3_240_00, spendable = false),
-        Account("acc_cash", "Cash", AccountKind.CASH, null, emptyList(), openingBalancePaise = 640_00),
     )
 
     override fun groups(): List<GroupData> {
