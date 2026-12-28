@@ -1,4 +1,75 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Scaffold placeholder. The capture builder declares the services (accessibility, notification
-     listener, pause tile) and their permissions here; the manifest merger brings them into :androidApp. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<!-- Capture library manifest. Namespace (app.ledgerline.capture) is set in capture/build.gradle.kts. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+
+        <!-- Reads payment result screens of allowlisted UPI apps. Bound only by the system. -->
+        <service
+            android:name="app.ledgerline.capture.a11y.LedgerlineAccessibilityService"
+            android:exported="true"
+            android:label="@string/ledgerline_a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Reads bank SMS and UPI app notifications. Bound only by the system. -->
+        <service
+            android:name="app.ledgerline.capture.notification.CaptureNotificationListener"
+            android:exported="true"
+            android:label="@string/ledgerline_notification_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Quick Settings tile: tap pauses for 30 minutes, long-press opens the app. -->
+        <service
+            android:name="app.ledgerline.capture.tile.PauseTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_ledgerline"
+            android:label="@string/ledgerline_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <activity
+            android:name="app.ledgerline.capture.tile.TilePreferencesActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name="app.ledgerline.capture.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

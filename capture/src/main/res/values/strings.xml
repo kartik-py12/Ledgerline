@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ledgerline_a11y_label">Ledgerline payment capture</string>
+    <string name="ledgerline_a11y_summary">Notes payments from the result screen of your UPI apps</string>
+    <string name="ledgerline_a11y_description">Ledgerline uses this to read the payment result screen in Slice, Paytm, PhonePe, Google Pay, YONO SBI and BHIM (and, as a fallback, CRED and MobiKwik) right after you pay. It notes the amount, who you paid, the UPI reference and the account, and keeps them on this phone in your own ledger.\n\nIt does not read any other app. It never reads PIN, password or OTP fields, and it never taps, types or changes anything on your screen.\n\nYou can pause it for 30 minutes from the Ledgerline Quick Settings tile, mute single apps in Ledgerline settings, or turn it off here at any time.</string>
+    <string name="ledgerline_notification_label">Ledgerline payment alerts</string>
+    <string name="ledgerline_tile_label">Ledgerline</string>
+</resources>
