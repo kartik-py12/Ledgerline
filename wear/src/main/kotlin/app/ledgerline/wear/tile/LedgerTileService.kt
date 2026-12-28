@@ -67,7 +67,7 @@ class LedgerTileService : TileService() {
             )
             .build()
 
-    private fun launch(screen: String): ActionBuilders.LaunchAction =
+    private fun launchAction(screen: String): ActionBuilders.LaunchAction =
         ActionBuilders.LaunchAction.Builder()
             .setAndroidActivity(
                 ActionBuilders.AndroidActivity.Builder()
@@ -87,7 +87,7 @@ class LedgerTileService : TileService() {
         LayoutElementBuilders.Box.Builder()
             .setWidth(wrap()).setHeight(dp(36f))
             .setModifiers(
-                clickable(id, launch(screen), label)
+                clickable(id, launchAction(screen), label)
                     .setBackground(
                         ModifiersBuilders.Background.Builder()
                             .setColor(color(if (primary) WatchTokens.LIME else WatchTokens.NIGHT2))
@@ -110,7 +110,7 @@ class LedgerTileService : TileService() {
     private fun layout(ui: TileUi, resuming: Boolean): LayoutElementBuilders.LayoutElement {
         val centre = LayoutElementBuilders.Column.Builder()
             .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-            .setModifiers(clickable(TileModel.CLICK_OPEN, launch("today"), ui.contentDescription).build())
+            .setModifiers(clickable(TileModel.CLICK_OPEN, launchAction("today"), ui.contentDescription).build())
             .addContent(text(ui.centre, 34f, if (ui.over) WatchTokens.TANGERINE_N else WatchTokens.PAPER_TEXT, bold = true))
             .addContent(text(ui.stale ?: ui.caption, 13f, if (ui.stale != null) WatchTokens.TANGERINE_N else WatchTokens.PAPER_TEXT2))
             .build()
@@ -131,7 +131,7 @@ class LedgerTileService : TileService() {
             .setWidth(wrap()).setHeight(dp(32f))
             .setModifiers(
                 (if (ui.paused && !resuming) clickable(TileModel.CLICK_RESUME, ActionBuilders.LoadAction.Builder().build(), "Resume capture")
-                else clickable(TileModel.CLICK_OPEN_CAPTURE, launch("capture"), "Capture: ${ui.captureLine}"))
+                else clickable(TileModel.CLICK_OPEN_CAPTURE, launchAction("capture"), "Capture: ${ui.captureLine}"))
                     .setPadding(ModifiersBuilders.Padding.Builder().setStart(dp(10f)).setEnd(dp(10f)).build())
                     .build(),
             )
