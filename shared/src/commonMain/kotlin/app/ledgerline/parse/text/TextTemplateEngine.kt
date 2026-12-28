@@ -79,7 +79,7 @@ class TextTemplateEngine(templates: List<TextTemplate>, private val smsPackages:
         (parse(msg) as? TextResult.Matched)?.items?.map { it.evidence }.orEmpty()
 
     /** Runs every template's fixtures; an empty list means all pass. */
-    fun selfTest(): List<String> = compiled.flatMap { c ->
+    fun selfTest(templateId: String? = null): List<String> = compiled.filter { templateId == null || it.t.id == templateId }.flatMap { c ->
         c.t.fixtures.mapNotNull { f ->
             val ch = c.channel
             val msg = TextMessage(ch, f.input.packageName ?: c.t.packages.firstOrNull()?.let { if (it == "@sms") smsPackages.first() else it },

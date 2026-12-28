@@ -69,7 +69,8 @@ class RuleEngine(rules: List<ScreenRule>) {
         (evaluate(packageName, root, seenAt) as? ScreenResult.Matched)?.parsed?.evidence
 
     /** Runs every rule's embedded fixtures; an empty list means all pass. */
-    fun selfTest(): List<String> = compiled.flatMap { c -> c.rule.fixtures.mapNotNull { f -> checkFixture(c.rule, f) } }
+    fun selfTest(ruleId: String? = null): List<String> =
+        compiled.filter { ruleId == null || it.rule.id == ruleId }.flatMap { c -> c.rule.fixtures.mapNotNull { f -> checkFixture(c.rule, f) } }
 
     private fun checkFixture(rule: ScreenRule, f: ScreenFixture): String? {
         val pkg = f.packageName ?: rule.packages.first()
