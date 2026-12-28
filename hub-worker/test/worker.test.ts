@@ -104,6 +104,19 @@ test("LAN-only policy: relayed devices get policy_lan_only unless the owner opte
   }
 });
 
+test("relay opt-in reported by the hub at register is honoured", async () => {
+  const rt = new FakeRuntime();
+  const h = await harness(rt);
+  try {
+    (h.worker.registered as any).relay = true;
+    await syncSeed(h, RELAY_PHONE);
+    h.deliver(RELAY_PHONE, { t: "ledger.ask", id: "ro", text: "hi", mode: "text" });
+    await h.waitFor((m) => m.msg.t === "ledger.answer" && m.msg.id === "ro");
+  } finally {
+    await h.cleanup();
+  }
+});
+
 test("scopes and app checks: forbidden, unsupported, foreign app ignored, bad message", async () => {
   const rt = new FakeRuntime();
   const h = await harness(rt);

@@ -83,6 +83,11 @@ async function main(): Promise<void> {
       transport.onClose(() => void w.stop().finally(() => process.exit(0)));
       for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void w.stop().finally(() => process.exit(0)));
       await w.start();
+      if (w.registerRefused) {
+        process.stderr.write(`ledgerline-worker: the hub refused registration: ${w.registerRefused}\n`);
+        await w.stop();
+        process.exit(1);
+      }
       return;
     }
     default:

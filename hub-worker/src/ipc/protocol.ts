@@ -17,16 +17,18 @@ export const PROTO: [number, number] = [1, 1];
  */
 export const REGISTER = {
   app: APP,
+  version: "0.1.0",
   proto: PROTO,
   inbound: [
     "ledger.sync.begin", "ledger.ops", "ledger.sync.end", "ledger.ask", "ledger.ask.cancel", "ledger.forget",
     "ledger.notes.get", "ledger.notes.clear", "plan.whatIf.result", "insights.list", "insights.ack", "agent.log.page",
-    "stt.start", "stt.audio", "stt.stop",
+    // The hub's Deepgram service handles these itself; they never reach the worker (HUB-WORKER-API.md §8).
+    "stt.*",
   ],
   outbound: [
     "ledger.sync.state", "ledger.ask.queued", "ledger.answer", "ledger.answer.progress", "ledger.ask.failed",
     "ledger.forgotten", "ledger.notes", "plan.whatIf.request", "insights.push", "insights.list.result",
-    "agent.state", "agent.log", "stt.result", "stt.end",
+    "agent.state", "agent.log", "stt.*",
   ],
   scopes: {
     "ledger.sync": ["ledger.sync.*", "ledger.ops", "ledger.forget", "ledger.forgotten", "ledger.notes*"],

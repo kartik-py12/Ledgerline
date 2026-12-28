@@ -1,9 +1,8 @@
 # Ledgerline worker ⇄ Wristline hub: the interface this worker implements
 
-Status, 28 Dec 2026: the hub side (`kartik-py12/wristline`, branch `hub/worker-interface`) had no
-`docs/HUB-WORKER-API.md` yet when this was written. This worker follows the hub's in-progress code on that
-branch (`bridge/src/hub/worker.ts`, `rpc.ts`, `apps.ts`, `bridge/examples/echo-worker/worker.mjs`)
-and hub-architecture.md §3.2. When the hub doc lands, check the **Open points** at the end against it.
+Status, 28 Dec 2026: follows the hub's `docs/HUB-WORKER-API.md` version 1 (`kartik-py12/wristline`,
+branch `hub/worker-interface`, commit `e7eeaa2`) and hub-architecture.md §3.2. This page adds the
+Ledgerline-specific parts: the registration, the device messages, and the open points for the hub.
 
 ## Transport
 
@@ -16,7 +15,7 @@ and hub-architecture.md §3.2. When the hub doc lands, check the **Open points**
 
 | Method | Kind | Params | Result |
 |---|---|---|---|
-| `hub.register` | request, within 10 s of start | `REGISTER` in `src/ipc/protocol.ts`: `app`, `proto [1,1]`, `inbound`, `outbound`, `scopes`, `routes {default:["lan"], optIn:["relay"]}`, `services ["stt"]`, `features` | `{hub:{version,features}, app, relay, devices:[paired devices]}` |
+| `hub.register` | request, within 10 s of start; refused → the worker exits 1 | `REGISTER` in `src/ipc/protocol.ts`: `app`, `version`, `proto [1,1]`, `inbound`, `outbound`, `scopes`, `routes {default:["lan"], optIn:["relay"]}`, `services ["stt"]`, `features` | `{hub:{version,features}, app, relay, devices:[paired devices]}` |
 | `hub.send` | request | `{deviceId, message}` (all connections of that device) | `{delivered}` |
 | `hub.log` | notification | `{level: info\|warn\|error, message}` metadata only: states, counts, errors. Never amounts, merchants, questions or answers | — |
 
@@ -48,7 +47,7 @@ type (the hub refuses such a definition; `test/worker.test.ts` checks it with th
 | `ledger.ask` | `ledger.ask*`, `ledger.answer*` |
 | `insights.read` | `insights.*`, `agent.*` |
 | `plan.rpc` | `plan.whatIf.*` |
-| `voice.stt` | `stt.*` (the hub's Deepgram service; the worker never sees audio) |
+| `voice.stt` | `stt.*` (the hub's Deepgram service handles these itself; the worker never sees audio) |
 
 The worker checks scope and route again on every message (defence in depth): a relayed connection
 gets `policy_lan_only` unless the owner opted Ledgerline into the relay.
@@ -99,7 +98,11 @@ away_lan_only, mac_unreachable, relay_unreachable` (it is the only side that kno
 unreachable); the hub reports `version_mismatch, revoked, degraded_voice`. `src/state.ts` has the
 copy for all 19 states (`STATE_COPY`), so phone and watch use the same words.
 
-## Open points for the hub doc
+Hub errors the phone also has to map (HUB-WORKER-API.md §7): `app_unavailable` (worker restarting
+or in error) → show `agent_starting`, or `agent_error` if it persists; `unknown_app` (worker never
+registered since the hub started) → `agent_error`; `policy_lan_only` → `away_lan_only`.
+
+## Open points for the hub
 
 1. Off switch from the Mac: §9 names `wristline apps remove ledgerline --wipe`. The hub would call
    `admin.wipe` before removing the entry (or run `ledgerline-worker wipe`).

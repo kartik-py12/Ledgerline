@@ -44,7 +44,7 @@ Design: `docs/hub-architecture.md` §3.2, 4, 6-10. Wire interface: [`docs/worker
 ```sh
 cd hub-worker
 npm ci
-npm test          # builds, then runs 74 tests with node --test; no network, no Claude, no Deepgram
+npm test          # builds, then runs 75 tests with node --test; no network, no Claude, no Deepgram
 npm run typecheck
 ```
 
@@ -89,7 +89,8 @@ The token goes into your login Keychain as `wristline-ledgerline-claude`. macOS 
 
 ### 4. Enable the app in the hub
 
-The hub's worker support is on the Wristline branch `hub/worker-interface` (not merged yet).
+The hub's worker support is on the Wristline branch `hub/worker-interface` (not merged yet; see its
+`docs/HUB-WORKER-API.md`).
 Once your hub has it:
 
 ```sh
@@ -105,8 +106,10 @@ wristline apps add ledgerline "$(which node)" ~/code/ledgerline/hub-worker/dist/
 
 Optional settings go in the app's `env` in `~/.claude-watch/apps.json`:
 `LEDGERLINE_MODEL` (default `opus`), `LEDGERLINE_EFFORT` (default `low`), `LEDGERLINE_JOB_MODEL`,
-`LEDGERLINE_CLAUDE_BIN` (a specific `claude` binary), `LEDGERLINE_ALLOW_RELAY=1` (only if you want
-the assistant over your relay too; it is home Wi-Fi only by default).
+`LEDGERLINE_CLAUDE_BIN` (a specific `claude` binary).
+
+The assistant works on home Wi-Fi only. To also allow it over your own relay (Q4):
+`wristline apps relay ledgerline on`.
 
 ### 5. Pair the phone
 

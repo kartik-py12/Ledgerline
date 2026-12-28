@@ -100,6 +100,8 @@ export class LedgerlineWorker {
   private stateQueued = false;
   private maintenanceTimer: NodeJS.Timeout | null = null;
   registered: RegisterResult | null = null;
+  /** Set when the hub refused hub.register (wrong id or definition): main exits non-zero. */
+  registerRefused: string | null = null;
 
   constructor(private d: WorkerDeps) {
     this.clock = d.clock ?? systemClock;
@@ -135,6 +137,8 @@ export class LedgerlineWorker {
     const registering = this.d.register === false ? Promise.resolve(null) : this.rpc.request<RegisterResult>("hub.register", REGISTER, 10_000).then(
       (r) => (this.registered = r ?? {}),
       (e) => {
+        const code = (e as { rpc?: { code?: number } }).rpc?.code;
+        if (code === -32602 || code === -32600) this.registerRefused = (e as Error).message;
         process.stderr.write(`ledgerline-worker: hub.register failed: ${(e as Error).message}\n`);
         return null;
       },
@@ -288,8 +292,9 @@ export class LedgerlineWorker {
     if (this.syncOwner?.deviceId === deviceId) this.releaseSync();
   }
 
+  /** LAN always; the relay only when the owner opted in (`wristline apps relay ledgerline on`, reported in hub.register). */
   private allowedRoute(dev: DeviceInfo): boolean {
-    return dev.route === "lan" || this.d.cfg.allowRelay;
+    return dev.route === "lan" || this.registered?.relay === true || this.d.cfg.allowRelay;
   }
 
   async onDeliver(p: unknown): Promise<void> {
