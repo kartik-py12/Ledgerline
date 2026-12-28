@@ -1,0 +1,47 @@
+package app.ledgerline.android.system
+
+import android.content.Context
+import app.ledgerline.android.data.AppSettings
+import app.ledgerline.android.logic.PhoneEnv
+import app.ledgerline.android.logic.PhonePrefs
+import app.ledgerline.ui.data.Permission
+import app.ledgerline.ui.data.PermissionStatus
+
+/**
+ * [PhoneEnv] over Android: the permission checklist from [Onboarding], the owner's switches from
+ * [AppSettings], and whether a watch with Ledgerline is reachable (set by the Data Layer code, which
+ * needs Play services, through [watchConnected]). Framework-only, checked by :appCheck.
+ */
+class AndroidPhoneEnv(
+    private val context: Context,
+    private val settings: AppSettings,
+    private val gmailConnected: () -> Boolean,
+    private val macName: () -> String,
+) : PhoneEnv {
+    @Volatile var watchReachable: Boolean = false
+
+    override fun permissions(): List<PermissionStatus> {
+        val rows = Onboarding.status(context).associate { it.step to it.granted }
+        return listOf(
+            PermissionStatus(Permission.NOTIFICATIONS, rows[Onboarding.Step.NOTIFICATIONS_ACCESS] == true),
+            PermissionStatus(Permission.ACCESSIBILITY, rows[Onboarding.Step.ACCESSIBILITY] == true),
+            PermissionStatus(Permission.GMAIL, settings.gmailEnabled && gmailConnected()),
+            PermissionStatus(Permission.BATTERY, rows[Onboarding.Step.BATTERY] == true),
+            // Below Android 13 there is no runtime permission for posting notifications.
+            PermissionStatus(Permission.POST_NOTIFICATIONS, rows[Onboarding.Step.POST_NOTIFICATIONS] ?: true),
+        )
+    }
+
+    override fun prefs(): PhonePrefs = PhonePrefs(settings.reducedMotion, settings.speakAnswers, settings.relayAllowed, settings.appLock)
+
+    override fun savePrefs(p: PhonePrefs) {
+        settings.reducedMotion = p.reducedMotion
+        settings.speakAnswers = p.speakAnswers
+        settings.relayAllowed = p.relayAllowed
+        settings.appLock = p.appLock
+    }
+
+    override fun watchConnected(): Boolean = watchReachable
+    override fun macName(): String = macName.invoke()
+    override fun setMacAiOff(off: Boolean) { settings.macAiOff = off }
+}

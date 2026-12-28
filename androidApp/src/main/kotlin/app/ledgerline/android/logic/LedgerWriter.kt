@@ -32,7 +32,8 @@ class LedgerWriter(
 ) {
     private sealed interface Job
     private class Ingest(val evidence: Evidence) : Job
-    private class Run<T>(val block: (LedgerBook) -> T, val done: CompletableDeferred<T>) : Job {
+    /** [writes] false for reads: a read must not bump [version], or everyone who re-reads on a bump would loop. */
+    private class Run<T>(val block: (LedgerBook) -> T, val done: CompletableDeferred<T>, val writes: Boolean) : Job {
         fun exec(b: LedgerBook) = try { done.complete(block(b)) } catch (e: Throwable) { done.completeExceptionally(e) }
     }
 
@@ -68,15 +69,17 @@ class LedgerWriter(
 
     fun submit(evidence: Evidence): Boolean = inbox.trySend(Ingest(evidence)).isSuccess
 
-    /** Runs [block] on the writer thread and returns its result; the block may write. */
-    suspend fun <T> write(block: (LedgerBook) -> T): T {
+    /** Runs [block] on the writer thread and returns its result; the block may write, and [version] goes up after it. */
+    suspend fun <T> write(block: (LedgerBook) -> T): T = run(block, writes = true)
+
+    /** Reads on the writer thread too, so a read never sees a half-applied write. Does not bump [version]. */
+    suspend fun <T> read(block: (LedgerBook) -> T): T = run(block, writes = false)
+
+    private suspend fun <T> run(block: (LedgerBook) -> T, writes: Boolean): T {
         val d = CompletableDeferred<T>()
-        inbox.send(Run(block, d))
+        inbox.send(Run(block, d, writes))
         return d.await()
     }
-
-    /** Reads on the writer thread too, so a read never sees a half-applied write. */
-    suspend fun <T> read(block: (LedgerBook) -> T): T = write(block)
 
     fun close() { inbox.close() }
 
@@ -97,6 +100,6 @@ class LedgerWriter(
             onError("ingest failed (${job.evidence.parserVersion})", e)
             false
         }
-        is Run<*> -> { job.exec(book); true }
+        is Run<*> -> { job.exec(book); job.writes }
     }
 }

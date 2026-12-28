@@ -104,4 +104,16 @@ class AppSettings(context: Context) {
     var onboardingDone: Boolean
         get() = prefs.getBoolean("onboarding.done", false)
         set(v) { prefs.edit().putBoolean("onboarding.done", v).apply() }
+
+    var speakAnswers: Boolean
+        get() = prefs.getBoolean("ui.speakAnswers", true)
+        set(v) { prefs.edit().putBoolean("ui.speakAnswers", v).apply() }
+
+    var reducedMotion: Boolean
+        get() = prefs.getBoolean("ui.reducedMotion", false)
+        set(v) { prefs.edit().putBoolean("ui.reducedMotion", v).apply() }
+
+    var appLock: Boolean
+        get() = prefs.getBoolean("ui.appLock", false)
+        set(v) { prefs.edit().putBoolean("ui.appLock", v).apply() }
 }

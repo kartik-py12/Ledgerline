@@ -3,7 +3,7 @@
 // is OFF and scripts/make-local-sdk.sh has produced android.jar, like :androidCheck.
 //
 // It compiles androidApp/src/main/kotlin with plain kotlin-jvm against android.jar, :shared (desktop
-// variant), :hubclient and :androidCheck (the capture classes), skipping files that import androidx.*
+// variant), :ui (desktop variant: the app implements its LedgerRepository and Platform), :hubclient and :androidCheck (the capture classes), skipping files that import androidx.*
 // or com.google.* (Activity, Play services, Credential Manager, WorkManager, SQLCipher's
 // androidx.sqlite glue). androidApp/src/test/kotlin is pure JVM and runs here as well as on CI
 // (testDebugUnitTest). `./gradlew :appCheck:skippedFiles` lists what only CI compiles.
@@ -64,6 +64,7 @@ java {
 dependencies {
     compileOnly(files(androidJar))
     implementation(projects.shared)
+    implementation(projects.ui)
     implementation(projects.hubclient)
     implementation(project(":androidCheck"))
     implementation(libs.kotlinx.coroutines.core)
