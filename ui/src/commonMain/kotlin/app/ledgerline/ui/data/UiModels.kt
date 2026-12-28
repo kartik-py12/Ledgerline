@@ -2,7 +2,8 @@ package app.ledgerline.ui.data
 
 /**
  * Assistant (Mac hub) connection states, one per row of hub-architecture.md section 10.
- * The phone renders every one of them; the watch reads the same value from /ledgerline/state.hub.
+ * The phone renders every one of them; the watch reads the same value from `/ledgerline/today` macState
+ * (wear/CONTRACT.md). androidApp logic/HubBridge maps the hub client's HubUiState to this and to the watch enum.
  */
 enum class HubState(val wire: String) {
     NOT_SET_UP("not_set_up"),

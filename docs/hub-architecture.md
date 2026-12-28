@@ -483,7 +483,7 @@ The phone and watch apps share one `applicationId` and signing key, which the Da
 
 ## 10. State matrix the UI must expose (requirement 7)
 
-The phone renders all of these; the watch reads `/ledgerline/state.hub`.
+The phone renders all of these; the watch reads the same state name from `macState` in the `/ledgerline/today` DataItem (wear/CONTRACT.md).
 
 | State | Meaning / detection | Phone shows | Watch shows | Still works |
 |---|---|---|---|---|
