@@ -38,6 +38,8 @@ sealed interface TxnDetailUiState {
         val goals: List<GoalOption>,
         val groupName: String?,
         val groupMembers: List<String>,
+        /** The group "Split this" shares with (the first group for now). */
+        val groupId: String? = null,
         val counterpartyVpa: String?,
         val sheet: DetailSheet = DetailSheet.None,
         val separateTarget: EvidenceLine? = null,
@@ -127,6 +129,7 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
             goals = repo.goals().map { GoalOption(it.id, it.name, it.percent, it.savedPaise, it.targetPaise) },
             groupName = ctx.groups.firstOrNull()?.group?.name,
             groupMembers = ctx.groups.firstOrNull()?.group?.members?.map { if (it.isMe) "You" else it.name } ?: emptyList(),
+            groupId = ctx.groups.firstOrNull()?.group?.id,
             counterpartyVpa = t.vpa,
             sheet = sheet,
             separateTarget = lines.firstOrNull { it.evidenceId == separateTarget },
@@ -168,7 +171,7 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
         refresh()
     }
     override fun samePayment() { repo.confirm(currentId); toast = "Kept as one payment"; refresh() }
-    override fun saveSplit(groupId: String) { repo.edit(currentId, mapOf(TxnFields.NOTE to "Split with ${repo.groups().firstOrNull { it.group.id == groupId }?.group?.name}")); sheet = DetailSheet.None; toast = "Split saved"; refresh() }
+    override fun saveSplit(groupId: String) { repo.shareToGroup(currentId, groupId); sheet = DetailSheet.None; toast = "Split saved"; refresh() }
     override fun saveNote(text: String) { repo.edit(currentId, mapOf(TxnFields.NOTE to text.ifBlank { null })); sheet = DetailSheet.None; refresh() }
     override fun toggleEdit() = mutate { editing = !editing }
 }
