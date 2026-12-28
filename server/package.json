@@ -18,7 +18,7 @@
     "class-validator": "0.15.1",
     "google-auth-library": "11.4.1",
     "helmet": "9.0.0",
-    "kysely": "0.29.10",
+    "kysely": "0.28.21",
     "nestjs-pino": "4.6.1",
     "pg": "8.23.1",
     "pino": "10.4.0",
@@ -43,5 +43,39 @@
     "ts-node": "10.9.2",
     "typescript": "5.9.3",
     "typescript-eslint": "8.78.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/src/main.js",
+    "start:dev": "ts-node src/main.ts",
+    "db:migrate": "node dist/scripts/migrate.js",
+    "db:migrate:dev": "ts-node scripts/migrate.ts",
+    "openapi": "ts-node scripts/openapi.ts",
+    "lint": "eslint . && tsc --noEmit -p tsconfig.json",
+    "test": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js",
+    "test:unit": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js test/unit",
+    "test:e2e": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js test/e2e",
+    "test:cov": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js --coverage"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "roots": [
+      "<rootDir>/test"
+    ],
+    "testRegex": "\\.(spec|e2e-spec)\\.ts$",
+    "testTimeout": 60000,
+    "collectCoverageFrom": [
+      "src/**/*.ts",
+      "!src/main.ts"
+    ],
+    "transform": {
+      "^.+\\.ts$": [
+        "ts-jest",
+        {
+          "tsconfig": "tsconfig.json"
+        }
+      ]
+    }
   }
 }
