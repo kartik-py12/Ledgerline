@@ -47,7 +47,7 @@ import java.util.concurrent.Executors
  */
 class AppGraph(
     val context: Context,
-    openStore: () -> LedgerStore,
+    openStore: (SecurePrefs) -> LedgerStore,
     val gmail: GmailTokenProvider?,
     watchSender: WatchSender,
     val config: Config,
@@ -62,7 +62,7 @@ class AppGraph(
     val capture = CaptureBridge(context)
 
     private val writerThread = Executors.newSingleThreadExecutor { r -> Thread(r, "ledger-writer").apply { isDaemon = true } }
-    val writer = LedgerWriter({ LedgerBook(openStore()) }, scope, writerThread.asCoroutineDispatcher(), onError = { m, e -> Log.e(TAG, m, e) })
+    val writer = LedgerWriter({ LedgerBook(openStore(secure)) }, scope, writerThread.asCoroutineDispatcher(), onError = { m, e -> Log.e(TAG, m, e) })
 
     val mapper = ReplicaMapper(secure.secret("replica.idKey.v1", 32))
 

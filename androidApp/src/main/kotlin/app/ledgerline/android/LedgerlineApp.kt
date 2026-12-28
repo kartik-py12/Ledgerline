@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import app.ledgerline.android.data.AppSettings
 import app.ledgerline.android.data.EncryptedLedgerDb
 import app.ledgerline.android.system.GmailAuth
 import app.ledgerline.android.watch.DataLayerWatchSender
@@ -41,12 +42,13 @@ class LedgerlineApp : Application(), CaptureHost {
             sharingBaseUrl = BuildConfig.SHARING_BASE_URL,
             googleServerClientId = BuildConfig.GOOGLE_SERVER_CLIENT_ID,
         )
-        // Built before the graph so the graph can hand it to capture; reads the owner's switch lazily.
-        lateinit var g: AppGraph
-        gmailAuth = GmailAuth(this, configured = config.googleServerClientId.isNotBlank(), enabled = { g.settings.gmailEnabled })
-        g = AppGraph(
+        // Built before the graph so the graph can hand it to capture; reads the owner's switch when asked.
+        val settings = AppSettings(this)
+        gmailAuth = GmailAuth(this, configured = config.googleServerClientId.isNotBlank(), enabled = { settings.gmailEnabled })
+        val g = AppGraph(
             context = this,
-            openStore = { SqlLedgerStore(LedgerDb(EncryptedLedgerDb.driver(this, g.secure))) },
+            // Runs on the ledger writer thread, which may start before this constructor returns: use only its argument.
+            openStore = { secure -> SqlLedgerStore(LedgerDb(EncryptedLedgerDb.driver(this, secure))) },
             gmail = gmailAuth,
             watchSender = DataLayerWatchSender(this),
             config = config,

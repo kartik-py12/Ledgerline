@@ -35,6 +35,8 @@ class MainActivity : ComponentActivity() {
     private val shell = MutableStateFlow(ShellState())
     private var pendingInvite: String? = null
 
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshShell() }
+
     private val gmailConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         val ok = app.gmailAuth.onConsentResult(r.data)
         if (ok) GmailSyncWorker.schedule(this)
@@ -68,12 +70,6 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        refreshShell()
-    }
-
     private fun refreshShell() {
         val g = graph
         shell.update {
@@ -103,7 +99,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private val actions = object : AppActions {
-        override fun openPermission(step: Onboarding.Step) { Onboarding.open(this@MainActivity, step) }
+        override fun openPermission(step: Onboarding.Step) {
+            if (step == Onboarding.Step.POST_NOTIFICATIONS && android.os.Build.VERSION.SDK_INT >= 33) {
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            } else Onboarding.open(this@MainActivity, step)
+        }
 
         override fun connectGmail() {
             lifecycleScope.launch {
