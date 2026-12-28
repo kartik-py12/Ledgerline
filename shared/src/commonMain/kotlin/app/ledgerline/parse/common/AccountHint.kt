@@ -6,17 +6,19 @@ package app.ledgerline.parse.common
  */
 object AccountHint {
     private val banks: List<Pair<Regex, String>> = listOf(
-        Regex("""\bstate\s+bank(?:\s+of\s+india)?\b|\bSBI\b|\bYONO\b""", RegexOption.IGNORE_CASE) to "SBI",
+        Regex("""\bstate\s+bank(?:\s+of\s+india)?\b|\bSBI|\bYONO\b""", RegexOption.IGNORE_CASE) to "SBI",
         Regex("""\bslice\b""", RegexOption.IGNORE_CASE) to "Slice",
-        Regex("""\bHDFC\b""", RegexOption.IGNORE_CASE) to "HDFC",
-        Regex("""\bICICI\b""", RegexOption.IGNORE_CASE) to "ICICI",
-        Regex("""\bAxis\b""", RegexOption.IGNORE_CASE) to "Axis",
-        Regex("""\bKotak\b""", RegexOption.IGNORE_CASE) to "Kotak",
+        Regex("""\bHDFC""", RegexOption.IGNORE_CASE) to "HDFC",
+        Regex("""\bICICI""", RegexOption.IGNORE_CASE) to "ICICI",
+        Regex("""\bAxis(?:\b|BK)""", RegexOption.IGNORE_CASE) to "Axis",
+        Regex("""\bKotak""", RegexOption.IGNORE_CASE) to "Kotak",
         Regex("""\bPaytm\s+Payments\s+Bank\b""", RegexOption.IGNORE_CASE) to "Paytm PB",
     )
     private val card = Regex("""\b(?:credit|debit)?\s*card\b""", RegexOption.IGNORE_CASE)
 
-    fun bankOf(text: String): String? = banks.firstOrNull { it.first.containsMatchIn(text) }?.second
+    /** The bank named earliest in [text] (the sender id comes first in parser contexts). */
+    fun bankOf(text: String): String? =
+        banks.mapNotNull { (rx, name) -> rx.find(text)?.let { it.range.first to name } }.minByOrNull { it.first }?.second
 
     /**
      * [raw] is the account fragment a rule extracted (may be null); [context] is the wider text,
