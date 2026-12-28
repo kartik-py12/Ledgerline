@@ -60,3 +60,26 @@ tasks.register<JavaExec>("renderWatchScreens") {
     outputs.dir(watchShots)
     outputs.upToDateWhen { false }
 }
+
+// Optional local type-check of the watch's framework-only Android code (no androidx / Google imports:
+// platform/AtomicFileBytesStore, Speaker, Haptics, VoiceInput) against a real android.jar, like
+// :androidCheck does for capture/. Point -Pledgerline.localAndroidJar=... at the jar from
+// scripts/make-local-sdk.sh, or keep it in build-local-sdk/. Skipped when no jar is found. CI is the real check.
+val localAndroidJar: String? = (findProperty("ledgerline.localAndroidJar") as String?)
+    ?: rootProject.file("build-local-sdk/platforms/android-37/android.jar").takeIf { it.isFile }?.absolutePath
+if (localAndroidJar != null) {
+    val frameworkCheck = sourceSets.create("frameworkCheck") {
+        kotlin {
+            srcDir(wearPkg)
+            include("platform/**")
+            exclude { e -> !e.isDirectory && Regex("""^import\s+(androidx\.|com\.google\.)""", RegexOption.MULTILINE).containsMatchIn(e.file.readText()) }
+        }
+        compileClasspath += sourceSets["main"].output + sourceSets["main"].compileClasspath
+    }
+    dependencies { "frameworkCheckCompileOnly"(files(localAndroidJar)) }
+    tasks.register("androidFrameworkCheck") {
+        group = "verification"
+        description = "Compiles wear/ framework-only sources against android.jar."
+        dependsOn(tasks.named("compileFrameworkCheckKotlin"))
+    }
+}

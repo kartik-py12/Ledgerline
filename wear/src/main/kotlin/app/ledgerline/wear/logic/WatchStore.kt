@@ -224,8 +224,9 @@ class WatchStore(
     suspend fun afford(requestId: String, item: String, price: Long, wishId: String?): Boolean =
         request(WatchPaths.AFFORD, AffordRequest.serializer(), AffordRequest(requestId = requestId, item = item, price = price, wishId = wishId))
 
-    suspend fun ask(requestId: String, text: String, lang: String = "en-IN"): Boolean =
-        request(WatchPaths.ASK, AskRequest.serializer(), AskRequest(requestId = requestId, text = text.take(500), lang = lang, createdAt = clock()))
+    suspend fun ask(requestId: String, text: String, lang: String = "en-IN", queueIfAway: Boolean = false): Boolean =
+        request(WatchPaths.ASK, AskRequest.serializer(),
+            AskRequest(requestId = requestId, text = text.take(500), lang = lang, createdAt = clock(), queueIfAway = queueIfAway))
 
     suspend fun cancelAsk(requestId: String): Boolean = request(WatchPaths.ASK_CANCEL, AskCancel.serializer(), AskCancel(requestId = requestId))
 

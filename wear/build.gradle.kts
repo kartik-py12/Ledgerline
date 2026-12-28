@@ -11,7 +11,10 @@ android {
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "app.ledgerline.wear"
+        // Same applicationId as the phone app: the Wearable Data Layer only connects a phone app and a
+        // watch app that share the package name AND the signing certificate. They live on different
+        // devices, so the shared id never collides. (namespace stays app.ledgerline.wear for R.)
+        applicationId = "app.ledgerline"
         minSdk = libs.versions.android.wear.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1

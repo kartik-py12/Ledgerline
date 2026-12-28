@@ -47,6 +47,8 @@ object WatchMapper {
         now: Long,
         mac: MacDto = MacDto(HubState.NOT_SET_UP),
         needsReview: Int = 0,
+        accounts: List<Account> = emptyList(),
+        defaultAccountId: String? = null,
     ): TodayDto = TodayDto(
         date = view.date.toString(),
         safeToSpend = view.safeToSpendTodayPaise,
@@ -61,8 +63,22 @@ object WatchMapper {
         daysLeft = view.daysLeft,
         nextIncome = view.nextIncome?.let { "${it.name} on ${MoneyModel.shortDate(it.date)}" },
         needsReview = needsReview,
+        accounts = accountChoices(accounts, defaultAccountId),
         asOf = now,
     )
+
+    /** Live accounts for Quick add, the default first, at most 4 (one tap cycles through them). */
+    fun accountChoices(accounts: List<Account>, defaultAccountId: String? = null): List<AccountChoiceDto> =
+        accounts.filterNot { it.archived }
+            .sortedWith(compareBy<Account> { it.id != defaultAccountId }.thenBy { it.name })
+            .take(4)
+            .map { AccountChoiceDto(it.id, shortName(it)) }
+
+    /** "SBI Savings" -> "SBI"; names of one word stay as they are; at most 10 characters. */
+    fun shortName(a: Account): String {
+        val first = a.name.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        return (if (first.length >= 2) first else a.name.trim()).take(10)
+    }
 
     // ---- recent ------------------------------------------------------------------------------
 

@@ -129,8 +129,18 @@ data class TodayDto(
     val nextIncome: String? = null,
     /** Transactions waiting for the owner's review on the phone. */
     val needsReview: Int = 0,
+    /** Accounts Quick add can pick from, default first. Empty: the phone picks. */
+    val accounts: List<AccountChoiceDto> = emptyList(),
     /** When the phone computed this. */
     val asOf: Long = 0,
+)
+
+/** An account the watch's Quick add can pick ("Slice", "SBI", "Cash"). */
+@Serializable
+data class AccountChoiceDto(
+    val id: String = "",
+    /** Short display name. */
+    val name: String = "",
 )
 
 /** One row of `/ledgerline/recent`. */
@@ -324,6 +334,8 @@ data class AskRequest(
     val text: String = "",
     val lang: String = "en-IN",
     val createdAt: Long = 0,
+    /** The owner tapped "Ask when it's back": if the Mac is asleep or away, keep it and answer later as a notification. */
+    val queueIfAway: Boolean = false,
 )
 
 /** `/ledgerline/ask/cancel`. */

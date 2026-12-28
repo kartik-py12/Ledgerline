@@ -128,6 +128,18 @@ class WatchMapperTest {
         assertTrue(r.ok)
     }
 
+    @Test
+    fun accountChoicesPutTheDefaultFirstWithShortNames() {
+        val accounts = book.store.accounts()
+        val choices = WatchMapper.accountChoices(accounts, defaultAccountId = SampleData.SBI)
+        assertEquals(SampleData.SBI, choices.first().id)
+        assertTrue(choices.all { it.name.length in 2..10 })
+        assertEquals("SBI", choices.first().name)
+        val dto = WatchMapper.today(book.today(now), month.captureState, now, accounts = accounts, defaultAccountId = SampleData.SLICE)
+        assertEquals(SampleData.SLICE, dto.accounts.first().id)
+        assertTrue(WatchMapper.accountChoices(accounts.map { it.copy(archived = true) }).isEmpty())
+    }
+
     // ---- quick add ---------------------------------------------------------------------------
 
     private val req = QuickAddRequest(clientId = "w-7f3a", amount = 120_00, category = Categories.FOOD, account = SampleData.SLICE, note = "Chai", createdAt = SampleData.NOW + 60_000)
