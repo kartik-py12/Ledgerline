@@ -1,8 +1,8 @@
-import type { NetBalance, Transfer } from './simplify';
+import { NetBalance, simplifyDebts, Transfer } from './simplify';
 
 export interface ExpenseForBalance {
-  payerMemberId: string;
-  totalPaise: number;
+  /** Who put money in; sums to the expense total. Usually one payer. */
+  payers: readonly { memberId: string; paidPaise: number }[];
   shares: readonly { memberId: string; sharePaise: number }[];
 }
 
@@ -28,7 +28,7 @@ export function computeNetBalances(
   for (const id of memberOrder) net.set(id, 0);
   const add = (id: string, v: number) => net.set(id, (net.get(id) ?? 0) + v);
   for (const e of expenses) {
-    add(e.payerMemberId, e.totalPaise);
+    for (const p of e.payers) add(p.memberId, p.paidPaise);
     for (const s of e.shares) add(s.memberId, -s.sharePaise);
   }
   for (const s of settlements) {
@@ -39,9 +39,11 @@ export function computeNetBalances(
 }
 
 /**
- * Raw pairwise debts without simplification: each sharer owes the payer
- * their share; a settlement from A to B reduces what A owes B. Netted per
- * pair; ordered by (first member's position, second member's position).
+ * Raw pairwise debts without cross-expense simplification. Within one expense,
+ * the people who owe (share above what they paid) pay the people who are owed,
+ * by the same greedy rule as simplification; with a single payer that is simply
+ * "each sharer owes the payer their share". A settlement from A to B reduces
+ * what A owes B. Netted per pair; ordered by member positions.
  */
 export function computePairwiseDebts(
   memberOrder: readonly string[],
@@ -65,7 +67,11 @@ export function computePairwiseDebts(
     owed.set(key, cur);
   };
   for (const e of expenses) {
-    for (const s of e.shares) addDebt(s.memberId, e.payerMemberId, s.sharePaise);
+    const ids = [...new Set([...e.payers.map((p) => p.memberId), ...e.shares.map((s) => s.memberId)])].sort(
+      (x, y) => posOf(x) - posOf(y),
+    );
+    const own = computeNetBalances(ids, [e], []);
+    for (const t of simplifyDebts(own)) addDebt(t.fromMemberId, t.toMemberId, t.amountPaise);
   }
   for (const s of settlements) addDebt(s.fromMemberId, s.toMemberId, -s.amountPaise);
   return [...owed.values()]

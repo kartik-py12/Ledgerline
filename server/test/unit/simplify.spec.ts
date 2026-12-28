@@ -33,9 +33,16 @@ describe('debt simplification', () => {
         const total = r.int(1, 500_000);
         const participants = order.filter(() => r.next() < 0.7);
         if (participants.length === 0) participants.push(order[0]);
+        const payerCount = r.next() < 0.25 ? r.int(2, Math.min(3, n)) : 1;
+        const payerIds = [...order].sort(() => r.next() - 0.5).slice(0, payerCount);
+        let left = total;
+        const payers = payerIds.map((memberId, k) => {
+          const paidPaise = k === payerIds.length - 1 ? left : r.int(0, left);
+          left -= paidPaise;
+          return { memberId, paidPaise };
+        });
         return {
-          payerMemberId: r.pick(order),
-          totalPaise: total,
+          payers,
           shares: computeSplit(total, 'equal', participants.map((memberId) => ({ memberId }))),
         };
       });

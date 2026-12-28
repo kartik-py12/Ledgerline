@@ -1,105 +1,1068 @@
 {
   "version": 1,
   "description": "Shared split vectors for Ledgerline. The Kotlin core (app.ledgerline.core.split) and the NestJS sharing server must produce exactly these results. Money is integer paise.",
-  "rule": "equal/percent/shares: each participant with weight w gets floor(total * w / W), W = sum of weights (equal: w = 1; percent: basis points, W must be 10000; shares: integer counts). The remainder R = total - sum(floors) goes 1 paisa each to the first R participants with w > 0, in the given (stable member) order. exact: given paise, must sum to total. simplify: repeat { creditor = largest positive balance (ties: earliest), debtor = most negative (ties: earliest), amount = min(credit, -debt), emit debtor -> creditor } until all zero.",
+  "rule": "equal/percent/shares: each participant with weight w gets floor(total * w / W), W = sum of weights (equal: w = 1; percent: basis points, W must be 10000; shares: integer counts). The remainder R = total - sum(floors) goes 1 paisa each to the first R participants with w > 0, in the given (stable member) order. exact: given paise, must sum to total. A missing value counts as 0. Totals 0..100000000000 paise. Error codes are the Kotlin SplitError names in lower case. simplify: repeat { creditor = largest positive balance (ties: earliest), debtor = most negative (ties: earliest), amount = min(credit, -debt), emit debtor -> creditor } until all zero.",
   "splits": [
-    { "name": "equal 100 over 3: first member gets the extra paisa", "totalPaise": 100, "type": "equal",
-      "participants": [{ "memberId": "a" }, { "memberId": "b" }, { "memberId": "c" }],
-      "expected": [{ "memberId": "a", "sharePaise": 34 }, { "memberId": "b", "sharePaise": 33 }, { "memberId": "c", "sharePaise": 33 }] },
-    { "name": "equal 1000 over 4: no remainder", "totalPaise": 1000, "type": "equal",
-      "participants": [{ "memberId": "a" }, { "memberId": "b" }, { "memberId": "c" }, { "memberId": "d" }],
-      "expected": [{ "memberId": "a", "sharePaise": 250 }, { "memberId": "b", "sharePaise": 250 }, { "memberId": "c", "sharePaise": 250 }, { "memberId": "d", "sharePaise": 250 }] },
-    { "name": "equal 1 paisa over 3", "totalPaise": 1, "type": "equal",
-      "participants": [{ "memberId": "a" }, { "memberId": "b" }, { "memberId": "c" }],
-      "expected": [{ "memberId": "a", "sharePaise": 1 }, { "memberId": "b", "sharePaise": 0 }, { "memberId": "c", "sharePaise": 0 }] },
-    { "name": "equal 200 over 3: two extra paise", "totalPaise": 200, "type": "equal",
-      "participants": [{ "memberId": "a" }, { "memberId": "b" }, { "memberId": "c" }],
-      "expected": [{ "memberId": "a", "sharePaise": 67 }, { "memberId": "b", "sharePaise": 67 }, { "memberId": "c", "sharePaise": 66 }] },
-    { "name": "equal 10001 over 7", "totalPaise": 10001, "type": "equal",
-      "participants": [{ "memberId": "a" }, { "memberId": "b" }, { "memberId": "c" }, { "memberId": "d" }, { "memberId": "e" }, { "memberId": "f" }, { "memberId": "g" }],
-      "expected": [{ "memberId": "a", "sharePaise": 1429 }, { "memberId": "b", "sharePaise": 1429 }, { "memberId": "c", "sharePaise": 1429 }, { "memberId": "d", "sharePaise": 1429 }, { "memberId": "e", "sharePaise": 1429 }, { "memberId": "f", "sharePaise": 1428 }, { "memberId": "g", "sharePaise": 1428 }] },
-    { "name": "equal order matters: c listed first gets the paisa", "totalPaise": 100, "type": "equal",
-      "participants": [{ "memberId": "c" }, { "memberId": "a" }, { "memberId": "b" }],
-      "expected": [{ "memberId": "c", "sharePaise": 34 }, { "memberId": "a", "sharePaise": 33 }, { "memberId": "b", "sharePaise": 33 }] },
-    { "name": "equal single participant", "totalPaise": 12345, "type": "equal",
-      "participants": [{ "memberId": "a" }],
-      "expected": [{ "memberId": "a", "sharePaise": 12345 }] },
-    { "name": "equal large total", "totalPaise": 999999999999, "type": "equal",
-      "participants": [{ "memberId": "a" }, { "memberId": "b" }, { "memberId": "c" }],
-      "expected": [{ "memberId": "a", "sharePaise": 333333333333 }, { "memberId": "b", "sharePaise": 333333333333 }, { "memberId": "c", "sharePaise": 333333333333 }] },
-    { "name": "exact 600 + 400", "totalPaise": 1000, "type": "exact",
-      "participants": [{ "memberId": "a", "value": 600 }, { "memberId": "b", "value": 400 }],
-      "expected": [{ "memberId": "a", "sharePaise": 600 }, { "memberId": "b", "sharePaise": 400 }] },
-    { "name": "exact with a zero share", "totalPaise": 500, "type": "exact",
-      "participants": [{ "memberId": "a", "value": 500 }, { "memberId": "b", "value": 0 }],
-      "expected": [{ "memberId": "a", "sharePaise": 500 }, { "memberId": "b", "sharePaise": 0 }] },
-    { "name": "exact that does not sum to the total", "totalPaise": 1000, "type": "exact",
-      "participants": [{ "memberId": "a", "value": 600 }, { "memberId": "b", "value": 300 }],
-      "error": "exact_sum_mismatch" },
-    { "name": "percent 50/30/20", "totalPaise": 1000, "type": "percent",
-      "participants": [{ "memberId": "a", "value": 5000 }, { "memberId": "b", "value": 3000 }, { "memberId": "c", "value": 2000 }],
-      "expected": [{ "memberId": "a", "sharePaise": 500 }, { "memberId": "b", "sharePaise": 300 }, { "memberId": "c", "sharePaise": 200 }] },
-    { "name": "percent 33.33/33.33/33.34 of 100", "totalPaise": 100, "type": "percent",
-      "participants": [{ "memberId": "a", "value": 3333 }, { "memberId": "b", "value": 3333 }, { "memberId": "c", "value": 3334 }],
-      "expected": [{ "memberId": "a", "sharePaise": 34 }, { "memberId": "b", "sharePaise": 33 }, { "memberId": "c", "sharePaise": 33 }] },
-    { "name": "percent: zero-weight member never gets remainder", "totalPaise": 101, "type": "percent",
-      "participants": [{ "memberId": "a", "value": 0 }, { "memberId": "b", "value": 5000 }, { "memberId": "c", "value": 5000 }],
-      "expected": [{ "memberId": "a", "sharePaise": 0 }, { "memberId": "b", "sharePaise": 51 }, { "memberId": "c", "sharePaise": 50 }] },
-    { "name": "percent 0.01% / 99.99% of 99999", "totalPaise": 99999, "type": "percent",
-      "participants": [{ "memberId": "a", "value": 1 }, { "memberId": "b", "value": 9999 }],
-      "expected": [{ "memberId": "a", "sharePaise": 10 }, { "memberId": "b", "sharePaise": 99989 }] },
-    { "name": "percent not summing to 100%", "totalPaise": 1000, "type": "percent",
-      "participants": [{ "memberId": "a", "value": 5000 }, { "memberId": "b", "value": 4000 }],
-      "error": "percent_sum_mismatch" },
-    { "name": "shares 2:1:1", "totalPaise": 1000, "type": "shares",
-      "participants": [{ "memberId": "a", "value": 2 }, { "memberId": "b", "value": 1 }, { "memberId": "c", "value": 1 }],
-      "expected": [{ "memberId": "a", "sharePaise": 500 }, { "memberId": "b", "sharePaise": 250 }, { "memberId": "c", "sharePaise": 250 }] },
-    { "name": "shares 1:2 of 100: remainder by order, not by largest fraction", "totalPaise": 100, "type": "shares",
-      "participants": [{ "memberId": "a", "value": 1 }, { "memberId": "b", "value": 2 }],
-      "expected": [{ "memberId": "a", "sharePaise": 34 }, { "memberId": "b", "sharePaise": 66 }] },
-    { "name": "shares 0:3:3 of 7", "totalPaise": 7, "type": "shares",
-      "participants": [{ "memberId": "a", "value": 0 }, { "memberId": "b", "value": 3 }, { "memberId": "c", "value": 3 }],
-      "expected": [{ "memberId": "a", "sharePaise": 0 }, { "memberId": "b", "sharePaise": 4 }, { "memberId": "c", "sharePaise": 3 }] },
-    { "name": "shares all zero", "totalPaise": 100, "type": "shares",
-      "participants": [{ "memberId": "a", "value": 0 }, { "memberId": "b", "value": 0 }],
-      "error": "zero_total_weight" },
-    { "name": "duplicate participant", "totalPaise": 100, "type": "equal",
-      "participants": [{ "memberId": "a" }, { "memberId": "a" }],
-      "error": "duplicate_participant" },
-    { "name": "zero total", "totalPaise": 0, "type": "equal",
-      "participants": [{ "memberId": "a" }],
-      "error": "invalid_total" },
-    { "name": "no participants", "totalPaise": 100, "type": "equal",
+    {
+      "name": "equal 100 over 3: first member gets the extra paisa",
+      "totalPaise": 100,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "b"
+        },
+        {
+          "memberId": "c"
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 34
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 33
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 33
+        }
+      ]
+    },
+    {
+      "name": "equal 1000 over 4: no remainder",
+      "totalPaise": 1000,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "b"
+        },
+        {
+          "memberId": "c"
+        },
+        {
+          "memberId": "d"
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 250
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 250
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 250
+        },
+        {
+          "memberId": "d",
+          "sharePaise": 250
+        }
+      ]
+    },
+    {
+      "name": "equal 1 paisa over 3",
+      "totalPaise": 1,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "b"
+        },
+        {
+          "memberId": "c"
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 1
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 0
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 0
+        }
+      ]
+    },
+    {
+      "name": "equal 200 over 3: two extra paise",
+      "totalPaise": 200,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "b"
+        },
+        {
+          "memberId": "c"
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 67
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 67
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 66
+        }
+      ]
+    },
+    {
+      "name": "equal 10001 over 7",
+      "totalPaise": 10001,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "b"
+        },
+        {
+          "memberId": "c"
+        },
+        {
+          "memberId": "d"
+        },
+        {
+          "memberId": "e"
+        },
+        {
+          "memberId": "f"
+        },
+        {
+          "memberId": "g"
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 1429
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 1429
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 1429
+        },
+        {
+          "memberId": "d",
+          "sharePaise": 1429
+        },
+        {
+          "memberId": "e",
+          "sharePaise": 1429
+        },
+        {
+          "memberId": "f",
+          "sharePaise": 1428
+        },
+        {
+          "memberId": "g",
+          "sharePaise": 1428
+        }
+      ]
+    },
+    {
+      "name": "equal order matters: c listed first gets the paisa",
+      "totalPaise": 100,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "c"
+        },
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "b"
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "c",
+          "sharePaise": 34
+        },
+        {
+          "memberId": "a",
+          "sharePaise": 33
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 33
+        }
+      ]
+    },
+    {
+      "name": "equal single participant",
+      "totalPaise": 12345,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 12345
+        }
+      ]
+    },
+    {
+      "name": "equal large total",
+      "totalPaise": 99999999999,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "b"
+        },
+        {
+          "memberId": "c"
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 33333333333
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 33333333333
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 33333333333
+        }
+      ]
+    },
+    {
+      "name": "exact 600 + 400",
+      "totalPaise": 1000,
+      "type": "exact",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 600
+        },
+        {
+          "memberId": "b",
+          "value": 400
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 600
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 400
+        }
+      ]
+    },
+    {
+      "name": "exact with a zero share",
+      "totalPaise": 500,
+      "type": "exact",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 500
+        },
+        {
+          "memberId": "b",
+          "value": 0
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 500
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 0
+        }
+      ]
+    },
+    {
+      "name": "exact that does not sum to the total",
+      "totalPaise": 1000,
+      "type": "exact",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 600
+        },
+        {
+          "memberId": "b",
+          "value": 300
+        }
+      ],
+      "error": "exact_sum"
+    },
+    {
+      "name": "percent 50/30/20",
+      "totalPaise": 1000,
+      "type": "percent",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 5000
+        },
+        {
+          "memberId": "b",
+          "value": 3000
+        },
+        {
+          "memberId": "c",
+          "value": 2000
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 500
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 300
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 200
+        }
+      ]
+    },
+    {
+      "name": "percent 33.33/33.33/33.34 of 100",
+      "totalPaise": 100,
+      "type": "percent",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 3333
+        },
+        {
+          "memberId": "b",
+          "value": 3333
+        },
+        {
+          "memberId": "c",
+          "value": 3334
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 34
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 33
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 33
+        }
+      ]
+    },
+    {
+      "name": "percent: zero-weight member never gets remainder",
+      "totalPaise": 101,
+      "type": "percent",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 0
+        },
+        {
+          "memberId": "b",
+          "value": 5000
+        },
+        {
+          "memberId": "c",
+          "value": 5000
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 0
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 51
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 50
+        }
+      ]
+    },
+    {
+      "name": "percent 0.01% / 99.99% of 99999",
+      "totalPaise": 99999,
+      "type": "percent",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 1
+        },
+        {
+          "memberId": "b",
+          "value": 9999
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 10
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 99989
+        }
+      ]
+    },
+    {
+      "name": "percent not summing to 100%",
+      "totalPaise": 1000,
+      "type": "percent",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 5000
+        },
+        {
+          "memberId": "b",
+          "value": 4000
+        }
+      ],
+      "error": "percent_sum"
+    },
+    {
+      "name": "shares 2:1:1",
+      "totalPaise": 1000,
+      "type": "shares",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 2
+        },
+        {
+          "memberId": "b",
+          "value": 1
+        },
+        {
+          "memberId": "c",
+          "value": 1
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 500
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 250
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 250
+        }
+      ]
+    },
+    {
+      "name": "shares 1:2 of 100: remainder by order, not by largest fraction",
+      "totalPaise": 100,
+      "type": "shares",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 1
+        },
+        {
+          "memberId": "b",
+          "value": 2
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 34
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 66
+        }
+      ]
+    },
+    {
+      "name": "shares 0:3:3 of 7",
+      "totalPaise": 7,
+      "type": "shares",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 0
+        },
+        {
+          "memberId": "b",
+          "value": 3
+        },
+        {
+          "memberId": "c",
+          "value": 3
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 0
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 4
+        },
+        {
+          "memberId": "c",
+          "sharePaise": 3
+        }
+      ]
+    },
+    {
+      "name": "shares all zero",
+      "totalPaise": 100,
+      "type": "shares",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 0
+        },
+        {
+          "memberId": "b",
+          "value": 0
+        }
+      ],
+      "error": "zero_weights"
+    },
+    {
+      "name": "duplicate participant",
+      "totalPaise": 100,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "a"
+        }
+      ],
+      "error": "duplicate_member"
+    },
+    {
+      "name": "negative total",
+      "totalPaise": -5,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        }
+      ],
+      "error": "negative_total"
+    },
+    {
+      "name": "no participants",
+      "totalPaise": 100,
+      "type": "equal",
       "participants": [],
-      "error": "no_participants" }
+      "error": "empty_members"
+    },
+    {
+      "name": "equal zero total",
+      "totalPaise": 0,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "b"
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 0
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 0
+        }
+      ]
+    },
+    {
+      "name": "total above the cap",
+      "totalPaise": 100000000001,
+      "type": "equal",
+      "participants": [
+        {
+          "memberId": "a"
+        }
+      ],
+      "error": "overflow"
+    },
+    {
+      "name": "percent: missing value counts as zero",
+      "totalPaise": 999,
+      "type": "percent",
+      "participants": [
+        {
+          "memberId": "a"
+        },
+        {
+          "memberId": "b",
+          "value": 10000
+        }
+      ],
+      "expected": [
+        {
+          "memberId": "a",
+          "sharePaise": 0
+        },
+        {
+          "memberId": "b",
+          "sharePaise": 999
+        }
+      ]
+    },
+    {
+      "name": "shares weight above max",
+      "totalPaise": 100,
+      "type": "shares",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": 1000001
+        }
+      ],
+      "error": "overflow"
+    },
+    {
+      "name": "negative weight",
+      "totalPaise": 100,
+      "type": "shares",
+      "participants": [
+        {
+          "memberId": "a",
+          "value": -1
+        },
+        {
+          "memberId": "b",
+          "value": 2
+        }
+      ],
+      "error": "negative_weight"
+    }
   ],
   "simplify": [
-    { "name": "one debt", "balances": [{ "memberId": "a", "netPaise": 100 }, { "memberId": "b", "netPaise": -100 }],
-      "expected": [{ "fromMemberId": "b", "toMemberId": "a", "amountPaise": 100 }] },
-    { "name": "biggest debtor pays first", "balances": [{ "memberId": "a", "netPaise": 300 }, { "memberId": "b", "netPaise": -100 }, { "memberId": "c", "netPaise": -200 }],
-      "expected": [{ "fromMemberId": "c", "toMemberId": "a", "amountPaise": 200 }, { "fromMemberId": "b", "toMemberId": "a", "amountPaise": 100 }] },
-    { "name": "one debtor, two creditors", "balances": [{ "memberId": "a", "netPaise": -300 }, { "memberId": "b", "netPaise": 100 }, { "memberId": "c", "netPaise": 200 }],
-      "expected": [{ "fromMemberId": "a", "toMemberId": "c", "amountPaise": 200 }, { "fromMemberId": "a", "toMemberId": "b", "amountPaise": 100 }] },
-    { "name": "ties break by member order", "balances": [{ "memberId": "a", "netPaise": 100 }, { "memberId": "b", "netPaise": 100 }, { "memberId": "c", "netPaise": -100 }, { "memberId": "d", "netPaise": -100 }],
-      "expected": [{ "fromMemberId": "c", "toMemberId": "a", "amountPaise": 100 }, { "fromMemberId": "d", "toMemberId": "b", "amountPaise": 100 }] },
-    { "name": "all settled", "balances": [{ "memberId": "a", "netPaise": 0 }, { "memberId": "b", "netPaise": 0 }],
-      "expected": [] },
-    { "name": "three debtors to one creditor with a tie", "balances": [{ "memberId": "a", "netPaise": 50 }, { "memberId": "b", "netPaise": -20 }, { "memberId": "c", "netPaise": -20 }, { "memberId": "d", "netPaise": -10 }],
-      "expected": [{ "fromMemberId": "b", "toMemberId": "a", "amountPaise": 20 }, { "fromMemberId": "c", "toMemberId": "a", "amountPaise": 20 }, { "fromMemberId": "d", "toMemberId": "a", "amountPaise": 10 }] },
-    { "name": "creditor order changes mid-way", "balances": [{ "memberId": "a", "netPaise": 70 }, { "memberId": "b", "netPaise": 30 }, { "memberId": "c", "netPaise": -60 }, { "memberId": "d", "netPaise": -40 }],
-      "expected": [{ "fromMemberId": "c", "toMemberId": "a", "amountPaise": 60 }, { "fromMemberId": "d", "toMemberId": "b", "amountPaise": 30 }, { "fromMemberId": "d", "toMemberId": "a", "amountPaise": 10 }] },
-    { "name": "middle member is even", "balances": [{ "memberId": "a", "netPaise": -100 }, { "memberId": "b", "netPaise": 0 }, { "memberId": "c", "netPaise": 100 }],
-      "expected": [{ "fromMemberId": "a", "toMemberId": "c", "amountPaise": 100 }] }
+    {
+      "name": "one debt",
+      "balances": [
+        {
+          "memberId": "a",
+          "netPaise": 100
+        },
+        {
+          "memberId": "b",
+          "netPaise": -100
+        }
+      ],
+      "expected": [
+        {
+          "fromMemberId": "b",
+          "toMemberId": "a",
+          "amountPaise": 100
+        }
+      ]
+    },
+    {
+      "name": "biggest debtor pays first",
+      "balances": [
+        {
+          "memberId": "a",
+          "netPaise": 300
+        },
+        {
+          "memberId": "b",
+          "netPaise": -100
+        },
+        {
+          "memberId": "c",
+          "netPaise": -200
+        }
+      ],
+      "expected": [
+        {
+          "fromMemberId": "c",
+          "toMemberId": "a",
+          "amountPaise": 200
+        },
+        {
+          "fromMemberId": "b",
+          "toMemberId": "a",
+          "amountPaise": 100
+        }
+      ]
+    },
+    {
+      "name": "one debtor, two creditors",
+      "balances": [
+        {
+          "memberId": "a",
+          "netPaise": -300
+        },
+        {
+          "memberId": "b",
+          "netPaise": 100
+        },
+        {
+          "memberId": "c",
+          "netPaise": 200
+        }
+      ],
+      "expected": [
+        {
+          "fromMemberId": "a",
+          "toMemberId": "c",
+          "amountPaise": 200
+        },
+        {
+          "fromMemberId": "a",
+          "toMemberId": "b",
+          "amountPaise": 100
+        }
+      ]
+    },
+    {
+      "name": "ties break by member order",
+      "balances": [
+        {
+          "memberId": "a",
+          "netPaise": 100
+        },
+        {
+          "memberId": "b",
+          "netPaise": 100
+        },
+        {
+          "memberId": "c",
+          "netPaise": -100
+        },
+        {
+          "memberId": "d",
+          "netPaise": -100
+        }
+      ],
+      "expected": [
+        {
+          "fromMemberId": "c",
+          "toMemberId": "a",
+          "amountPaise": 100
+        },
+        {
+          "fromMemberId": "d",
+          "toMemberId": "b",
+          "amountPaise": 100
+        }
+      ]
+    },
+    {
+      "name": "all settled",
+      "balances": [
+        {
+          "memberId": "a",
+          "netPaise": 0
+        },
+        {
+          "memberId": "b",
+          "netPaise": 0
+        }
+      ],
+      "expected": []
+    },
+    {
+      "name": "three debtors to one creditor with a tie",
+      "balances": [
+        {
+          "memberId": "a",
+          "netPaise": 50
+        },
+        {
+          "memberId": "b",
+          "netPaise": -20
+        },
+        {
+          "memberId": "c",
+          "netPaise": -20
+        },
+        {
+          "memberId": "d",
+          "netPaise": -10
+        }
+      ],
+      "expected": [
+        {
+          "fromMemberId": "b",
+          "toMemberId": "a",
+          "amountPaise": 20
+        },
+        {
+          "fromMemberId": "c",
+          "toMemberId": "a",
+          "amountPaise": 20
+        },
+        {
+          "fromMemberId": "d",
+          "toMemberId": "a",
+          "amountPaise": 10
+        }
+      ]
+    },
+    {
+      "name": "creditor order changes mid-way",
+      "balances": [
+        {
+          "memberId": "a",
+          "netPaise": 70
+        },
+        {
+          "memberId": "b",
+          "netPaise": 30
+        },
+        {
+          "memberId": "c",
+          "netPaise": -60
+        },
+        {
+          "memberId": "d",
+          "netPaise": -40
+        }
+      ],
+      "expected": [
+        {
+          "fromMemberId": "c",
+          "toMemberId": "a",
+          "amountPaise": 60
+        },
+        {
+          "fromMemberId": "d",
+          "toMemberId": "b",
+          "amountPaise": 30
+        },
+        {
+          "fromMemberId": "d",
+          "toMemberId": "a",
+          "amountPaise": 10
+        }
+      ]
+    },
+    {
+      "name": "middle member is even",
+      "balances": [
+        {
+          "memberId": "a",
+          "netPaise": -100
+        },
+        {
+          "memberId": "b",
+          "netPaise": 0
+        },
+        {
+          "memberId": "c",
+          "netPaise": 100
+        }
+      ],
+      "expected": [
+        {
+          "fromMemberId": "a",
+          "toMemberId": "c",
+          "amountPaise": 100
+        }
+      ]
+    }
   ],
   "ledgers": [
-    { "name": "two expenses and a settlement",
-      "members": ["a", "b", "c"],
-      "expenses": [
-        { "payerMemberId": "a", "totalPaise": 900, "type": "equal", "participants": [{ "memberId": "a" }, { "memberId": "b" }, { "memberId": "c" }] },
-        { "payerMemberId": "b", "totalPaise": 600, "type": "exact", "participants": [{ "memberId": "a", "value": 100 }, { "memberId": "b", "value": 200 }, { "memberId": "c", "value": 300 }] }
+    {
+      "name": "two expenses and a settlement",
+      "members": [
+        "a",
+        "b",
+        "c"
       ],
-      "settlements": [{ "fromMemberId": "c", "toMemberId": "a", "amountPaise": 200 }],
-      "expectedNet": [{ "memberId": "a", "netPaise": 300 }, { "memberId": "b", "netPaise": 100 }, { "memberId": "c", "netPaise": -400 }],
-      "expectedSimplified": [{ "fromMemberId": "c", "toMemberId": "a", "amountPaise": 300 }, { "fromMemberId": "c", "toMemberId": "b", "amountPaise": 100 }] }
+      "expenses": [
+        {
+          "payerMemberId": "a",
+          "totalPaise": 900,
+          "type": "equal",
+          "participants": [
+            {
+              "memberId": "a"
+            },
+            {
+              "memberId": "b"
+            },
+            {
+              "memberId": "c"
+            }
+          ]
+        },
+        {
+          "payerMemberId": "b",
+          "totalPaise": 600,
+          "type": "exact",
+          "participants": [
+            {
+              "memberId": "a",
+              "value": 100
+            },
+            {
+              "memberId": "b",
+              "value": 200
+            },
+            {
+              "memberId": "c",
+              "value": 300
+            }
+          ]
+        }
+      ],
+      "settlements": [
+        {
+          "fromMemberId": "c",
+          "toMemberId": "a",
+          "amountPaise": 200
+        }
+      ],
+      "expectedNet": [
+        {
+          "memberId": "a",
+          "netPaise": 300
+        },
+        {
+          "memberId": "b",
+          "netPaise": 100
+        },
+        {
+          "memberId": "c",
+          "netPaise": -400
+        }
+      ],
+      "expectedSimplified": [
+        {
+          "fromMemberId": "c",
+          "toMemberId": "a",
+          "amountPaise": 300
+        },
+        {
+          "fromMemberId": "c",
+          "toMemberId": "b",
+          "amountPaise": 100
+        }
+      ]
+    },
+    {
+      "name": "two payers on one bill",
+      "members": [
+        "a",
+        "b",
+        "c"
+      ],
+      "expenses": [
+        {
+          "payers": [
+            {
+              "memberId": "a",
+              "paidPaise": 50000
+            },
+            {
+              "memberId": "b",
+              "paidPaise": 40001
+            }
+          ],
+          "totalPaise": 90001,
+          "type": "equal",
+          "participants": [
+            {
+              "memberId": "a"
+            },
+            {
+              "memberId": "b"
+            },
+            {
+              "memberId": "c"
+            }
+          ]
+        }
+      ],
+      "settlements": [],
+      "expectedNet": [
+        {
+          "memberId": "a",
+          "netPaise": 19999
+        },
+        {
+          "memberId": "b",
+          "netPaise": 10001
+        },
+        {
+          "memberId": "c",
+          "netPaise": -30000
+        }
+      ],
+      "expectedSimplified": [
+        {
+          "fromMemberId": "c",
+          "toMemberId": "a",
+          "amountPaise": 19999
+        },
+        {
+          "fromMemberId": "c",
+          "toMemberId": "b",
+          "amountPaise": 10001
+        }
+      ]
+    }
   ]
 }

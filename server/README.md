@@ -96,10 +96,15 @@ Full schema: `openapi.json`. All routes except `/health`, `/auth/*` and the invi
 ### Conventions
 
 - **Money** is integer paise everywhere. Percent splits use basis points (`3333` = 33.33%).
-- **Splits**: `equal`, `exact` (paise), `percent` (basis points summing to 10000), `shares` (integer weights).
-  Remainder paise go 1 each to the first participants with a non-zero weight, in the order given. The Kotlin core
-  uses the identical rule. Shared vectors: `test/vectors/splits.json`; `docs/vectors/splits.json` from the Kotlin side
-  is run by the same test automatically once it exists in the monorepo.
+- **Splits**: `equal`, `exact` (paise), `percent` (basis points summing to 10000), `shares` (integer weights 0..1,000,000).
+  A missing value counts as 0. Remainder paise go 1 each to the first participants with a non-zero weight, in the
+  order given. Totals are capped at 100,000,000,000 paise (₹100 crore), the same cap as the Kotlin core.
+- **Payers**: send `payerMemberId` (one person paid the whole total) or `payers: [{memberId, paidPaise}]` (several
+  people paid; must sum to the total). Responses carry `payers` always and `payerMemberId` when there is one payer.
+  Changing the total of a multi-payer expense needs new `payers` (`422 payers_required`). The Kotlin core
+  uses the identical rule. Shared vectors: `test/vectors/splits.json` (ours) and `docs/vectors/splits.json` (Kotlin's
+  format: `allocations` and `groups`), which `test/unit/vectors.spec.ts` runs automatically when it exists in the
+  monorepo checkout (or point `KOTLIN_SPLIT_VECTORS` at it).
 - **Debt simplification**: greedy min cash flow (largest creditor and largest debtor first, ties by member order),
   at most n-1 transfers, net balances unchanged. Per group, `simplifyDebts` toggles it.
 - **Idempotency**: every create takes a client-generated UUID `id`. Retrying with the same id and body returns the
@@ -109,10 +114,12 @@ Full schema: `openapi.json`. All routes except `/health`, `/auth/*` and the invi
 - **Soft delete with audit**: groups, expenses and settlements are soft deleted; every change writes before/after to
   `audit_log`, readable per record through `/history`.
 - **Access**: a group a caller isn't in answers 404 (ids don't leak); role failures answer 403.
-- **Errors**: `{ statusCode, code, message, details? }`. Codes include `validation_failed`, `unauthorized`,
-  `forbidden`, `not_found`, `version_conflict`, `idempotency_conflict`, `exact_sum_mismatch`,
-  `percent_sum_mismatch`, `zero_total_weight`, `duplicate_participant`, `unknown_member`, `balance_not_settled`,
-  `payee_has_no_upi`, `nothing_owed`, `invite_expired`, `invite_used_up`, `placeholder_claimed`.
+- **Errors**: `{ statusCode, code, message, details? }`. Split errors use the Kotlin `SplitError` names in lower
+  case: `empty_members`, `duplicate_member`, `negative_total`, `negative_weight`, `zero_weights`, `percent_sum`,
+  `exact_sum`, `unknown_member`, `overflow`, `bad_payers` (422). Others: `validation_failed` (400), `unauthorized`,
+  `forbidden`, `not_found`, `version_conflict`, `idempotency_conflict`, `shares_required`, `payers_required`,
+  `balance_not_settled`, `payee_has_no_upi`, `nothing_owed`, `same_member`, `invite_expired`, `invite_used_up`,
+  `placeholder_claimed`, `own_invite`.
 
 ## Push
 
@@ -130,6 +137,7 @@ The real sender is not exercised in tests.
   idempotent and concurrent retries, version conflicts, soft delete/restore/history, settlements and settle-up,
   push fan-out, activity feed, non-member 404s, a privacy scan of the schema and request DTOs, an `openapi.json`
   freshness check, and seeded random operations whose balances must equal a brute-force recomputation.
+- `KOTLIN_SPLIT_VECTORS=../docs/vectors/splits.json npm run test:unit` runs the Kotlin core's vectors too.
 - The production `pg` path was also smoke-tested by running `db:migrate` and `npm start` against a PGlite socket server.
 
 Jest runs with `--experimental-vm-modules` because PGlite loads its wasm with a dynamic import.

@@ -1,3 +1,5 @@
+import { SplitError } from './split';
+
 /**
  * Debt simplification (greedy min cash flow). Same algorithm as Kotlin
  * app.ledgerline.core.split; vectors in docs/vectors/splits.json.
@@ -23,7 +25,11 @@ export interface Transfer {
   amountPaise: number;
 }
 
-export class UnbalancedError extends Error {}
+export class UnbalancedError extends SplitError {
+  constructor(message: string) {
+    super('unbalanced', message);
+  }
+}
 
 export function simplifyDebts(balances: readonly NetBalance[]): Transfer[] {
   const ids = balances.map((b) => b.memberId);

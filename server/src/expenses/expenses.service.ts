@@ -9,7 +9,7 @@ import { ActivityService } from '../activity/activity.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireMember } from '../groups/group-access';
 import { GroupsService } from '../groups/groups.service';
-import { computeSplit, SplitError, SplitShare, SplitType } from '../domain/split';
+import { computeSplit, PayerInput, SplitError, SplitShare, SplitType, validatePayers } from '../domain/split';
 import { formatRupees } from '../domain/upi';
 import {
   CommentView,
@@ -22,7 +22,7 @@ import {
 } from './expenses.dto';
 
 interface SplitPlan {
-  payerMemberId: string;
+  payers: PayerInput[];
   totalPaise: number;
   splitType: SplitType;
   inputs: ShareInputDto[];
@@ -40,7 +40,8 @@ export class ExpensesService {
   private static hashOf(groupId: string, dto: CreateExpenseDto): string {
     return requestHash({
       groupId,
-      payerMemberId: dto.payerMemberId,
+      payerMemberId: dto.payerMemberId ?? null,
+      payers: dto.payers?.map((p) => ({ memberId: p.memberId, paidPaise: p.paidPaise })) ?? null,
       totalPaise: dto.totalPaise,
       description: dto.description,
       category: dto.category ?? null,
@@ -60,7 +61,12 @@ export class ExpensesService {
         const shares = await this.planShares(
           trx,
           groupId,
-          { payerMemberId: dto.payerMemberId, totalPaise: dto.totalPaise, splitType: dto.splitType, inputs: dto.shares },
+          {
+            payers: ExpensesService.resolvePayers(dto.totalPaise, dto.payerMemberId, dto.payers),
+            totalPaise: dto.totalPaise,
+            splitType: dto.splitType,
+            inputs: dto.shares,
+          },
           new Set(),
         );
         await trx
@@ -68,7 +74,6 @@ export class ExpensesService {
           .values({
             id: dto.id,
             groupId,
-            payerMemberId: dto.payerMemberId,
             totalPaise: dto.totalPaise,
             description: dto.description.trim(),
             category: dto.category?.trim() ?? null,
@@ -80,6 +85,7 @@ export class ExpensesService {
           })
           .execute();
         await this.insertShares(trx, dto.id, dto.shares, shares);
+        await this.insertPayers(trx, dto.id, ExpensesService.resolvePayers(dto.totalPaise, dto.payerMemberId, dto.payers));
         await this.groups.touch(trx, groupId);
         await this.activity.record(trx, {
           groupId,
@@ -125,7 +131,13 @@ export class ExpensesService {
     plan: SplitPlan,
     alreadyReferenced: Set<string>,
   ): Promise<SplitShare[]> {
-    const ids = [plan.payerMemberId, ...plan.inputs.map((s) => s.memberId)];
+    try {
+      validatePayers(plan.totalPaise, plan.payers);
+    } catch (err) {
+      if (err instanceof SplitError) throw unprocessable(err.code, err.message);
+      throw err;
+    }
+    const ids = [...new Set([...plan.payers.map((p) => p.memberId), ...plan.inputs.map((s) => s.memberId)])];
     const members = await trx
       .selectFrom('groupMembers')
       .select(['id', 'leftAt'])
@@ -167,6 +179,21 @@ export class ExpensesService {
       .execute();
   }
 
+  /** Exactly one of payerMemberId (pays the whole total) or payers. */
+  private static resolvePayers(totalPaise: number, payerMemberId?: string, payers?: { memberId: string; paidPaise: number }[]): PayerInput[] {
+    if ((payerMemberId === undefined) === (payers === undefined)) {
+      throw unprocessable('bad_payers', 'give either payerMemberId or payers');
+    }
+    return payers ? payers.map((p) => ({ memberId: p.memberId, paidPaise: p.paidPaise })) : [{ memberId: payerMemberId as string, paidPaise: totalPaise }];
+  }
+
+  private async insertPayers(trx: Kysely<DB>, expenseId: string, payers: PayerInput[]): Promise<void> {
+    await trx
+      .insertInto('expensePayers')
+      .values(payers.map((p, position) => ({ expenseId, memberId: p.memberId, position, paidPaise: p.paidPaise })))
+      .execute();
+  }
+
   async get(userId: string, groupId: string, expenseId: string, includeDeleted = false): Promise<ExpenseView> {
     await requireMember(this.db, groupId, userId);
     const view = await this.viewOf(this.db, expenseId);
@@ -183,14 +210,19 @@ export class ExpensesService {
       .where('expenseId', '=', expenseId)
       .orderBy('position')
       .execute();
-    return ExpensesService.toView(e, shares);
+    const payers = await db
+      .selectFrom('expensePayers')
+      .select(['memberId', 'paidPaise'])
+      .where('expenseId', '=', expenseId)
+      .orderBy('position')
+      .execute();
+    return ExpensesService.toView(e, shares, payers);
   }
 
   private static toView(
     e: {
       id: string;
       groupId: string;
-      payerMemberId: string;
       totalPaise: number;
       description: string;
       category: string | null;
@@ -203,11 +235,13 @@ export class ExpensesService {
       deletedAt: Date | null;
     },
     shares: { memberId: string; inputValue: number | null; sharePaise: number }[],
+    payers: { memberId: string; paidPaise: number }[],
   ): ExpenseView {
     return {
       id: e.id,
       groupId: e.groupId,
-      payerMemberId: e.payerMemberId,
+      payerMemberId: payers.length === 1 ? payers[0].memberId : null,
+      payers: payers.map((p) => ({ memberId: p.memberId, paidPaise: Number(p.paidPaise) })),
       totalPaise: Number(e.totalPaise),
       description: e.description,
       category: e.category,
@@ -252,10 +286,21 @@ export class ExpensesService {
       )
       .orderBy('position')
       .execute();
+    const payers = await this.db
+      .selectFrom('expensePayers')
+      .select(['expenseId', 'memberId', 'paidPaise'])
+      .where(
+        'expenseId',
+        'in',
+        rows.map((r) => r.id),
+      )
+      .orderBy('position')
+      .execute();
     return rows.map((r) =>
       ExpensesService.toView(
         r,
         shares.filter((s) => s.expenseId === r.id),
+        payers.filter((p) => p.expenseId === r.id),
       ),
     );
   }
@@ -279,21 +324,31 @@ export class ExpensesService {
       if (dto.splitType && dto.splitType !== row.splitType && !dto.shares) {
         throw unprocessable('shares_required', 'changing splitType requires the full shares list');
       }
+      const totalPaise = dto.totalPaise ?? Number(row.totalPaise);
+      let payers: PayerInput[];
+      if (dto.payers !== undefined || dto.payerMemberId !== undefined) {
+        payers = ExpensesService.resolvePayers(totalPaise, dto.payerMemberId, dto.payers);
+      } else if (before.payers.length === 1) {
+        payers = [{ memberId: before.payers[0].memberId, paidPaise: totalPaise }];
+      } else if (totalPaise === before.totalPaise) {
+        payers = before.payers;
+      } else {
+        throw unprocessable('payers_required', 'this expense has several payers; send payers with the new total');
+      }
       const plan: SplitPlan = {
-        payerMemberId: dto.payerMemberId ?? row.payerMemberId,
-        totalPaise: dto.totalPaise ?? Number(row.totalPaise),
+        payers,
+        totalPaise,
         splitType: (dto.splitType ?? row.splitType) as SplitType,
         inputs:
           dto.shares ??
           before.shares.map((s) => ({ memberId: s.memberId, ...(s.value === null ? {} : { value: s.value }) })),
       };
-      const referenced = new Set([row.payerMemberId, ...before.shares.map((s) => s.memberId)]);
+      const referenced = new Set([...before.payers.map((p) => p.memberId), ...before.shares.map((s) => s.memberId)]);
       const shares = await this.planShares(trx, groupId, plan, referenced);
       description = dto.description?.trim() ?? row.description;
       await trx
         .updateTable('expenses')
         .set({
-          payerMemberId: plan.payerMemberId,
           totalPaise: plan.totalPaise,
           splitType: plan.splitType,
           description,
@@ -307,6 +362,8 @@ export class ExpensesService {
         .execute();
       await trx.deleteFrom('expenseShares').where('expenseId', '=', expenseId).execute();
       await this.insertShares(trx, expenseId, plan.inputs, shares);
+      await trx.deleteFrom('expensePayers').where('expenseId', '=', expenseId).execute();
+      await this.insertPayers(trx, expenseId, plan.payers);
       await this.groups.touch(trx, groupId);
       const after = (await this.viewOf(trx, expenseId)) as ExpenseView;
       await this.activity.record(trx, {

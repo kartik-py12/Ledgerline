@@ -2276,6 +2276,22 @@
           "valid"
         ]
       },
+      "PayerInputDto": {
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string"
+          },
+          "paidPaise": {
+            "type": "number",
+            "description": "Paise this member paid."
+          }
+        },
+        "required": [
+          "memberId",
+          "paidPaise"
+        ]
+      },
       "ShareInputDto": {
         "type": "object",
         "properties": {
@@ -2299,7 +2315,15 @@
             "description": "Client-generated UUID (idempotency key)."
           },
           "payerMemberId": {
-            "type": "string"
+            "type": "string",
+            "description": "The one member who paid the whole total. Give this or payers."
+          },
+          "payers": {
+            "description": "Several payers; must sum to the total. Give this or payerMemberId.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayerInputDto"
+            }
           },
           "totalPaise": {
             "type": "number",
@@ -2337,12 +2361,26 @@
         },
         "required": [
           "id",
-          "payerMemberId",
           "totalPaise",
           "description",
           "date",
           "splitType",
           "shares"
+        ]
+      },
+      "PayerView": {
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string"
+          },
+          "paidPaise": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "memberId",
+          "paidPaise"
         ]
       },
       "ShareView": {
@@ -2375,7 +2413,15 @@
             "type": "string"
           },
           "payerMemberId": {
-            "type": "string"
+            "type": "string",
+            "nullable": true,
+            "description": "Set when one member paid the whole total."
+          },
+          "payers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayerView"
+            }
           },
           "totalPaise": {
             "type": "number"
@@ -2426,6 +2472,7 @@
           "id",
           "groupId",
           "payerMemberId",
+          "payers",
           "totalPaise",
           "description",
           "category",
@@ -2447,7 +2494,15 @@
             "description": "Version you last read; stale versions get 409 version_conflict."
           },
           "payerMemberId": {
-            "type": "string"
+            "type": "string",
+            "description": "Single payer of the whole (new) total."
+          },
+          "payers": {
+            "description": "Replace the payers; must sum to the total.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayerInputDto"
+            }
           },
           "totalPaise": {
             "type": "number"

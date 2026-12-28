@@ -51,7 +51,7 @@ describe('shared expenses', () => {
     expect(res.body.shares.map((s: { sharePaise: number }) => s.sharePaise)).toEqual([700, 300]);
     const bad = await post(body({ splitType: 'exact', shares: [{ memberId: a, value: 700 }, { memberId: r, value: 200 }] }));
     expect(bad.status).toBe(422);
-    expect(bad.body.code).toBe('exact_sum_mismatch');
+    expect(bad.body.code).toBe('exact_sum');
   });
 
   it('percent split in basis points', async () => {
@@ -66,14 +66,53 @@ describe('shared expenses', () => {
     expect(res.body.shares.map((s: { sharePaise: number }) => s.sharePaise)).toEqual([34, 33, 33]);
     const bad = await post(body({ splitType: 'percent', shares: [{ memberId: a, value: 5000 }, { memberId: r, value: 4000 }] }));
     expect(bad.status).toBe(422);
-    expect(bad.body.code).toBe('percent_sum_mismatch');
+    expect(bad.body.code).toBe('percent_sum');
   });
 
   it('shares split', async () => {
     const res = await post(body({ totalPaise: 100, splitType: 'shares', shares: [{ memberId: a, value: 1 }, { memberId: r, value: 2 }] }));
     expect(res.status).toBe(201);
     expect(res.body.shares.map((s: { sharePaise: number }) => s.sharePaise)).toEqual([34, 66]);
-    expect((await post(body({ splitType: 'shares', shares: [{ memberId: a, value: 0 }] }))).body.code).toBe('zero_total_weight');
+    expect((await post(body({ splitType: 'shares', shares: [{ memberId: a, value: 0 }] }))).body.code).toBe('zero_weights');
+  });
+
+  it('several payers on one bill', async () => {
+    const res = await post(
+      body({
+        payerMemberId: undefined,
+        payers: [{ memberId: a, paidPaise: 50000 }, { memberId: r, paidPaise: 40001 }],
+        totalPaise: 90001,
+      }),
+    );
+    expect(res.status).toBe(201);
+    expect(res.body.payerMemberId).toBeNull();
+    expect(res.body.payers).toEqual([
+      { memberId: a, paidPaise: 50000 },
+      { memberId: r, paidPaise: 40001 },
+    ]);
+    const url = `/groups/${groupId}/expenses/${res.body.id}`;
+    // Changing the total of a multi-payer bill needs new payers.
+    const needs = await t.http.patch(url).set(asha.auth).send({ version: 1, totalPaise: 90000 });
+    expect(needs.status).toBe(422);
+    expect(needs.body.code).toBe('payers_required');
+    const one = await t.http.patch(url).set(asha.auth).send({ version: 1, totalPaise: 90000, payerMemberId: n });
+    expect(one.status).toBe(200);
+    expect(one.body).toMatchObject({ payerMemberId: n, payers: [{ memberId: n, paidPaise: 90000 }] });
+    // Single-payer bills follow the new total automatically.
+    const bumped = await t.http.patch(url).set(asha.auth).send({ version: 2, totalPaise: 90003 });
+    expect(bumped.body.payers).toEqual([{ memberId: n, paidPaise: 90003 }]);
+
+    for (const [b, code] of [
+      [body({ payerMemberId: undefined }), 'bad_payers'],
+      [body({ payers: [{ memberId: r, paidPaise: 1000 }] }), 'bad_payers'],
+      [body({ payerMemberId: undefined, payers: [{ memberId: r, paidPaise: 999 }] }), 'bad_payers'],
+      [body({ payerMemberId: undefined, payers: [{ memberId: r, paidPaise: 500 }, { memberId: r, paidPaise: 500 }] }), 'bad_payers'],
+      [body({ payerMemberId: undefined, payers: [{ memberId: randomUUID(), paidPaise: 1000 }] }), 'unknown_member'],
+    ] as const) {
+      const bad = await post(b);
+      expect(bad.status).toBe(422);
+      expect(bad.body.code).toBe(code);
+    }
   });
 
   it('validates payload, members and privacy of free text', async () => {
@@ -91,7 +130,7 @@ describe('shared expenses', () => {
       [body({ utr: '412345678901' }), 400],
       [body({ payerMemberId: randomUUID() }), 422, 'unknown_member'],
       [body({ shares: [{ memberId: outsiderGroup.ownerMemberId }] }), 422, 'unknown_member'],
-      [body({ shares: [{ memberId: a }, { memberId: a }] }), 422, 'duplicate_participant'],
+      [body({ shares: [{ memberId: a }, { memberId: a }] }), 422, 'duplicate_member'],
     ];
     for (const [b, status, code] of cases) {
       const res = await post(b);
@@ -146,7 +185,7 @@ describe('shared expenses', () => {
     expect(needsShares.body.code).toBe('shares_required');
     const badTotal = await t.http.patch(url).set(asha.auth).send({ version: 3, totalPaise: 5 });
     expect(badTotal.status).toBe(422);
-    expect(badTotal.body.code).toBe('exact_sum_mismatch');
+    expect(badTotal.body.code).toBe('exact_sum');
   });
 
   it('soft-deletes and restores with an audit trail', async () => {

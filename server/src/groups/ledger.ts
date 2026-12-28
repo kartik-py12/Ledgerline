@@ -20,7 +20,7 @@ export async function loadGroupLedger(db: Kysely<DB>, groupId: string): Promise<
     .execute();
   const expenses = await db
     .selectFrom('expenses')
-    .select(['id', 'payerMemberId', 'totalPaise'])
+    .select(['id', 'totalPaise'])
     .where('groupId', '=', groupId)
     .where('deletedAt', 'is', null)
     .execute();
@@ -37,6 +37,25 @@ export async function loadGroupLedger(db: Kysely<DB>, groupId: string): Promise<
         .orderBy('position')
         .execute()
     : [];
+  const payers = expenses.length
+    ? await db
+        .selectFrom('expensePayers')
+        .select(['expenseId', 'memberId', 'paidPaise'])
+        .where(
+          'expenseId',
+          'in',
+          expenses.map((e) => e.id),
+        )
+        .orderBy('expenseId')
+        .orderBy('position')
+        .execute()
+    : [];
+  const payersByExpense = new Map<string, { memberId: string; paidPaise: number }[]>();
+  for (const p of payers) {
+    const list = payersByExpense.get(p.expenseId) ?? [];
+    list.push({ memberId: p.memberId, paidPaise: Number(p.paidPaise) });
+    payersByExpense.set(p.expenseId, list);
+  }
   const byExpense = new Map<string, { memberId: string; sharePaise: number }[]>();
   for (const s of shares) {
     const list = byExpense.get(s.expenseId) ?? [];
@@ -53,8 +72,7 @@ export async function loadGroupLedger(db: Kysely<DB>, groupId: string): Promise<
     memberOrder: members.map((m) => m.id),
     memberNames: new Map(members.map((m) => [m.id, m.displayName])),
     expenses: expenses.map((e) => ({
-      payerMemberId: e.payerMemberId,
-      totalPaise: Number(e.totalPaise),
+      payers: payersByExpense.get(e.id) ?? [],
       shares: byExpense.get(e.id) ?? [],
     })),
     settlements: settlements.map((s) => ({ ...s, amountPaise: Number(s.amountPaise) })),

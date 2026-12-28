@@ -38,14 +38,36 @@ export class ShareInputDto {
   value?: number;
 }
 
+export class PayerInputDto {
+  @ApiProperty()
+  @IsUUID()
+  memberId: string;
+
+  @ApiProperty({ description: 'Paise this member paid.' })
+  @IsInt()
+  @Min(1)
+  @Max(MAX_TOTAL_PAISE)
+  paidPaise: number;
+}
+
 export class CreateExpenseDto {
   @ApiProperty({ description: 'Client-generated UUID (idempotency key).' })
   @IsUUID()
   id: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'The one member who paid the whole total. Give this or payers.' })
+  @IsOptional()
   @IsUUID()
-  payerMemberId: string;
+  payerMemberId?: string;
+
+  @ApiPropertyOptional({ type: [PayerInputDto], description: 'Several payers; must sum to the total. Give this or payerMemberId.' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => PayerInputDto)
+  payers?: PayerInputDto[];
 
   @ApiProperty({ example: 45000, description: 'Total in paise.' })
   @IsInt()
@@ -93,10 +115,19 @@ export class UpdateExpenseDto {
   @Min(1)
   version: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Single payer of the whole (new) total.' })
   @IsOptional()
   @IsUUID()
   payerMemberId?: string;
+
+  @ApiPropertyOptional({ type: [PayerInputDto], description: 'Replace the payers; must sum to the total.' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => PayerInputDto)
+  payers?: PayerInputDto[];
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -187,10 +218,17 @@ export class ShareView {
   @ApiProperty() sharePaise: number;
 }
 
+export class PayerView {
+  @ApiProperty() memberId: string;
+  @ApiProperty() paidPaise: number;
+}
+
 export class ExpenseView {
   @ApiProperty() id: string;
   @ApiProperty() groupId: string;
-  @ApiProperty() payerMemberId: string;
+  @ApiProperty({ nullable: true, type: String, description: 'Set when one member paid the whole total.' })
+  payerMemberId: string | null;
+  @ApiProperty({ type: [PayerView] }) payers: PayerView[];
   @ApiProperty() totalPaise: number;
   @ApiProperty() description: string;
   @ApiProperty({ nullable: true, type: String }) category: string | null;

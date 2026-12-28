@@ -7,7 +7,7 @@ import { buildOpenApi } from '../../src/bootstrap';
  * UTRs or account numbers. These checks fail if a column or API field for
  * any of that ever appears.
  */
-const FORBIDDEN = /utr|account_?(no|num)|acct|ifsc|evidence|raw_?excerpt|notification|sms|bank|card_?(no|num)|balance/i;
+const FORBIDDEN = /utr|txn|account_?(no|num)|acct|ifsc|evidence|raw_?excerpt|notification|sms|bank|card_?(no|num)|balance/i;
 
 describe('privacy boundary', () => {
   let t: TestApp;
@@ -29,6 +29,7 @@ describe('privacy boundary', () => {
         'audit_log',
         'device_tokens',
         'expense_comments',
+        'expense_payers',
         'expense_shares',
         'expenses',
         'friendships',

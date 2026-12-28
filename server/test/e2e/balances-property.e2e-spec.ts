@@ -12,7 +12,7 @@ type SplitType = 'equal' | 'exact' | 'percent' | 'shares';
 interface ModelExpense {
   id: string;
   version: number;
-  payer: string;
+  payers: Map<string, number>;
   total: number;
   shares: Map<string, number>;
   deleted: boolean;
@@ -80,6 +80,23 @@ describe('balances under random operations', () => {
     const actor = () => r.pick(users);
     const baseUrl = `/groups/${groupId}`;
 
+    const randomPayers = (total: number) => {
+      if (r.next() < 0.7) {
+        const p = r.pick(memberIds);
+        return { fields: { payerMemberId: p }, map: new Map([[p, total]]) };
+      }
+      const ids = [...memberIds].sort(() => r.next() - 0.5).slice(0, r.int(2, 3));
+      let left = total;
+      const payers = ids
+        .map((memberId, i) => {
+          const paidPaise = i === ids.length - 1 ? left : r.int(0, left);
+          left -= paidPaise;
+          return { memberId, paidPaise };
+        })
+        .filter((p) => p.paidPaise > 0);
+      return { fields: { payers }, map: new Map(payers.map((p) => [p.memberId, p.paidPaise])) };
+    };
+
     const randomSplit = (total: number) => {
       const type = r.pick<SplitType>(['equal', 'exact', 'percent', 'shares']);
       const pool = memberIds.filter(() => r.next() < 0.6);
@@ -109,9 +126,10 @@ describe('balances under random operations', () => {
       if (roll < 0.35 || expenses.length === 0) {
         const total = r.int(1, 2_000_000);
         const { type, parts } = randomSplit(total);
+        const payers = randomPayers(total);
         const body = {
           id: randomUUID(),
-          payerMemberId: r.pick(memberIds),
+          ...payers.fields,
           totalPaise: total,
           description: `Item ${step}`,
           date: `2026-12-${String(r.int(1, 28)).padStart(2, '0')}`,
@@ -122,16 +140,17 @@ describe('balances under random operations', () => {
         expect(res.status).toBe(201);
         const shares = oracleSplit(total, type, parts);
         expect(new Map(res.body.shares.map((s: { memberId: string; sharePaise: number }) => [s.memberId, s.sharePaise]))).toEqual(shares);
-        expenses.push({ id: body.id, version: 1, payer: body.payerMemberId, total, shares, deleted: false, body });
+        expenses.push({ id: body.id, version: 1, payers: payers.map, total, shares, deleted: false, body });
       } else if (roll < 0.5 && live.length) {
         const e = r.pick(live);
         const stale = r.next() < 0.2;
         const total = r.int(1, 2_000_000);
         const { type, parts } = randomSplit(total);
+        const payers = randomPayers(total);
         const patch = {
           version: stale ? e.version - 1 || 99 : e.version,
           totalPaise: total,
-          payerMemberId: r.pick(memberIds),
+          ...payers.fields,
           splitType: type,
           shares: parts.map((p) => (p.value === undefined ? { memberId: p.memberId } : p)),
         };
@@ -142,7 +161,7 @@ describe('balances under random operations', () => {
           expect(res.status).toBe(200);
           e.version++;
           e.total = total;
-          e.payer = patch.payerMemberId;
+          e.payers = payers.map;
           e.shares = oracleSplit(total, type, parts);
         }
       } else if (roll < 0.6 && live.length) {
@@ -196,7 +215,8 @@ describe('balances under random operations', () => {
     const apiNet = new Map(memberIds.map((m) => [m, 0]));
     const add = (m: string, v: number) => apiNet.set(m, (apiNet.get(m) ?? 0) + v);
     for (const e of await listAll('expenses')) {
-      add(e.payerMemberId, e.totalPaise);
+      expect(e.payers.reduce((x: number, p: { paidPaise: number }) => x + p.paidPaise, 0)).toBe(e.totalPaise);
+      for (const p of e.payers) add(p.memberId, p.paidPaise);
       expect(e.shares.reduce((x: number, s: { sharePaise: number }) => x + s.sharePaise, 0)).toBe(e.totalPaise);
       for (const s of e.shares) add(s.memberId, -s.sharePaise);
     }
@@ -210,7 +230,7 @@ describe('balances under random operations', () => {
     const modelNet = new Map(memberIds.map((m) => [m, 0]));
     const madd = (m: string, v: number) => modelNet.set(m, modelNet.get(m)! + v);
     for (const e of expenses.filter((x) => !x.deleted)) {
-      madd(e.payer, e.total);
+      for (const [m, v] of e.payers) madd(m, v);
       for (const [m, s] of e.shares) madd(m, -s);
     }
     for (const s of settlements.filter((x) => !x.deleted)) {
@@ -221,7 +241,7 @@ describe('balances under random operations', () => {
     const otherNet = new Map(memberIds.map((m) => [m, 0]));
     for (const e of await listAll('expenses')) {
       if (ownIds.has(e.id)) continue;
-      otherNet.set(e.payerMemberId, otherNet.get(e.payerMemberId)! + e.totalPaise);
+      for (const p of e.payers) otherNet.set(p.memberId, otherNet.get(p.memberId)! + p.paidPaise);
       for (const s of e.shares) otherNet.set(s.memberId, otherNet.get(s.memberId)! - s.sharePaise);
     }
     for (const s of await listAll('settlements')) {

@@ -82,7 +82,6 @@ export interface InvitesTable {
 export interface ExpensesTable {
   id: string;
   groupId: string;
-  payerMemberId: string;
   totalPaise: number;
   description: string;
   category: string | null;
@@ -105,6 +104,13 @@ export interface ExpenseSharesTable {
   position: number;
   inputValue: number | null;
   sharePaise: number;
+}
+
+export interface ExpensePayersTable {
+  expenseId: string;
+  memberId: string;
+  position: number;
+  paidPaise: number;
 }
 
 export interface ExpenseCommentsTable {
@@ -175,6 +181,7 @@ export interface DB {
   invites: InvitesTable;
   expenses: ExpensesTable;
   expenseShares: ExpenseSharesTable;
+  expensePayers: ExpensePayersTable;
   expenseComments: ExpenseCommentsTable;
   settlements: SettlementsTable;
   activity: ActivityTable;
