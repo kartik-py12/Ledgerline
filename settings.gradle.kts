@@ -45,14 +45,39 @@ val sdkFromLocalProps: Boolean = localProps.isFile && localProps.readLines().any
 val androidEnabled: Boolean = androidProperty?.trim()?.toBooleanStrictOrNull()
     ?: ((sdkFromEnv != null && file(sdkFromEnv).isDirectory) || sdkFromLocalProps)
 
+// AndroidX shim (see scripts/build-androidx-shim.sh and docs/BUILD.md). Compose Multiplatform's desktop
+// jars depend on androidx annotation/collection/lifecycle/arch-core, which only Google Maven serves. When the
+// Android switch is OFF we resolve those two groups from a committed local repo built from AOSP source,
+// pinned to one version, so the desktop build needs nothing but Maven Central.
+val shimRepo = file("tools/androidx-shim/repo")
+val shimGroups = setOf("androidx.annotation", "androidx.collection", "androidx.arch.core", "androidx.lifecycle")
+val shimVersion = "ledgerline-shim-1"
+val useShim: Boolean = !androidEnabled && shimRepo.isDirectory
+
 gradle.beforeProject {
     extensions.extraProperties.set("ledgerlineAndroid", androidEnabled)
+    if (useShim) {
+        configurations.configureEach {
+            resolutionStrategy.eachDependency {
+                if (requested.group in shimGroups) {
+                    useVersion(shimVersion)
+                    because("Google Maven unreachable: AndroidX shim built from AOSP source")
+                }
+            }
+        }
+    }
 }
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         if (androidEnabled) googleAndroidOnly()
+        if (useShim) {
+            exclusiveContent {
+                forRepository { maven(shimRepo) { name = "androidxShim" } }
+                filter { shimGroups.forEach { includeGroup(it) } }
+            }
+        }
         mavenCentral()
     }
 }

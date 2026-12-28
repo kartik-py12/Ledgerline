@@ -7,3 +7,7 @@ node_modules/
 dist/
 .DS_Store
 .kotlin/
+# AndroidX shim: sources are fetched by scripts/build-androidx-shim.sh; only repo/ is committed
+tools/androidx-shim/*/src/
+tools/androidx-shim/build/
+docs/screenshots/*.png
