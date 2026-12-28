@@ -5,6 +5,7 @@ type TestAgent = ReturnType<typeof request>;
 import { closeApp, createApp } from '../../src/bootstrap';
 import { AppConfig, loadConfig } from '../../src/config/config';
 import type { Database } from '../../src/db/database';
+import type { PGlite } from '@electric-sql/pglite';
 import { createTestDb } from './pglite';
 import { FakeFcmSender, FakeGoogleVerifier } from './fakes';
 
@@ -31,6 +32,7 @@ export interface TestApp {
   app: NestExpressApplication;
   http: TestAgent;
   db: Database;
+  pglite: PGlite;
   fcm: FakeFcmSender;
   google: FakeGoogleVerifier;
   config: AppConfig;
@@ -39,7 +41,7 @@ export interface TestApp {
 }
 
 export async function createTestApp(over: Partial<AppConfig> = {}): Promise<TestApp> {
-  const { db } = await createTestDb();
+  const { db, pglite } = await createTestDb();
   const fcm = new FakeFcmSender();
   const google = new FakeGoogleVerifier();
   const config = testConfig(over);
@@ -50,6 +52,7 @@ export async function createTestApp(over: Partial<AppConfig> = {}): Promise<Test
     app,
     http,
     db,
+    pglite,
     fcm,
     google,
     config,
@@ -68,7 +71,11 @@ export async function createTestApp(over: Partial<AppConfig> = {}): Promise<Test
         body: res.body,
       };
     },
-    close: () => closeApp(app),
+    async close() {
+      await closeApp(app);
+      // Kysely only closes a driver it has used, so close PGlite ourselves.
+      if (!pglite.closed) await pglite.close();
+    },
   };
 }
 
