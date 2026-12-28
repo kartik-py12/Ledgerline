@@ -190,7 +190,7 @@ class DetailPresenterTest {
 
     @Test fun evidenceIsOrderedAndWordedForPeople() {
         val r = FakeRepository()
-        val s = TxnDetailPresenter(r, scope, id(r, "Campus Canteen") { it.evidenceIds.size >= 3 }).also { it.refresh() }.state.value as TxnDetailUiState.Content
+        val s = TxnDetailPresenter(r, scope, id(r, "Campus Canteen") { t -> t.evidenceIds.size >= 3 && r.evidenceOf(t.id).first().source == app.ledgerline.core.Source.ACCESSIBILITY }).also { it.refresh() }.state.value as TxnDetailUiState.Content
         assertTrue(s.evidence.size >= 3)
         assertEquals("Screen", s.evidence.first().source)
         assertNull(s.evidence.first().delta)

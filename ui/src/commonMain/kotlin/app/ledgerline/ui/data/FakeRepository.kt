@@ -26,7 +26,15 @@ import app.ledgerline.core.split.Settlement
 import app.ledgerline.core.split.SplitGroup
 import app.ledgerline.core.split.SplitMember
 import app.ledgerline.core.split.Splits
+import app.ledgerline.core.store.InMemoryLedgerStore
 import app.ledgerline.core.store.LedgerBook
+import app.ledgerline.core.goals.Wish
+import app.ledgerline.core.money.Bill
+import app.ledgerline.core.money.Income
+import app.ledgerline.core.money.Schedule
+import app.ledgerline.ui.Fmt
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.isoDayNumber
 import app.ledgerline.core.time.plusDays
 import app.ledgerline.parse.health.HealthState
 import app.ledgerline.parse.health.RuleStats
@@ -53,7 +61,13 @@ class FakeRepository(
     private val _version = MutableStateFlow(0L)
     override val version: StateFlow<Long> = _version.asStateFlow()
 
-    private val book: LedgerBook = if (empty) emptyBook() else sample.book()
+    /**
+     * The Mac's price check for a wish (the same record feeds the wishlist price, Ask and the Insights
+     * card), so every screen shows one price. Null on the empty ledger.
+     */
+    val priceCheck: PriceCheck? = if (empty) null else PriceCheck("wish_glasses", 41_600_00, 44_300_00, sample.now - 3 * 60 * MIN)
+
+    private var book: LedgerBook = if (empty) emptyBook() else seededMonth().book()
     override val model: MoneyModel get() = book.model
 
     private var hubStatus = hub ?: HubStatus(HubState.CONNECTED_LAN, lastInsightAt = sample.now - 50 * MIN)
@@ -64,10 +78,22 @@ class FakeRepository(
     private var health: HealthState = sampleHealth()
     private var perms = Permission.entries.map { PermissionStatus(it, granted = true) }
 
+    /** A first run: nothing entered yet (no accounts, income, bills, goals or wishes). */
     private fun emptyBook(): LedgerBook {
-        val s = sample.copy(evidence = emptyList(), edits = emptyList(), contributions = emptyList(), goals = emptyList(), wishes = emptyList(), incomes = emptyList(), bills = emptyList())
+        val s = sample.copy(accounts = emptyList(), evidence = emptyList(), edits = emptyList(), contributions = emptyList(), goals = emptyList(), wishes = emptyList(), incomes = emptyList(), bills = emptyList())
         return s.book()
     }
+
+    /**
+     * The sample month as the phone knows it at [SampleMonth.now]: no evidence from the future (a bank
+     * statement line dated tomorrow can't have been seen yet), the credit card as a real account, and
+     * the wishlist price updated by the Mac's price check.
+     */
+    private fun seededMonth(): SampleMonth = sample.copy(
+        evidence = sample.evidence.filter { it.seenAt <= sample.now },
+        accounts = sample.accounts + Account("acc_card", "SBI Card", AccountKind.CARD, "9012", listOf("sbi card"), openingBalancePaise = -3_240_00, spendable = false),
+        wishes = sample.wishes.map { w -> if (w.id == priceCheck?.wishId) w.copy(pricePaise = priceCheck.pricePaise) else w },
+    )
 
     private fun bump() { _version.value = _version.value + 1 }
 
@@ -84,17 +110,13 @@ class FakeRepository(
     override fun transactions(): List<Transaction> = book.ledger.transactions().sortedByDescending { it.occurredAt }
     override fun transaction(id: String): Transaction? = book.ledger.transaction(id)
     override fun evidenceOf(txnId: String): List<Evidence> = book.ledger.evidenceOf(txnId).sortedBy { it.seenAt }
-    override fun accounts(): List<Account> = book.store.accounts() + extraAccounts
-    override fun balances(): Map<String, Long> = book.model.balances(inputs(), clock + 1) + extraAccounts.associate { it.id to it.openingBalancePaise }
+    /** Archived (deleted) accounts are kept so old payments still name them; pickers filter them out. */
+    override fun accounts(): List<Account> = book.store.accounts()
+    override fun balances(): Map<String, Long> = book.model.balances(inputs(), clock + 1)
     override fun categories(): List<Category> = book.store.categories().ifEmpty { Categories.defaults }
     override fun goals(): List<Goal> = book.store.goals().filterNot { it.archived }.sortedWith(compareBy({ it.priority }, { it.id }))
     override fun wishPlans(): List<WishPlan> = book.wishlistPlan(clock)
     override fun canIAfford(name: String, pricePaise: Long): AffordAnswer = book.canIAfford(name, pricePaise, clock)
-
-    /** A credit card so the accounts screen shows a not-spendable account (cash stays untracked, as in the spec). */
-    private val extraAccounts: List<Account> = if (empty) emptyList() else listOf(
-        Account("acc_card", "SBI Card", AccountKind.CARD, "9012", listOf("sbi card"), openingBalancePaise = -3_240_00, spendable = false),
-    )
 
     override fun groups(): List<GroupData> {
         if (sample.evidence.isEmpty() || book.ledger.transactions().isEmpty()) return emptyList()
@@ -123,13 +145,22 @@ class FakeRepository(
         val sources = listOf(Source.ACCESSIBILITY, Source.NOTIFICATION, Source.GMAIL).map { src ->
             val granted = perms.firstOrNull { it.permission == permissionFor(src) }?.granted ?: true
             SourceHealth(src.name, report.lastSeen[src.name], todayEvidence.count { it.source == src }, src.name in report.staleSources || !granted, granted)
-        }
+        } + statementsHealth(todayEvidence.count { it.source == Source.ACCOUNT_AGGREGATOR })
         val alerts = report.layoutChanged.map { id ->
             val r = health.rules.getValue(id)
             RuleAlert(id, appOfRule(id), r.recent.count { it != 'M' }, r.recent.length)
         }
         val captured = book.ledger.transactions().count { it.occurredAt >= dayStart }
         return CaptureStatus(book.store.captureState(), sources, alerts, report, captured)
+    }
+
+    /**
+     * Bank statements (account aggregator): connected exactly when statement lines exist, so Capture
+     * and the Accounts coverage grid read the same fact.
+     */
+    private fun statementsHealth(today: Int): SourceHealth {
+        val last = book.ledger.evidence().filter { it.source == Source.ACCOUNT_AGGREGATOR && it.seenAt <= clock }.maxOfOrNull { it.seenAt }
+        return SourceHealth(Source.ACCOUNT_AGGREGATOR.name, last, today, stale = false, permissionGranted = last != null)
     }
 
     private fun permissionFor(s: Source) = when (s) {
@@ -175,11 +206,15 @@ class FakeRepository(
             InsightCard("ins_food", InsightKind.TREND, "Food is running warm this week",
                 "Seven days of food and drinks came to ${MoneyFormat.wholeRupees(food)}, mostly small canteen and chai payments. Two home-cooked days would bring it back to your usual week.",
                 listOf(InsightNumber("Food, last 7 days", food), InsightNumber("Usual week", 1_150_00)), clock - 50 * MIN, clock - 50 * MIN, Confidence.MEDIUM),
-            InsightCard("ins_wish", InsightKind.WISH, "Smart glasses dropped 6%",
-                "Three big stores list them at about ₹41,600 now, down from ₹44,300. At your pace that pulls the date in by about two weeks.",
-                listOf(InsightNumber("New price", 41_600_00), InsightNumber("Was", 44_300_00)), clock - 3 * 60 * MIN, clock - 3 * 60 * MIN, Confidence.MEDIUM),
+        ) + listOfNotNull(priceCheck?.let { pc ->
+            val wish = book.store.wishes().firstOrNull { it.id == pc.wishId }
+            val drop = Fmt.percent(pc.wasPaise - pc.pricePaise, pc.wasPaise)
+            InsightCard("ins_wish", InsightKind.WISH, "${wish?.name ?: "Your wish"} dropped $drop%",
+                "Three big stores list them at about ${MoneyFormat.wholeRupees(pc.pricePaise)} now, down from ${MoneyFormat.wholeRupees(pc.wasPaise)}. Your wishlist uses the new price.",
+                listOf(InsightNumber("New price", pc.pricePaise), InsightNumber("Was", pc.wasPaise)), pc.at, pc.at, Confidence.MEDIUM)
+        }) + listOf(
             InsightCard("ins_goa", InsightKind.GOAL, "Goa trip is on track",
-                "Nine days in a row you set aside the daily amount. Keep it up and the trip is fully funded by 14 Feb.",
+                "${today.streakDays} days in a row you set aside the daily amount. Keep it up and the trip is fully funded by ${goals().firstOrNull { it.id == "goal_goa" }?.targetDate?.let { Fmt.shortDate(it) } ?: "its date"}.",
                 listOf(InsightNumber("Saved", goals().firstOrNull { it.id == "goal_goa" }?.savedPaise ?: 0)), morning, morning),
             InsightCard("ins_old", InsightKind.TIP, "Netflix renews on the 15th",
                 "Your Slice balance covered it last month. Nothing to do.", emptyList(), clock - 26 * 60 * MIN, clock - 26 * 60 * MIN, stale = true),
@@ -218,6 +253,113 @@ class FakeRepository(
         bump()
     }
 
+    // ---- money facts (forms) ----
+
+    private var seq = 0
+    private fun newId(prefix: String, name: String) = "${prefix}_${name.lowercase().filter { it.isLetterOrDigit() }.take(16)}_${++seq}"
+
+    override fun addAccount(name: String, kind: String, openingPaise: Long, last4: String?) {
+        val k = accountKind(kind)
+        book.upsertAccount(Account(newId("acc", name), name.trim(), k, last4, listOf(name.trim().lowercase()), openingPaise, openingAt = clock, spendable = k != AccountKind.CARD))
+        bump()
+    }
+
+    override fun updateAccount(id: String, name: String, kind: String, openingPaise: Long, last4: String?) {
+        val a = book.store.accounts().firstOrNull { it.id == id } ?: throw NoSuchElementException("no account $id")
+        val k = accountKind(kind)
+        book.upsertAccount(a.copy(name = name.trim(), kind = k, last4 = last4, openingBalancePaise = openingPaise, spendable = k != AccountKind.CARD,
+            aliases = (a.aliases + name.trim().lowercase()).distinct()))
+        bump()
+    }
+
+    override fun deleteAccount(id: String) {
+        val a = book.store.accounts().firstOrNull { it.id == id } ?: return
+        book.upsertAccount(a.copy(archived = true)); bump()
+    }
+
+    override fun setIncome(amountPaise: Long, schedule: String, nextDateIso: String) {
+        val next = LocalDate.parse(nextDateIso)
+        val old = book.store.incomes()
+        val main = old.firstOrNull()
+        book.store.inTransaction {
+            old.forEach { book.store.deleteIncome(it.id) }
+            // Schedule has no "every two weeks" yet (asked of shared/core): until then a biweekly income is a
+            // run of one-off dates, a year ahead, which the money model reads the same way.
+            if (schedule == "biweekly") (0 until 26).forEach { i ->
+                book.store.upsertIncome(Income("inc_main_$i", main?.name ?: "Income", amountPaise, Schedule.Once(next.plusDays(14 * i)), main?.accountId, main?.payerName))
+            } else book.store.upsertIncome(Income("inc_main", main?.name ?: "Income", amountPaise, scheduleOf(schedule, next), main?.accountId, main?.payerName))
+        }
+        bump()
+    }
+
+    override fun addBill(name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?) {
+        book.store.upsertBill(Bill(newId("bill", name), name.trim(), amountPaise, scheduleOf(schedule, LocalDate.parse(nextDateIso)), accountId)); bump()
+    }
+
+    override fun updateBill(id: String, name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?) {
+        val b = book.store.bills().firstOrNull { it.id == id } ?: throw NoSuchElementException("no bill $id")
+        book.store.upsertBill(b.copy(name = name.trim(), amountPaise = amountPaise, schedule = scheduleOf(schedule, LocalDate.parse(nextDateIso)), accountId = accountId)); bump()
+    }
+
+    override fun removeBill(id: String) { book.store.deleteBill(id); bump() }
+
+    override fun addGoal(name: String, targetPaise: Long, dateIso: String?, reason: String?) {
+        val priority = (book.store.goals().filterNot { it.archived }.maxOfOrNull { it.priority } ?: 0) + 1
+        book.store.upsertGoal(Goal(newId("goal", name), name.trim(), targetPaise, 0, dateIso?.let(LocalDate::parse), priority, reason?.trim()?.ifEmpty { null }, createdAt = clock)); bump()
+    }
+
+    override fun updateGoal(id: String, name: String, targetPaise: Long, dateIso: String?, reason: String?) {
+        val g = book.store.goals().firstOrNull { it.id == id } ?: throw NoSuchElementException("no goal $id")
+        book.store.upsertGoal(g.copy(name = name.trim(), targetPaise = targetPaise, targetDate = dateIso?.let(LocalDate::parse), reason = reason?.trim()?.ifEmpty { null })); bump()
+    }
+
+    override fun addWish(name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?) {
+        book.store.upsertWish(Wish(newId("wish", name), name.trim(), pricePaise, link, wantLevel, goalId, clock)); bump()
+    }
+
+    override fun updateWish(id: String, name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?) {
+        val w = book.store.wishes().firstOrNull { it.id == id } ?: throw NoSuchElementException("no wish $id")
+        book.store.upsertWish(w.copy(name = name.trim(), pricePaise = pricePaise, wantLevel = wantLevel, goalId = goalId, link = link)); bump()
+    }
+
+    override fun markWishBought(id: String) {
+        val w = book.store.wishes().firstOrNull { it.id == id } ?: return
+        book.store.upsertWish(w.copy(boughtTxnId = "bought_by_hand_$clock")); bump()
+    }
+
+    /** Every wish, bought ones included (the forms edit them). */
+    fun wishes(): List<Wish> = book.store.wishes()
+
+    override fun unseparate(evidenceId: String) { book.unseparate(evidenceId); bump() }
+
+    override fun removeQuickAdd(txnId: String) {
+        val manual = book.ledger.evidenceOf(txnId).filter { it.source == Source.MANUAL }.map { it.id }.toSet()
+        if (manual.isEmpty()) return
+        // LedgerBook has no evidence delete (evidence is the source of truth); a preview rebuilds the book without it.
+        val old = book.store
+        val fresh = InMemoryLedgerStore()
+        fresh.inTransaction {
+            old.accounts().forEach(fresh::upsertAccount); old.categories().forEach(fresh::upsertCategory); old.rules().forEach(fresh::upsertRule)
+            old.goals().forEach(fresh::upsertGoal); old.wishes().forEach(fresh::upsertWish); old.contributions().forEach { fresh.insertContribution(it) }
+            old.bills().forEach(fresh::upsertBill); old.incomes().forEach(fresh::upsertIncome)
+            old.evidence().filterNot { it.id in manual }.forEach { fresh.insertEvidence(it) }
+            old.edits().forEach(fresh::insertEdit); old.separated().forEach { fresh.setSeparated(it, true) }
+            fresh.setCaptureState(old.captureState()); fresh.setMoneySettings(old.moneySettings())
+        }
+        book = LedgerBook(fresh, book.config)
+        bump()
+    }
+
+    private fun accountKind(kind: String): AccountKind = AccountKind.entries.firstOrNull { it.name.equals(kind, true) } ?: throw IllegalArgumentException("unknown account kind $kind")
+
+    private fun scheduleOf(schedule: String, next: LocalDate): Schedule = when (schedule) {
+        "monthly" -> Schedule.Monthly(next.day)
+        "weekly" -> Schedule.Weekly(next.dayOfWeek.isoDayNumber)
+        "biweekly" -> Schedule.Weekly(next.dayOfWeek.isoDayNumber) // bills: no fortnightly Schedule yet; see setIncome
+        "once" -> Schedule.Once(next)
+        else -> throw IllegalArgumentException("unknown schedule $schedule")
+    }
+
     override suspend fun ask(question: String, onStage: (AskStage) -> Unit): AskOutcome {
         QuickAdd.parse(question)?.let { p ->
             val acc = accounts().firstOrNull { a -> p.account != null && (a.name.contains(p.account, true) || a.aliases.any { it.equals(p.account, true) }) }
@@ -239,20 +381,25 @@ class FakeRepository(
         if (wish != null || q.contains("afford") || q.contains("buy")) {
             if (web) { onStage(AskStage.SEARCHING_WEB); delay(stageDelayMillis) }
             val name = wish?.wish?.name ?: "Smart glasses"
-            val price = if (web) 41_600_00 else (wish?.wish?.pricePaise ?: 44_300_00)
-            val a = canIAfford(name, price)
+            // One price everywhere: the wishlist already carries the Mac's price check, so Ask, Goals and
+            // the watch quote the same plan. Without web, the answer says it used the list price.
+            val price = wish?.wish?.pricePaise ?: priceCheck?.pricePaise ?: 44_300_00
+            val a = wish?.answer ?: canIAfford(name, price)
             onStage(AskStage.WRITING); delay(stageDelayMillis)
             val speech = when (a.lane) {
                 Lane.BUY_NOW -> "Yes. You can buy the ${name.lowercase()} now and still cover rent and your buffer."
                 Lane.PLAN -> "Not today. Put aside about ${spoken(a.dailySetAsidePaise ?: 0)} a day and they're yours by ${a.readyBy?.let { MoneyModel.shortDate(it) }}."
                 Lane.SOMEDAY -> "Not yet. At your current pace that's more than six months away."
             }
+            val daily = a.dailySetAsidePaise?.let { InsightNumber("Set aside a day", it, " a day") }
             val nums = buildList {
-                add(InsightNumber(if (web) "Best price found" else "Price on your list", price))
+                add(InsightNumber(if (web && wish?.wish?.id == priceCheck?.wishId) "Best price found" else "Price on your list", price))
                 add(InsightNumber("Free cash now", today().freeCashNowPaise.coerceAtLeast(0)))
-                a.dailySetAsidePaise?.let { add(InsightNumber("Set aside a day", it)) }
+                daily?.let(::add)
             }
-            return AskOutcome.Answer(question, speech, a.reason, nums, true, clock, web)
+            val verdict = when (a.lane) { Lane.BUY_NOW -> "BUY NOW"; Lane.PLAN -> "PLAN FOR IT"; Lane.SOMEDAY -> "SOMEDAY" }
+            return AskOutcome.Answer(question, speech, a.reason, nums, true, clock, web, verdict, daily ?: nums.first(),
+                WishRef(name, price, wish != null, a.dailySetAsidePaise, a.readyBy?.toString()))
         }
         onStage(AskStage.WRITING); delay(stageDelayMillis)
         val t = today()
@@ -279,3 +426,6 @@ class FakeRepository(
         const val DAY = 86_400_000L
     }
 }
+
+/** The Mac's latest price check for one wish: [pricePaise] now, [wasPaise] before, seen at [at]. */
+data class PriceCheck(val wishId: String, val pricePaise: Long, val wasPaise: Long, val at: Long)
