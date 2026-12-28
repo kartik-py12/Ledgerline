@@ -127,14 +127,15 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent?) {
         intent ?: return
         val data = intent.data
+        val action = intent.action ?: ""
         when {
-            data?.scheme == "wristline" && data.host == "pair" -> pairMac(data.toString())
-            data?.scheme == "ledgerline" && data.host == "invite" -> {
+            data != null && data.scheme == "wristline" && data.host == "pair" -> pairMac(data.toString())
+            data != null && data.scheme == "ledgerline" && data.host == "invite" -> {
                 pendingInvite = data.lastPathSegment
                 signInToSharing()
             }
-            intent.action == HeldAnswerNotifier.ACTION_ASK -> navigator.openOverlay()
-            intent.action in setOf(PaymentNotifier.ACTION_OPEN, PaymentNotificationContract.ACTION_SPLIT, PaymentNotificationContract.ACTION_NOT_MINE) -> {
+            action == HeldAnswerNotifier.ACTION_ASK -> navigator.openOverlay()
+            action in setOf(PaymentNotifier.ACTION_OPEN, PaymentNotificationContract.ACTION_SPLIT, PaymentNotificationContract.ACTION_NOT_MINE) -> {
                 val txnId = intent.getStringExtra(PaymentNotificationContract.EXTRA_TXN_ID) ?: return
                 graph.notifier?.cancel(txnId)
                 navigator.replaceAll(Route.Root(Tab.Timeline))
