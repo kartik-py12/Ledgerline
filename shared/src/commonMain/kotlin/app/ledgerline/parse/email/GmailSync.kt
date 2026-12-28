@@ -1,0 +1,84 @@
+package app.ledgerline.parse.email
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Bookkeeping for Gmail sync, as pure functions so it is unit tested without Android or network.
+ *
+ * First run (no historyId): a full search with [GmailQuery] over the last [GmailSyncConfig.bootstrapDays].
+ * Later runs: users.history.list from the stored historyId (messageAdded only); each new id is
+ * fetched with format=metadata, kept only if its From is on the allowlist, then fetched in full.
+ * If Gmail answers 404 for the historyId (too old), the state drops it and the next run does a
+ * full search over the days since the last success (+1, capped).
+ */
+@Serializable
+data class GmailSyncState(
+    val historyId: String? = null,
+    val lastSuccessAt: Long? = null,
+    /** Message ids already handed to the parser, newest last, capped at [MAX_RECENT]. */
+    val recentIds: List<String> = emptyList(),
+    val consecutiveFailures: Int = 0,
+    val v: Int = 1,
+) {
+    companion object { const val MAX_RECENT = 1000 }
+}
+
+data class GmailSyncConfig(
+    val senders: List<String> = GmailQuery.DEFAULT_SENDERS,
+    val bootstrapDays: Int = 30,
+)
+
+sealed interface SyncPlan {
+    data class Full(val query: String) : SyncPlan
+    data class Incremental(val startHistoryId: String) : SyncPlan
+    /** Nothing to do: the sender allowlist is empty or invalid. */
+    data object Disabled : SyncPlan
+}
+
+object GmailSyncPlanner {
+    private const val DAY_MS = 86_400_000L
+
+    fun plan(state: GmailSyncState, now: Long, config: GmailSyncConfig = GmailSyncConfig()): SyncPlan {
+        if (GmailQuery.sanitise(config.senders).isEmpty()) return SyncPlan.Disabled
+        state.historyId?.let { return SyncPlan.Incremental(it) }
+        val days = state.lastSuccessAt?.let { last -> (((now - last).coerceAtLeast(0) + DAY_MS - 1) / DAY_MS).toInt() + 1 }
+            ?.coerceAtMost(config.bootstrapDays) ?: config.bootstrapDays
+        return GmailQuery.build(config.senders, days)?.let { SyncPlan.Full(it) } ?: SyncPlan.Disabled
+    }
+
+    /** Ids not handed over before, in order, without repeats. */
+    fun newIds(state: GmailSyncState, ids: List<String>): List<String> {
+        val seen = state.recentIds.toHashSet()
+        return ids.filter { seen.add(it) }
+    }
+
+    /** After a successful run. [newHistoryId] is the largest historyId Gmail reported. */
+    fun afterSuccess(state: GmailSyncState, handled: List<String>, newHistoryId: String?, now: Long): GmailSyncState =
+        state.copy(
+            historyId = maxHistoryId(state.historyId, newHistoryId),
+            lastSuccessAt = now,
+            recentIds = (state.recentIds + handled.filter { it !in state.recentIds }).takeLast(GmailSyncState.MAX_RECENT),
+            consecutiveFailures = 0,
+        )
+
+    /** Gmail said the stored historyId is too old (HTTP 404): fall back to a full search next run. */
+    fun afterHistoryExpired(state: GmailSyncState): GmailSyncState = state.copy(historyId = null)
+
+    fun afterFailure(state: GmailSyncState): GmailSyncState = state.copy(consecutiveFailures = state.consecutiveFailures + 1)
+
+    /** 15, 30, 60, 120, then 240 minutes between attempts while Gmail keeps failing. */
+    fun backoffMinutes(state: GmailSyncState): Long = 15L shl state.consecutiveFailures.coerceIn(0, 4)
+
+    /** historyIds are unsigned 64-bit decimals; compare by length, then lexically. */
+    fun maxHistoryId(a: String?, b: String?): String? {
+        val x = a?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
+        val y = b?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
+        if (x == null) return y
+        if (y == null) return x
+        val xs = x.trimStart('0'); val ys = y.trimStart('0')
+        return when {
+            xs.length != ys.length -> if (xs.length > ys.length) x else y
+            else -> if (xs >= ys) x else y
+        }
+    }
+}
