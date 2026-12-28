@@ -13,10 +13,13 @@ export async function requireMember(
   db: Kysely<DB>,
   groupId: string,
   userId: string,
-  opts: { lockGroup?: boolean } = {},
+  opts: { lockGroup?: boolean; shareGroup?: boolean } = {},
 ): Promise<MemberRow> {
   let gq = db.selectFrom('groups').select(['id']).where('id', '=', groupId).where('deletedAt', 'is', null);
+  // lockGroup: membership/structure changes (FOR UPDATE). shareGroup: money writes (FOR SHARE),
+  // so a member can't leave or be removed while an expense touching their balance commits.
   if (opts.lockGroup) gq = gq.forUpdate();
+  else if (opts.shareGroup) gq = gq.forShare();
   const group = await gq.executeTakeFirst();
   if (!group) throw notFound('group');
   const member = await db

@@ -169,3 +169,22 @@ describe('groups', () => {
     expect(raw.body.transfers).toEqual(raw.body.pairwise);
   });
 });
+
+describe('profile names in groups', () => {
+  it('a rename shows up on every group the user belongs to', async () => {
+    const t = await createTestApp();
+    try {
+      const asha = await t.signIn('Asha Verma');
+      const ravi = await t.signIn('Ravi Kumar');
+      const { groupId } = await createGroup(t, asha);
+      const r = await joinGroup(t, asha, ravi, groupId);
+      await t.http.patch('/me').set(ravi.auth).send({ name: 'Ravi K' }).expect(200);
+      const g = await t.http.get(`/groups/${groupId}`).set(asha.auth);
+      expect(g.body.members.find((m: { id: string }) => m.id === r).displayName).toBe('Ravi K');
+      const bal = await t.http.get(`/groups/${groupId}/balances`).set(asha.auth);
+      expect(bal.body.members.find((m: { memberId: string }) => m.memberId === r).displayName).toBe('Ravi K');
+    } finally {
+      await t.close();
+    }
+  });
+});

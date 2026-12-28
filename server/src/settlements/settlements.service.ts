@@ -74,7 +74,7 @@ export class SettlementsService {
     let names: { from: string; to: string; toUserId: string | null; fromUserId: string | null } | undefined;
     try {
       await this.db.transaction().execute(async (trx) => {
-        await requireMember(trx, groupId, userId);
+        await requireMember(trx, groupId, userId, { shareGroup: true });
         const members = await trx
           .selectFrom('groupMembers')
           .select(['id', 'displayName', 'userId', 'leftAt'])
@@ -173,7 +173,7 @@ export class SettlementsService {
 
   async update(userId: string, groupId: string, id: string, dto: UpdateSettlementDto): Promise<SettlementView> {
     await this.db.transaction().execute(async (trx) => {
-      await requireMember(trx, groupId, userId);
+      await requireMember(trx, groupId, userId, { shareGroup: true });
       const row = await this.lockLive(trx, groupId, id);
       const before = SettlementsService.toView(row);
       if (row.version !== dto.version) throw versionConflict('settlement', row.version, before);
@@ -206,7 +206,7 @@ export class SettlementsService {
   /** Soft delete; idempotent. */
   async remove(userId: string, groupId: string, id: string, version?: number): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
-      await requireMember(trx, groupId, userId);
+      await requireMember(trx, groupId, userId, { shareGroup: true });
       const row = await trx
         .selectFrom('settlements')
         .selectAll()

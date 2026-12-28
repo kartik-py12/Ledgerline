@@ -56,7 +56,7 @@ export class ExpensesService {
     let me: { displayName: string } | undefined;
     try {
       await this.db.transaction().execute(async (trx) => {
-        me = await requireMember(trx, groupId, userId);
+        me = await requireMember(trx, groupId, userId, { shareGroup: true });
         const shares = await this.planShares(
           trx,
           groupId,
@@ -264,7 +264,7 @@ export class ExpensesService {
     let me: { displayName: string } | undefined;
     let description = '';
     await this.db.transaction().execute(async (trx) => {
-      me = await requireMember(trx, groupId, userId);
+      me = await requireMember(trx, groupId, userId, { shareGroup: true });
       const row = await trx
         .selectFrom('expenses')
         .selectAll()
@@ -332,7 +332,7 @@ export class ExpensesService {
     let description = '';
     let actorName = '';
     await this.db.transaction().execute(async (trx) => {
-      const me = await requireMember(trx, groupId, userId);
+      const me = await requireMember(trx, groupId, userId, { shareGroup: true });
       actorName = me.displayName;
       const row = await trx
         .selectFrom('expenses')
@@ -375,7 +375,7 @@ export class ExpensesService {
 
   async restore(userId: string, groupId: string, expenseId: string): Promise<ExpenseView> {
     await this.db.transaction().execute(async (trx) => {
-      await requireMember(trx, groupId, userId);
+      await requireMember(trx, groupId, userId, { shareGroup: true });
       const row = await trx
         .selectFrom('expenses')
         .selectAll()
@@ -413,7 +413,7 @@ export class ExpensesService {
     if (existing && (existing.authorId !== userId || existing.requestHash !== hash)) throw idempotencyConflict('comment');
     if (!existing) {
       await this.db.transaction().execute(async (trx) => {
-        await requireMember(trx, groupId, userId);
+        await requireMember(trx, groupId, userId, { shareGroup: true });
         const e = await trx
           .selectFrom('expenses')
           .select(['id'])

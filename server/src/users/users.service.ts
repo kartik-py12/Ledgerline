@@ -58,12 +58,19 @@ export class UsersService {
     if (dto.upiVpa !== undefined) patch.upiVpa = dto.upiVpa === null ? null : dto.upiVpa.trim();
     if (dto.upiVisible !== undefined) patch.upiVisible = dto.upiVisible;
     if (patch.upiVpa === null) patch.upiVisible = false;
-    return this.db
-      .updateTable('users')
-      .set({ ...patch, updatedAt: new Date() })
-      .where('id', '=', userId)
-      .returningAll()
-      .executeTakeFirstOrThrow();
+    return this.db.transaction().execute(async (trx) => {
+      const user = await trx
+        .updateTable('users')
+        .set({ ...patch, updatedAt: new Date() })
+        .where('id', '=', userId)
+        .returningAll()
+        .executeTakeFirstOrThrow();
+      // Group members show the person's current name (placeholders keep theirs until claimed).
+      if (patch.name !== undefined) {
+        await trx.updateTable('groupMembers').set({ displayName: user.name }).where('userId', '=', userId).execute();
+      }
+      return user;
+    });
   }
 
   static meView(u: UserRow): MeView {
