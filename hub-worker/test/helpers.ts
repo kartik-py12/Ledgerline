@@ -144,11 +144,15 @@ export interface Harness {
   hub: RpcPeer;
   sent: Array<{ deviceId: string; msg: any }>;
   notes: Array<{ method: string; params: any }>;
+  /** Sends a device message (connecting the device first if needed), as the hub does. */
   deliver(device: DeviceInfo, msg: unknown): void;
+  connect(device: DeviceInfo): void;
+  disconnect(device: DeviceInfo): void;
   waitFor(pred: (m: { deviceId: string; msg: any }) => boolean, ms?: number): Promise<{ deviceId: string; msg: any }>;
   /** Replies the phone's plan engine gives to plan.whatIf.request (null = no reply). */
   whatIfReply: ((req: any) => unknown) | null;
   cfg: WorkerConfig;
+  registerParams: unknown[];
   secrets: FileSecrets;
   dir: string;
   cleanup(): Promise<void>;
@@ -165,8 +169,18 @@ export async function harness(runtime: AgentRuntime, opts: { cfg?: Partial<Worke
   const notes: Harness["notes"] = [];
   const watchers: Array<{ pred: (m: any) => boolean; resolve: (m: any) => void }> = [];
   const h: Partial<Harness> = { whatIfReply: null };
-  hub.handle("register", () => ({ ok: true, hubVersion: "test", proto: 1, features: [], devices: opts.devices ?? [] }));
-  hub.onNotify("send", (p: { deviceId: string; msg: any }) => {
+  const registerParams: unknown[] = [];
+  const connected = new Set<string>();
+  const connect = (d: DeviceInfo) => {
+    connected.add(d.id);
+    hub.notify("app.connected", { conn: `${d.id}-c1`, deviceId: d.id, deviceName: d.name ?? null, scopes: d.scopes, proto: 1, features: [], route: d.route });
+  };
+  hub.handle("hub.register", (params: any) => {
+    registerParams.push(params);
+    return { hub: { version: 2, features: [] }, app: params.app, relay: false, devices: (opts.devices ?? []).map((d) => ({ deviceId: d.id, deviceName: d.name, scopes: d.scopes, conns: [] })) };
+  });
+  hub.handle("hub.send", (params: { deviceId: string; message: any }) => {
+    const p = { deviceId: params.deviceId, msg: params.message };
     sent.push(p);
     for (const w of [...watchers]) if (w.pred(p)) {
       watchers.splice(watchers.indexOf(w), 1);
@@ -174,11 +188,11 @@ export async function harness(runtime: AgentRuntime, opts: { cfg?: Partial<Worke
     }
     if (p.msg?.t === "plan.whatIf.request" && h.whatIfReply) {
       const result = h.whatIfReply(p.msg);
-      if (result !== null) queueMicrotask(() => hub.notify("deliver", { device: PHONE, msg: { t: "plan.whatIf.result", id: p.msg.id, result } }));
+      if (result !== null) queueMicrotask(() => hub.notify("app.message", { conn: `${p.deviceId}-c1`, deviceId: p.deviceId, message: { t: "plan.whatIf.result", id: p.msg.id, result } }));
     }
+    return { delivered: 1 };
   });
-  hub.onNotify("state", (p) => notes.push({ method: "state", params: p }));
-  hub.onNotify("log", (p) => notes.push({ method: "log", params: p }));
+  hub.onNotify("hub.log", (p) => notes.push({ method: "log", params: p }));
   const worker = new LedgerlineWorker({ cfg, transport: workerEnd, secrets, runtimeFactory: () => runtime, clock: opts.clock, runTimeoutMs: opts.runTimeoutMs });
   await worker.start();
   Object.assign(h, {
@@ -189,7 +203,16 @@ export async function harness(runtime: AgentRuntime, opts: { cfg?: Partial<Worke
     cfg,
     secrets,
     dir: t.dir,
-    deliver: (device: DeviceInfo, msg: unknown) => hub.notify("deliver", { device, msg }),
+    registerParams,
+    connect,
+    disconnect: (d: DeviceInfo) => {
+      connected.delete(d.id);
+      hub.notify("app.disconnected", { conn: `${d.id}-c1`, deviceId: d.id });
+    },
+    deliver: (device: DeviceInfo, msg: unknown) => {
+      if (!connected.has(device.id)) connect(device);
+      hub.notify("app.message", { conn: `${device.id}-c1`, deviceId: device.id, message: msg });
+    },
     waitFor: (pred: (m: any) => boolean, ms = 3000) => {
       const hit = sent.find(pred);
       if (hit) return Promise.resolve(hit);

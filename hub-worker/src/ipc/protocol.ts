@@ -7,34 +7,48 @@ import { z } from "zod";
 
 export const APP = "ledgerline";
 export const PROTO: [number, number] = [1, 1];
-export const WORKER_API_VERSION = 1;
 
 /** The §3.2 register payload, sent as the params of the `register` request. */
+/**
+ * The `hub.register` params (§3.2, and the hub's validateAppDefinition): message type patterns
+ * per direction, scopes → patterns (each outbound type must be covered by a scope the device
+ * holds, or the hub refuses to deliver it), LAN by default with the relay as an owner opt-in, and
+ * the hub's speech-to-text service. Core types (error, ping, ...) are never declared: the hub owns them.
+ */
 export const REGISTER = {
   app: APP,
-  workerApi: WORKER_API_VERSION,
   proto: PROTO,
-  inbound: ["ledger.*", "insights.list", "insights.ack", "plan.whatIf.result", "agent.log.page", "stt.final"],
-  outbound: ["ledger.*", "insights.push", "insights.list.result", "plan.whatIf.request", "agent.*", "error"],
+  inbound: [
+    "ledger.sync.begin", "ledger.ops", "ledger.sync.end", "ledger.ask", "ledger.ask.cancel", "ledger.forget",
+    "ledger.notes.get", "ledger.notes.clear", "plan.whatIf.result", "insights.list", "insights.ack", "agent.log.page",
+    "stt.start", "stt.audio", "stt.stop",
+  ],
+  outbound: [
+    "ledger.sync.state", "ledger.ask.queued", "ledger.answer", "ledger.answer.progress", "ledger.ask.failed",
+    "ledger.forgotten", "ledger.notes", "plan.whatIf.request", "insights.push", "insights.list.result",
+    "agent.state", "agent.log", "stt.result", "stt.end",
+  ],
   scopes: {
-    // §3.2 lists the first five keys; ledger.forget / notes / log are added here (reconcile).
-    "ledger.sync": ["ledger.sync.*", "ledger.ops", "ledger.forget", "ledger.notes.*"],
-    "ledger.ask": ["ledger.ask*", "stt.final"],
-    "insights.read": ["insights.*", "agent.log.page"],
+    "ledger.sync": ["ledger.sync.*", "ledger.ops", "ledger.forget", "ledger.forgotten", "ledger.notes*"],
+    "ledger.ask": ["ledger.ask*", "ledger.answer*"],
+    "insights.read": ["insights.*", "agent.*"],
     "plan.rpc": ["plan.whatIf.*"],
     "voice.stt": ["stt.*"],
   } as Record<string, string[]>,
   routes: { default: ["lan"], optIn: ["relay"] },
   services: ["stt"],
+  features: ["insights", "whatIf", "agentLog"],
 };
 
 export type Route = "lan" | "relay";
 
+/** One connected device of this app, as the worker tracks it (from app.connected). */
 export interface DeviceInfo {
   id: string;
   app: string;
   scopes: string[];
   route: Route;
+  conn?: string;
   kind?: "phone" | "watch" | "watch-direct";
   name?: string;
 }
@@ -44,20 +58,32 @@ export const DeviceInfoSchema = z.object({
   app: z.string(),
   scopes: z.array(z.string()),
   route: z.enum(["lan", "relay"]),
+  conn: z.string().max(128).optional(),
   kind: z.enum(["phone", "watch", "watch-direct"]).optional(),
   name: z.string().max(80).optional(),
 });
 
+/** Hub → worker `app.connected` params (one per authenticated, negotiated connection). */
+export const AppConnectedSchema = z.object({
+  conn: z.string().min(1).max(128),
+  deviceId: z.string().min(1).max(128),
+  deviceName: z.string().max(200).nullish(),
+  scopes: z.array(z.string()).max(50),
+  proto: z.number().int().nullish(),
+  features: z.array(z.string()).nullish(),
+  client: z.unknown().optional(),
+  route: z.enum(["lan", "relay"]),
+});
+export type AppConnected = z.infer<typeof AppConnectedSchema>;
+
+/** `hub.register` result. */
 export interface RegisterResult {
-  ok: boolean;
-  hubVersion?: string;
-  /** Negotiated ledgerline protocol version; absent or null = no common version. */
-  proto?: number | null;
-  features?: string[];
-  /** Devices of this app that are connected right now. */
-  devices?: DeviceInfo[];
-  /** Whether the relay is configured for this app (policy is still enforced here). */
-  relayOptIn?: boolean;
+  hub?: { version: number; features: string[] };
+  app?: string;
+  /** Whether the owner opted this app into the relay. */
+  relay?: boolean;
+  /** Paired devices of this app (connected ones also arrive as app.connected). */
+  devices?: Array<{ deviceId: string; deviceName?: string; scopes?: string[]; conns?: string[] }>;
 }
 
 /** Returns the scope key that grants message type `t`, or null. Mirrors the hub's check. */
@@ -126,12 +152,3 @@ export const WhatIfResultMsg = z.object({ t: z.literal("plan.whatIf.result"), id
 export const LogPageMsg = z.object({ t: z.literal("agent.log.page"), id: id.optional(), before: z.number().int().optional(), limit: z.number().int().min(1).max(100).optional() });
 export const NotesGetMsg = z.object({ t: z.literal("ledger.notes.get"), id: id.optional() });
 export const NotesClearMsg = z.object({ t: z.literal("ledger.notes.clear"), id: id.optional() });
-/** Optional voice hook: the hub forwards the final transcript of a stream the phone tagged for Ledgerline. */
-export const SttFinalMsg = z.object({
-  t: z.literal("stt.final"),
-  streamId: z.string().max(64),
-  askId: id,
-  text: z.string().min(1).max(500),
-  lang: z.string().max(16).optional(),
-  from: z.enum(["phone", "watch"]).default("phone"),
-});

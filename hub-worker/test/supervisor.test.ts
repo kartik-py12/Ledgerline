@@ -138,8 +138,8 @@ test("usage limit from an error result → usage_limited, sticky until reset, sh
     assert.equal(f2.msg.code, "usage_limited");
     assert.equal(rt.sent.length, 1, "the second ask never reached the model");
     await tick();
-    const st = h.notes.filter((n) => n.method === "state").at(-1)!;
-    assert.equal(st.params.state, "usage_limited");
+    assert.equal(((await h.worker.status()).state as any).state, "usage_limited");
+    assert.ok(h.notes.some((n) => n.method === "log" && n.params.message === "state usage_limited"), "the hub log gets the state change (metadata only)");
   } finally {
     await h.cleanup();
   }

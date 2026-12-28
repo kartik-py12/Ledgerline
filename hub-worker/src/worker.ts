@@ -16,8 +16,8 @@ import { newId } from "./util/ids.js";
 import type { Transport } from "./ipc/transport.js";
 import { RpcPeer, AppError } from "./ipc/jsonrpc.js";
 import {
-  APP, AskCancelMsg, AskMsg, DeviceInfoSchema, ForgetMsg, InsightsAckMsg, InsightsListMsg, LogPageMsg, NotesClearMsg,
-  NotesGetMsg, OpsMsg, REGISTER, SttFinalMsg, SyncBeginMsg, SyncEndMsg, WhatIfResultMsg, scopeFor,
+  APP, AppConnectedSchema, AskCancelMsg, AskMsg, DeviceInfoSchema, ForgetMsg, InsightsAckMsg, InsightsListMsg, LogPageMsg,
+  NotesClearMsg, NotesGetMsg, OpsMsg, REGISTER, SyncBeginMsg, SyncEndMsg, WhatIfResultMsg, scopeFor,
   type DeviceInfo, type RegisterResult, type Route,
 } from "./ipc/protocol.js";
 import { DEK_ITEM, TOKEN_ITEM, loadOrCreateDek, type SecretProvider } from "./crypto/keys.js";
@@ -83,7 +83,11 @@ export class LedgerlineWorker {
   private clock: Clock;
   private o: Opened | null = null;
   private off = false;
+  /** Connected devices by deviceId (latest connection) and by connection id. */
   private devices = new Map<string, DeviceInfo>();
+  private conns = new Map<string, DeviceInfo>();
+  private ready: Promise<void> = Promise.resolve();
+  private sendFailures = 0;
   private whatIfs = new Map<string, (r: WhatIf | null) => void>();
   private syncWaiters: Array<() => void> = [];
   private syncOwner: { deviceId: string; since: number } | null = null;
@@ -97,33 +101,42 @@ export class LedgerlineWorker {
     this.clock = d.clock ?? systemClock;
     this.paths = pathsFor(d.cfg);
     this.rpc = new RpcPeer(d.transport);
-    this.rpc.onNotify("deliver", (p) => this.onDeliver(p));
-    this.rpc.onNotify("device.online", (p) => this.onOnline(p?.device));
-    this.rpc.onNotify("device.offline", (p) => this.onOffline(p?.deviceId));
-    this.rpc.handle("deliver", (p) => this.onDeliver(p));
-    this.rpc.handle("ping", () => ({ ok: true, app: APP }));
-    this.rpc.handle("admin.status", () => this.status());
-    this.rpc.handle("admin.wipe", () => this.wipe("admin"));
-    this.rpc.handle("admin.reload", () => this.reload());
-    this.rpc.handle("shutdown", async () => {
+    // Hub → worker (Wristline hub/worker-interface): device lifecycle and messages.
+    this.rpc.onNotify("app.connected", (p) => this.onConnected(p));
+    this.rpc.onNotify("app.disconnected", (p) => this.onDisconnected(p));
+    this.rpc.onNotify("app.message", (p) => this.onAppMessage(p));
+    this.rpc.onNotify("app.devicePaired", () => undefined);
+    this.rpc.onNotify("app.deviceRemoved", (p) => this.onOffline(p?.deviceId));
+    this.rpc.handle("app.health", () => ({ ok: true, state: this.stateMsg(null).state }));
+    this.rpc.handle("app.shutdown", async () => {
       await this.stop();
       return { ok: true };
     });
+    // Worker-local admin (the `ledgerline-worker` CLI, or a hub that forwards these).
+    this.rpc.handle("admin.status", () => this.status());
+    this.rpc.handle("admin.wipe", () => this.wipe("admin"));
+    this.rpc.handle("admin.reload", () => this.reload());
   }
 
   // ---------- lifecycle ----------
 
+  /**
+   * Registers first (the hub kills a worker that hasn't registered within 10 s, and the first
+   * Keychain read can wait on a macOS prompt), then opens the encrypted stores. Device messages
+   * that arrive meanwhile wait for the stores.
+   */
   async start(): Promise<RegisterResult | null> {
     this.off = existsSync(this.d.cfg.offMarker);
-    if (!this.off) await this.open();
-    try {
-      this.registered = await this.rpc.request<RegisterResult>("register", REGISTER, 10_000);
-      for (const dev of this.registered?.devices ?? []) this.onOnline(dev);
-      if (this.registered && (this.registered.proto === null || this.registered.proto === undefined)) this.hubLog("warn", "hub found no common ledgerline protocol version");
-    } catch (e) {
-      this.hubLog("warn", `register failed: ${(e as Error).message}`);
-    }
-    this.emitState();
+    const registering = this.rpc.request<RegisterResult>("hub.register", REGISTER, 10_000).then(
+      (r) => (this.registered = r ?? {}),
+      (e) => {
+        process.stderr.write(`ledgerline-worker: hub.register failed: ${(e as Error).message}\n`);
+        return null;
+      },
+    );
+    this.ready = this.off ? Promise.resolve() : this.open();
+    await Promise.all([registering, this.ready]);
+    this.emitState(true);
     return this.registered;
   }
 
@@ -225,11 +238,35 @@ export class LedgerlineWorker {
 
   // ---------- hub → worker ----------
 
-  private onOnline(raw: unknown): void {
-    const p = DeviceInfoSchema.safeParse(raw);
-    if (!p.success || p.data.app !== APP) return;
-    const dev = p.data;
+  private onConnected(raw: unknown): void {
+    const p = AppConnectedSchema.safeParse(raw);
+    if (!p.success) return;
+    const c = p.data;
+    const dev: DeviceInfo = { id: c.deviceId, app: APP, scopes: c.scopes, route: c.route, conn: c.conn, name: c.deviceName ?? undefined };
+    this.conns.set(c.conn, dev);
     this.devices.set(dev.id, dev);
+    void this.ready.then(() => this.greet(dev));
+  }
+
+  private onDisconnected(raw: unknown): void {
+    const p = raw as { conn?: unknown; deviceId?: unknown } | null;
+    if (typeof p?.conn === "string") this.conns.delete(p.conn);
+    const id = typeof p?.deviceId === "string" ? p.deviceId : null;
+    if (!id) return;
+    const other = [...this.conns.values()].find((d) => d.id === id);
+    if (other) this.devices.set(id, other);
+    else this.onOffline(id);
+  }
+
+  private onAppMessage(raw: unknown): void {
+    const p = raw as { conn?: unknown; deviceId?: unknown; message?: unknown } | null;
+    const dev = typeof p?.conn === "string" ? this.conns.get(p.conn) : undefined;
+    if (!dev || dev.id !== p?.deviceId) return; // unknown connection: nothing to answer to
+    void this.onDeliver({ device: dev, msg: p.message });
+  }
+
+  /** First messages a connection gets: agent.state, the replica position, pending insights. */
+  private greet(dev: DeviceInfo): void {
     if (!this.allowedRoute(dev)) {
       this.send(dev.id, { t: "error", code: "policy_lan_only", message: "Ledgerline AI works on home Wi-Fi only." });
       return;
@@ -251,6 +288,7 @@ export class LedgerlineWorker {
   }
 
   async onDeliver(p: unknown): Promise<void> {
+    await this.ready;
     const params = p as { device?: unknown; msg?: unknown } | null;
     const dp = DeviceInfoSchema.safeParse(params?.device);
     if (!dp.success || dp.data.app !== APP) return; // not ours: the hub routed wrongly; drop silently
@@ -333,10 +371,6 @@ export class LedgerlineWorker {
         const m = this.parse(AskMsg, msg);
         return this.ask(dev, { ...m, mode: m.mode ?? "text", from: m.from ?? "phone" });
       }
-      case "stt.final": {
-        const m = this.parse(SttFinalMsg, msg);
-        return this.ask(dev, { id: m.askId, text: m.text, mode: "voice", from: m.from ?? "phone", lang: m.lang });
-      }
       case "ledger.ask.cancel": {
         const m = this.parse(AskCancelMsg, msg);
         await o.supervisor.cancel(m.id, dev.id);
@@ -401,8 +435,11 @@ export class LedgerlineWorker {
 
   // ---------- worker → devices ----------
 
+  /** hub.send to every connection of the device. The hub checks the type against the device's scopes. */
   private send(deviceId: string, msg: object): void {
-    this.rpc.notify("send", { deviceId, msg });
+    this.rpc.request("hub.send", { deviceId, message: msg }).catch(() => {
+      this.sendFailures++;
+    });
   }
 
   private toRequesters(rs: Requester[], mk: (r: Requester) => Record<string, unknown>): void {
@@ -502,8 +539,9 @@ export class LedgerlineWorker {
       const base = this.stateMsg(null);
       const key = JSON.stringify({ ...base, asOf: 0, usageToday: 0 });
       if (!force && key === this.lastState) return;
+      const changed = this.lastState === "" || JSON.parse(this.lastState).state !== base.state;
       this.lastState = key;
-      this.rpc.notify("state", { app: APP, state: base.state, detail: base.detail, until: base.until, queue: base.queue });
+      if (changed) this.hubLog("info", `state ${base.state}`);
       for (const dev of this.devices.values()) if (this.allowedRoute(dev)) this.send(dev.id, this.stateMsg(dev.route));
     });
   }
@@ -553,7 +591,7 @@ export class LedgerlineWorker {
 
   private hubLog(level: "info" | "warn" | "error", msg: string): void {
     // Metadata only: never amounts, merchants or questions.
-    this.rpc.notify("log", { app: APP, level, msg });
+    this.rpc.notify("hub.log", { level, message: msg });
   }
 
   /** For tests. */

@@ -23,24 +23,36 @@ const affordScript: Script = async (c) => {
   (c as any).wi = wi;
 };
 
-test("register: the worker announces the §3.2 contract", async () => {
-  let registered: any = null;
+test("register: hub.register carries a definition the hub accepts (§3.2)", async () => {
   const rt = new FakeRuntime();
   const h = await harness(rt);
   try {
-    // The harness hub answers register; check the payload shape directly.
-    registered = REGISTER;
-    assert.equal(registered.app, "ledgerline");
-    assert.deepEqual(registered.proto, [1, 1]);
-    assert.deepEqual(registered.routes, { default: ["lan"], optIn: ["relay"] });
+    const reg: any = h.registerParams[0];
+    assert.equal(reg.app, "ledgerline");
+    assert.deepEqual(reg.proto, [1, 1]);
+    assert.deepEqual(reg.routes, { default: ["lan"], optIn: ["relay"] });
+    assert.deepEqual(reg.services, ["stt"]);
+    assert.equal(h.worker.registered?.app, "ledgerline");
+    // The hub's own rules (bridge/src/hub/apps.ts): no core or hub.* types, valid patterns, and every
+    // declared type must be covered by some scope or the hub never delivers it.
+    const RESERVED = ["ping", "pong", "ack", "error", "paired", "relay", "revoke", "revoked", "hello", "confirm"];
+    const PATTERN = /^[a-z][a-zA-Z0-9]*(\.[a-zA-Z0-9]+)*(\.?\*)?$/;
+    const matches = (p: string, t: string) => (p.endsWith("*") ? t.startsWith(p.slice(0, -1)) : p === t);
+    const all = Object.values(reg.scopes as Record<string, string[]>).flat();
+    for (const t of [...reg.inbound, ...reg.outbound]) {
+      assert.ok(PATTERN.test(t), t);
+      assert.ok(!RESERVED.includes(t) && !t.startsWith("hub.") && !t.startsWith("device."), `${t} is reserved`);
+      assert.ok(all.some((p) => matches(p, t)), `${t} is not covered by any scope`);
+    }
     assert.equal(scopeFor("ledger.ask"), "ledger.ask");
-    assert.equal(scopeFor("ledger.ask.cancel"), "ledger.ask");
+    assert.equal(scopeFor("ledger.answer.progress"), "ledger.ask");
     assert.equal(scopeFor("ledger.ops"), "ledger.sync");
-    assert.equal(scopeFor("insights.ack"), "insights.read");
+    assert.equal(scopeFor("ledger.forgotten"), "ledger.sync");
+    assert.equal(scopeFor("agent.state"), "insights.read");
     assert.equal(scopeFor("plan.whatIf.result"), "plan.rpc");
     assert.equal(scopeFor("session.list"), null);
     assert.equal(scopeFor("permission.respond"), null, "never a Wristline message");
-    assert.equal(h.worker.registered?.ok, true);
+    void REGISTER;
   } finally {
     await h.cleanup();
   }
@@ -102,10 +114,10 @@ test("scopes and app checks: forbidden, unsupported, foreign app ignored, bad me
     h.deliver(PHONE, { t: "permission.respond", id: "p", allow: true });
     assert.equal((await h.waitFor((m) => m.msg.t === "error" && m.msg.id === "p")).msg.code, "unsupported");
     const before = h.sent.length;
-    h.deliver({ ...PHONE, id: "w", app: "wristline" }, { t: "ledger.ask", id: "y", text: "hi" });
+    h.hub.notify("app.message", { conn: "unknown-conn", deviceId: "w", message: { t: "ledger.ask", id: "y", text: "hi" } });
     await tick();
     await tick();
-    assert.equal(h.sent.length, before, "a wristline device gets nothing from this worker");
+    assert.equal(h.sent.length, before, "a message on an unknown connection is dropped");
     h.deliver(PHONE, { t: "ledger.ops", ops: "nope" });
     assert.equal((await h.waitFor((m) => m.msg.t === "error" && m.msg.code === "bad_message")).msg.type, "ledger.ops");
   } finally {
@@ -113,7 +125,7 @@ test("scopes and app checks: forbidden, unsupported, foreign app ignored, bad me
   }
 });
 
-test("sync protocol: seq mismatch tells the phone where to resume; voice via stt.final", async () => {
+test("sync protocol: seq mismatch tells the phone where to resume; watch voice asks arrive as text", async () => {
   const rt = new FakeRuntime();
   const h = await harness(rt);
   try {
@@ -121,7 +133,7 @@ test("sync protocol: seq mismatch tells the phone where to resume; voice via stt
     h.deliver(PHONE, { t: "ledger.sync.begin", id: "m", schema: 1, fromSeq: 3 });
     const st = await h.waitFor((m) => m.msg.id === "m");
     assert.deepEqual([st.msg.ok, st.msg.error, st.msg.haveSeq], [false, "seq_mismatch", 15]);
-    h.deliver(PHONE, { t: "stt.final", streamId: "st1", askId: "v1", text: "how am I doing today", from: "watch" });
+    h.deliver(PHONE, { t: "ledger.ask", id: "v1", text: "how am I doing today", mode: "voice", from: "watch", lang: "en-IN" });
     await h.waitFor((m) => m.msg.t === "ledger.answer" && m.msg.id === "v1");
     assert.match(rt.sent[0].text, /spoken on watch/);
   } finally {
@@ -138,12 +150,13 @@ test("device connect gets state, sync position and pending insights; ack, log pa
     const card = cardFromOutcome("digest", { card: { speech: "Fine day.", display: { title: "Morning", lines: [], numbers: [] }, followUp: null, sources: [], proposals: [], unverified: false }, proposals: [], durationMs: 1, tools: [] }, T0, 15);
     await o.insights.add(card, T0);
     await o.notes.append("Saving for a trip in March", T0);
-    h.hub.notify("device.online", { device: PHONE });
+    h.connect(PHONE);
     const push = await h.waitFor((m) => m.msg.t === "insights.push");
     assert.equal(push.msg.cards[0].id, card.id);
     assert.ok(h.sent.some((m) => m.msg.t === "agent.state"));
     assert.ok(h.sent.some((m) => m.msg.t === "ledger.sync.state" && m.msg.haveSeq === 15 && m.msg.id === undefined));
-    h.hub.notify("device.online", { device: PHONE });
+    h.disconnect(PHONE);
+    h.connect(PHONE);
     await tick();
     assert.equal(h.sent.filter((m) => m.msg.t === "insights.push").length, 1, "delivered once");
     h.deliver(PHONE, { t: "insights.ack", ids: [card.id], action: "seen" });
@@ -176,7 +189,7 @@ test("device going offline cancels its in-flight ask", async () => {
   try {
     h.deliver(PHONE, { t: "ledger.ask", id: "o1", text: "slow", mode: "text" });
     await h.waitFor((m) => m.msg.t === "ledger.answer.progress");
-    h.hub.notify("device.offline", { deviceId: PHONE.id });
+    h.disconnect(PHONE);
     await h.waitFor((m) => m.msg.t === "ledger.ask.failed" && m.msg.code === "cancelled");
     assert.equal(rt.interrupts, 1);
   } finally {
