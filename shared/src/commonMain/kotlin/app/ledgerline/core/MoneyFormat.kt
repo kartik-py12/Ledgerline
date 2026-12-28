@@ -28,11 +28,11 @@ object MoneyFormat {
         val tail = digits.substring(digits.length - 3)
         val sb = StringBuilder()
         val firstLen = head.length % 2
-        if (firstLen > 0) sb.append(head, 0, firstLen)
+        if (firstLen > 0) sb.append(head.substring(0, firstLen))
         var i = firstLen
         while (i < head.length) {
             if (sb.isNotEmpty()) sb.append(',')
-            sb.append(head, i, i + 2)
+            sb.append(head.substring(i, i + 2))
             i += 2
         }
         return "$sb,$tail"
