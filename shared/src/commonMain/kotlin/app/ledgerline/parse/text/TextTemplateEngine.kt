@@ -61,13 +61,14 @@ class TextTemplateEngine(templates: List<TextTemplate>, private val smsPackages:
 
     fun parse(msg: TextMessage): TextResult {
         val body = TextNorm.collapse(msg.body)
+        val lines = keepLines(msg.body)
         val all = listOfNotNull(msg.sender, msg.subject, body).joinToString("\n")
         globalReject(all)?.let { return TextResult.Rejected(it) }
         var unparsed: String? = null
         for (c in compiled) {
             if (c.channel != msg.channel || !c.appliesTo(msg)) continue
             if (c.reject.any { it.containsMatchIn(all) }) return TextResult.Rejected(RejectReason.TEMPLATE_REJECT, c.t.id)
-            val items = c.extract(msg, body)
+            val items = c.extract(msg, if (c.t.multi) lines else body)
             if (items.isNotEmpty()) return TextResult.Matched(items, c.t.id)
             if (unparsed == null && c.hasSpecificScope) unparsed = c.t.id
         }
@@ -157,14 +158,16 @@ class TextTemplateEngine(templates: List<TextTemplate>, private val smsPackages:
                 else -> Direction.valueOf(t.direction)
             }
             var vpa = Patterns.vpa(g("vpa"))
-            var payeeRaw = g("payee")
+            val desc = g("desc")
+            var payeeRaw = g("payee") ?: desc?.let(::payeeFromDescription)
             if (payeeRaw != null) {
                 val v = Patterns.vpa(payeeRaw)
                 if (v != null && TextNorm.collapse(payeeRaw).equals(v, ignoreCase = true)) { if (vpa == null) vpa = v; payeeRaw = null }
                 else if (v != null && vpa == null) vpa = v
             }
             val payee = TextNorm.cleanCounterparty(payeeRaw)
-            val utr = Patterns.utr(g("utr"))
+            val utr = Patterns.utr(g("utr")) ?: Patterns.utr(desc)
+            if (vpa == null && desc != null) vpa = Patterns.vpa(desc)
             val have = mapOf("payee" to payee, "vpa" to vpa, "utr" to utr)
             if (t.identityFields.isNotEmpty() && t.identityFields.none { have[it] != null }) return null
             val scope = if (t.multi) match.value else body
@@ -196,13 +199,30 @@ class TextTemplateEngine(templates: List<TextTemplate>, private val smsPackages:
     }
 
     companion object {
+        private val LINE_SPACES = Regex("""[ \t\u00A0]+""")
+
+        /** Collapses spaces but keeps one line per row (statements are read line by line). */
+        fun keepLines(s: String): String =
+            s.lines().map { it.replace(LINE_SPACES, " ").trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+
+        /**
+         * Counterparty from a bank statement narration: "UPI/DR/412345678901/CHAI WALA/YESB/x@y"
+         * gives "CHAI WALA"; "NEFT-ACME TECH PVT LTD" gives "ACME TECH PVT LTD"; "ATM WDL" stays.
+         */
+        fun payeeFromDescription(desc: String): String? {
+            val parts = desc.split('/').map { it.trim() }.filter { it.isNotEmpty() }
+            val utrAt = parts.indexOfFirst { Patterns.UTR12.matches(it) }
+            if (utrAt >= 0 && utrAt + 1 < parts.size) return parts[utrAt + 1]
+            return desc.replace(Regex("""^(?:NEFT|IMPS|RTGS|UPI|POS|BY\s+TRANSFER|TO\s+TRANSFER)[\s/:-]+""", RegexOption.IGNORE_CASE), "").trim().ifEmpty { null }
+        }
+
         /** Default SMS apps on the owner's Galaxy S23 (Samsung Messages) and Google Messages. */
         val SMS_PACKAGES: Set<String> = linkedSetOf("com.samsung.android.messaging", "com.google.android.apps.messaging")
 
         /** seenAt/receivedAt used by every fixture: 2026-12-28T10:45 IST. */
         val FIXTURE_SEEN_AT: Long = IstTime.parseIso("2026-12-28T10:45")!!
 
-        private val OPTS = setOf(RegexOption.IGNORE_CASE)
+        private val OPTS = setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
         private val GROUP_NAME = Regex("""\(\?<([a-zA-Z][a-zA-Z0-9]*)>""")
 
         val json = Json { ignoreUnknownKeys = true }
