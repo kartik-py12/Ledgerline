@@ -91,7 +91,7 @@ class RuleEngine(rules: List<ScreenRule>) {
                     chk("vpa", e.vpa, ev.vpa)
                     chk("utr", e.utr, ev.utr)
                     chk("account", e.account, ev.accountHint)
-                    chk("ruleId", e.ruleId, res.ruleId)
+                    chk("ruleId", e.ruleId ?: rule.id, res.ruleId)
                     e.occurredAt?.let { want ->
                         val got = if (ev.occurredAt == FIXTURE_SEEN_AT) "SEEN" else IstTime.format(ev.occurredAt)
                         if (want != got) add("occurredAt want=$want got=$got")
@@ -118,6 +118,24 @@ class RuleEngine(rules: List<ScreenRule>) {
         fun fromJson(ruleJson: List<String>): RuleEngine = RuleEngine(ruleJson.map { json.decodeFromString(ScreenRule.serializer(), it) })
 
         fun bundled(): RuleEngine = fromJson(BundledScreenRules.all)
+
+        /**
+         * Bundled rules plus [overrideJson] (e.g. read from app storage after a layout change).
+         * An override with the same id replaces the bundled rule; a new id is added. A rule that
+         * fails to decode is reported in [onError] and skipped, so one bad file cannot stop capture.
+         */
+        fun withOverrides(overrideJson: List<String>, onError: (String, Throwable) -> Unit = { _, _ -> }): RuleEngine {
+            val base = BundledScreenRules.all.map { json.decodeFromString(ScreenRule.serializer(), it) }
+            val extra = overrideJson.mapNotNull { src ->
+                try {
+                    json.decodeFromString(ScreenRule.serializer(), src).also { r -> CompiledRule(r).validate() }
+                } catch (t: Throwable) {
+                    onError(src.take(80), t); null
+                }
+            }
+            val ids = extra.map { it.id }.toSet()
+            return RuleEngine(base.filter { it.id !in ids } + extra)
+        }
     }
 }
 
@@ -132,6 +150,15 @@ private class CompiledRule(val rule: ScreenRule) {
     val exclude = rule.excludeMarkers.map(::rx)
     val requireAll = rule.requireAll.map(::rx)
     private val extractorRegex = HashMap<String, Regex>()
+
+    /** Compiles every extractor regex now, so a bad override fails at load, not mid-capture. */
+    fun validate() {
+        val f = rule.fields
+        (f.amount + f.payee + f.vpa + f.utr + f.account + f.time).forEach { ex ->
+            ex.regex?.let { Regex(it, OPTS) }
+            ex.afterLabel?.let { Regex(it, OPTS) }
+        }
+    }
     private val labelRegex = HashMap<String, Regex>()
 
     fun apply(pkg: String, snap: ScreenSnapshot, seenAt: Long): ScreenResult {
@@ -191,7 +218,7 @@ private class CompiledRule(val rule: ScreenRule) {
             occurredAt = occurredAt,
             seenAt = seenAt,
             status = status,
-            app = rule.app,
+            app = if ("*" in rule.packages) pkg else rule.app,
             rawExcerpt = Redactor.excerpt(excerptLines),
             parserVersion = ParserVersion.screen(rule.id, rule.version),
         )

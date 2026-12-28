@@ -5,7 +5,7 @@ internal const val PAYTM_RULE = """
 {
   "id": "paytm.payment_result", "app": "paytm", "version": 1, "confidence": 0.9,
   "packages": ["net.one97.paytm"],
-  "successMarkers": ["Paid Successfully", "Payment Successful", "Money Sent Successfully"],
+  "successMarkers": ["Paid Successfully", "Payment Successful", "Money Sent Successfully", "Received Successfully"],
   "failureMarkers": ["Payment Failed", "Transaction Failed", "\\bdeclined\\b"],
   "pendingMarkers": ["Payment Pending", "Payment in Progress", "confirming with your bank"],
   "creditMarkers": ["Received Successfully", "^Received from", "Money Received"],
