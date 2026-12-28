@@ -46,6 +46,8 @@ export class ToolGateImpl implements ToolGate {
     if (!turn) return { allow: false, reason: "no turn in progress" };
     if (!this.ready) return { allow: false, reason: "assistant tool list not verified yet" };
     if (!this.allowed.has(toolName)) return { allow: false, reason: `tool ${toolName} is not available to this assistant` };
+    // respond is always reachable (its own attempts are capped), so a long turn can still answer.
+    if (toolName === mcpName("respond")) return { allow: true };
     turn.toolRounds++;
     if (turn.toolRounds > this.limits.maxToolRounds) return { allow: false, reason: "step limit for this question reached; call respond now" };
     if (toolName === "WebSearch") {

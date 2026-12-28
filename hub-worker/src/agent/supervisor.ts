@@ -552,7 +552,8 @@ export class Supervisor {
             run.turn.toolsUsed.push({ name: ev.name.replace(/^mcp__ledger__/, ""), args: argSummary(ev.input) });
             const stage = ev.name === "WebSearch" || ev.name === "WebFetch" ? "searching" : ev.name === mcpName("plan_what_if") ? "checking plan" : "thinking";
             if (!run.item.job && run.item.requesters.length) this.d.hooks.progress(run.item.requesters, stage);
-            if (run.turn.toolsUsed.length > this.d.cfg.caps.maxTurnsPerAsk + 2 && !run.failure) {
+            // Backstop for a model that keeps calling denied tools: the gate already refuses past the cap.
+            if (run.turn.toolsUsed.length > this.d.cfg.caps.maxTurnsPerAsk * 2 + 4 && !run.failure) {
               run.failure = { code: "too_many_steps" };
               void session.interrupt().catch(() => {});
             }
