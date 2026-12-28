@@ -152,7 +152,7 @@ object WatchPreviewCatalog {
         },
         WatchPreview("watch-07-recent-detail-preview", "Payment detail") {
             val row = RecentModel.lines(d.recent, emptyList(), d.now, fmt, d.categoryNames, d.today.spent).filterIsInstance<RecentLine.Row>().first()
-            PreviewList { RecentDetailFace(row); VSpace(6.dp); SmallChip("Change category") }
+            PreviewList { RecentDetailFace(row) }
         },
         WatchPreview("watch-08-quickadd-preview", "Quick add (bezel)") {
             val picks = QuickAddModel.picks(d.recent)

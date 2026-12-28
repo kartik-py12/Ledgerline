@@ -207,4 +207,19 @@ class WatchMapperTest {
         assertNull(PaymentNotificationContract.categoryIdForChoice("Rocket fuel", choices))
         assertNull(PaymentNotificationContract.categoryIdForChoice(null, choices))
     }
+
+    @Test
+    fun paymentNotificationText() {
+        val c = PaymentNotificationContract
+        assertEquals("₹30 · Chai Point Corner", c.title(30_00, " Chai Point Corner "))
+        assertEquals("₹12.50", c.title(12_50, null))
+        assertEquals("Slice · ₹260.59 left today", c.text("Slice", 260_59))
+        assertEquals("₹62 over today", c.text(null, -62_00))
+        assertTrue(c.vibration(-1).size > c.vibration(1).size, "over allowance buzzes twice")
+        assertEquals("3 payments · ₹180", c.groupSummary(3, 180_00))
+        assertEquals("1 payment · ₹5", c.groupSummary(1, 5_00))
+        assertTrue(c.joinsGroup(1_000, 1_000 + c.GROUP_WINDOW_MS))
+        assertTrue(!c.joinsGroup(1_000, 1_001 + c.GROUP_WINDOW_MS))
+        assertTrue(!c.joinsGroup(null, 5))
+    }
 }
