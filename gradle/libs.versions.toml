@@ -1,10 +1,16 @@
-# Ledgerline version catalog. Versions checked against Maven Central metadata and the
-# Android/Kotlin compatibility tables on 2026-12-28. See docs/BUILD.md before bumping:
-# KGP 2.5.0 supports Gradle 8.14-9.8.x and AGP 8.8.2-9.4.1; Compose 1.13 (CMP 1.13.0)
-# needs compileSdk 37.1 on Android.
+# Ledgerline version catalog. Checked 2026-12-28 against Maven Central metadata and the official
+# AndroidX / AGP release pages (Google Maven itself is unreachable from the build sandbox).
+# Read docs/BUILD.md "Versions" before bumping anything. In short:
+#  - Kotlin 2.5.0: fully compatible with Gradle 8.14-9.8.1 (we run 9.8.2), AGP >= 8.8.2.
+#  - AGP 9.5.3: needs Gradle >= 9.6, max compileSdk 37, JDK 17+.
+#  - Compose Multiplatform is pinned to 1.6.11 ON PURPOSE: it is the newest CMP whose desktop jars need
+#    only androidx annotation/collection/lifecycle/arch-core, which tools/androidx-shim provides from
+#    AOSP source when Google Maven is unreachable. CMP >= 1.7 pulls the whole androidx Compose runtime.
+#  - The Android side of :shared/:ui uses the classic com.android.library + androidTarget() setup with
+#    AGP 9's opt-out flags (gradle.properties), because CMP 1.6.11 resources only support that setup.
 [versions]
 kotlin = "2.5.0"
-agp = "9.4.1"
+agp = "9.5.3"
 compose-multiplatform = "1.6.11"
 coroutines = "1.11.0"
 serialization = "1.13.0"
@@ -15,8 +21,9 @@ androidx-sqlite = "2.7.1"
 androidx-activity = "1.13.1"
 androidx-core = "1.20.0"
 androidx-work = "2.12.0"
-androidx-lifecycle-jb = "2.11.0"
+androidx-lifecycle-jb = "2.8.0"  # matches CMP 1.6.11; desktop resolves androidx.lifecycle from the shim
 wear-compose = "1.7.2"
+androidx-lifecycle = "2.11.1"
 wear-tiles = "1.6.2"
 wear-protolayout = "1.4.2"
 wear-watchface = "1.3.0"
@@ -25,7 +32,6 @@ play-services-wearable = "19.0.0"
 
 # Android SDK levels (used by the Android build scripts)
 android-compileSdk = "37"
-android-compileSdkMinor = "1"
 android-minSdk = "26"
 android-wear-minSdk = "30"
 android-targetSdk = "36"
@@ -73,6 +79,8 @@ androidx-lifecycle-viewmodel-compose-jb = { module = "org.jetbrains.androidx.lif
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core" }
 androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "androidx-work" }
+androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "androidx-lifecycle" }
+androidx-lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.ref = "androidx-lifecycle" }
 
 # Wear OS (Google Maven)
 wear-compose-foundation = { module = "androidx.wear.compose:compose-foundation", version.ref = "wear-compose" }
@@ -91,6 +99,7 @@ play-services-wearable = { module = "com.google.android.gms:play-services-wearab
 [plugins]
 # Declared for reference/IDE tooling. Modules apply plugins by id WITHOUT a version, because the
 # root buildscript puts every plugin on one classpath (needed for the Android on/off switch).
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
@@ -99,4 +108,3 @@ compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose-m
 sqldelight = { id = "app.cash.sqldelight", version.ref = "sqldelight" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
-android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }

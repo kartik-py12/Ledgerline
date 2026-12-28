@@ -1,0 +1,33 @@
+// Android target for a Kotlin Multiplatform library module (:shared, :ui). Applied ONLY when the
+// Android switch is ON (see settings.gradle.kts). Written in Groovy on purpose: it is resolved
+// dynamically, so the Kotlin build scripts still compile when AGP is not on the classpath.
+//
+// Classic setup: com.android.library + kotlin("multiplatform") androidTarget(), with AGP 9's
+// android.builtInKotlin=false / android.newDsl=false opt-outs (gradle.properties). Compose
+// Multiplatform 1.6.11 (pinned, see gradle/libs.versions.toml) supports resources only this way.
+//
+// The applying module sets ext.ledgerlineNamespace, then applies "com.android.library" and this file
+// BEFORE its kotlin { } block (so the androidMain source set exists there).
+
+def catalog = project.extensions.getByType(VersionCatalogsExtension).named("libs")
+def v = { String name -> catalog.findVersion(name).get().requiredVersion as int }
+
+android {
+    namespace = project.ext.ledgerlineNamespace
+    compileSdk = v("android-compileSdk")
+    defaultConfig {
+        minSdk = v("android-minSdk")
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+kotlin {
+    androidTarget {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
+    }
+}

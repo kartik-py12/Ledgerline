@@ -7,8 +7,8 @@ plugins {
 val androidEnabled = extra["ledgerlineAndroid"] as Boolean
 if (androidEnabled) {
     extra["ledgerlineNamespace"] = "app.ledgerline.shared"
-    apply(plugin = "com.android.kotlin.multiplatform.library")
-    apply(from = rootProject.file("gradle/android-kmp-library.gradle"))
+    apply(plugin = "com.android.library")
+    apply(from = rootProject.file("gradle/android-kmp-target.gradle"))
 }
 
 kotlin {

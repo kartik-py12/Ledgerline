@@ -7,9 +7,8 @@ plugins {
 val androidEnabled = extra["ledgerlineAndroid"] as Boolean
 if (androidEnabled) {
     extra["ledgerlineNamespace"] = "app.ledgerline.ui"
-    extra["ledgerlineAndroidResources"] = true
-    apply(plugin = "com.android.kotlin.multiplatform.library")
-    apply(from = rootProject.file("gradle/android-kmp-library.gradle"))
+    apply(plugin = "com.android.library")
+    apply(from = rootProject.file("gradle/android-kmp-target.gradle"))
 }
 
 kotlin {
@@ -24,6 +23,7 @@ kotlin {
             implementation(libs.compose.material3)
             implementation(libs.compose.components.resources)
             implementation(libs.compose.ui.tooling.preview)
+            implementation(libs.androidx.lifecycle.runtime.compose.jb)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)
         }

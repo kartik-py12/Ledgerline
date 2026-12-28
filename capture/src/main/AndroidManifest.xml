@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scaffold placeholder. The capture builder declares the services (accessibility, notification
+     listener, pause tile) and their permissions here; the manifest merger brings them into :androidApp. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
