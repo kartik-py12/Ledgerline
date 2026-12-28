@@ -1,0 +1,12 @@
+-- Scaffold placeholder so the LedgerDb schema compiles. The domain builder owns the real tables
+-- (evidence, transactions, goals, ...) and may replace this file.
+CREATE TABLE IF NOT EXISTS ledger_meta (
+  key TEXT NOT NULL PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+getMeta:
+SELECT value FROM ledger_meta WHERE key = ?;
+
+putMeta:
+INSERT OR REPLACE INTO ledger_meta(key, value) VALUES (?, ?);
