@@ -106,6 +106,13 @@ class PlannerTest {
     }
 
     @Test
+    fun spendingSoFarTodayCountsAgainstAPurchaseNow() {
+        val spent = today().copy(spentTodayPaise = 2_000_00)
+        assertEquals(Lane.BUY_NOW, Planner.canIAfford("Lamp", 20_000_00, spent, pace).lane)
+        assertEquals(Lane.PLAN, Planner.canIAfford("Lamp", 20_000_01, spent, pace).lane)
+    }
+
+    @Test
     fun negativePriceIsRejected() {
         assertFailsWith<IllegalArgumentException> { Planner.canIAfford("x", -1, today(), pace) }
     }

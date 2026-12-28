@@ -148,6 +148,8 @@ class MoneyModelTest {
         val v2 = model.today(inputs(listOf(rentPaid)), at(12, 5, 11))
         assertEquals(v1.safeToSpendTodayPaise, v2.safeToSpendTodayPaise)
         assertEquals(0, v2.spentTodayPaise)
+        assertEquals(8_000_00 + 199_00, v2.billsBeforeIncomePaise) // still reserved today
+        assertEquals(listOf("bill_netflix"), v2.billsBeforeIncome.map { it.billId }) // but shown as paid
         // Tomorrow the bill is paid and no longer reserved; the balance already dropped by it.
         val v3 = model.today(inputs(listOf(rentPaid)), at(12, 6, 9))
         assertEquals(listOf("bill_netflix"), v3.billsBeforeIncome.map { it.billId })

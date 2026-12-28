@@ -80,7 +80,9 @@ data class TodayView(
     val nextIncome: IncomeDue?,
     /** Days the allowance must last, today included (until next income, else month end). */
     val daysLeft: Int,
+    /** Bills still unpaid right now that fall before next income (for display). */
     val billsBeforeIncome: List<BillDue>,
+    /** Bills reserved in today's allowance (unpaid at the start of today). */
     val billsBeforeIncomePaise: Long,
     /** Money free after bills, buffer, earmarks and goal set-asides until next income (may be negative). */
     val freeCashPaise: Long,
@@ -88,6 +90,9 @@ data class TodayView(
     val wins: List<SmallWin>,
 ) {
     val overspent: Boolean get() = leftTodayPaise < 0
+
+    /** Free cash after what was spent so far today; what a purchase right now competes with. */
+    val freeCashNowPaise: Long get() = freeCashPaise - spentTodayPaise
     val saveMet: Boolean get() = saveTodayPaise > 0 && savedTodayPaise >= saveTodayPaise
 }
 
@@ -254,7 +259,7 @@ class MoneyModel(zone: TimeZone = TimeZone.of(Days.DEFAULT_ZONE)) {
             bufferPaise = s.safetyBufferPaise,
             nextIncome = income,
             daysLeft = daysLeft,
-            billsBeforeIncome = bills,
+            billsBeforeIncome = billsDue(inputs, date, horizon, now + 1),
             billsBeforeIncomePaise = billsPaise,
             freeCashPaise = free,
             streakDays = streak(inputs, date),

@@ -66,7 +66,7 @@ object Planner {
     ): AffordAnswer {
         require(pricePaise >= 0) { "price must not be negative" }
         val days = today.daysLeft.coerceAtLeast(1)
-        val free = freeCashOverridePaise ?: today.freeCashPaise
+        val free = freeCashOverridePaise ?: today.freeCashNowPaise
         val perDay = paceOverridePaise ?: pace.perDayPaise
         val safeBefore = safe(free, days)
         val available = maxOf(0L, free) + maxOf(0L, alreadySavedPaise)
@@ -120,7 +120,7 @@ object Planner {
      * cash and PLAN items use up savings pace, so later items see what earlier ones left.
      */
     fun planWishlist(wishes: List<Wish>, goals: List<Goal>, today: TodayView, pace: SavingsPace): List<WishPlan> {
-        var free = today.freeCashPaise
+        var free = today.freeCashNowPaise
         var perDay = pace.perDayPaise
         val out = ArrayList<WishPlan>()
         val order = wishes.filter { it.boughtTxnId == null }
