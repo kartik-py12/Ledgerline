@@ -17,11 +17,27 @@ val checkedDirs = listOf("capture/src/main/kotlin", "capture/src/main/java")
 fun usesGoogleMavenOnly(text: String): Boolean =
     Regex("""^import\s+(androidx\.|com\.google\.)""", RegexOption.MULTILINE).containsMatchIn(text)
 
+// Computed at configuration time: a filter lambda calling a script function breaks the configuration cache.
+// Transitive: a file that uses a skipped file's class (BootReceiver -> GmailSyncWorker) is skipped too.
+val skippedPaths: Set<String> = run {
+    val files = checkedDirs.filter { it.isDirectory }.flatMap { d -> d.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+    val text = files.associateWith { it.readText() }
+    val skipped = files.filter { usesGoogleMavenOnly(text.getValue(it)) }.toMutableSet()
+    while (true) {
+        val names = skipped.map { it.nameWithoutExtension }
+        val more = files.filter { it !in skipped && names.any { n -> Regex("^import\\s+[\\w.]+\\.$n\\b", RegexOption.MULTILINE).containsMatchIn(text.getValue(it)) } }
+        if (more.isEmpty()) break
+        skipped += more
+    }
+    skipped.map { it.absolutePath }.toSet()
+}
+
 sourceSets {
     main {
         kotlin {
             checkedDirs.forEach { srcDir(it) }
-            exclude { element -> !element.isDirectory && usesGoogleMavenOnly(element.file.readText()) }
+            val skip = skippedPaths // a local, so the filter captures no script object
+            exclude { element -> element.file.absolutePath in skip }
         }
     }
 }
@@ -49,12 +65,9 @@ dependencies {
 tasks.register("skippedFiles") {
     group = "verification"
     description = "Lists capture/ sources that :androidCheck cannot compile (they import androidx/Google libraries)."
-    val dirs = checkedDirs
+    val paths = skippedPaths
     doLast {
-        val skipped = dirs.filter { it.isDirectory }.flatMap { d ->
-            d.walkTopDown().filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
-                .filter { usesGoogleMavenOnly(it.readText()) }.toList()
-        }
+        val skipped = paths.map { File(it) }
         if (skipped.isEmpty()) println("androidCheck: every capture/ source file is compile-checked.")
         else skipped.forEach { println("androidCheck: skipped (Google Maven only deps) ${it.path}") }
     }

@@ -95,6 +95,9 @@ val localAndroidJar = providers.gradleProperty("ledgerline.localAndroidJar").orN
 if (!androidEnabled && localAndroidJar != null) {
     include(":androidCheck")
     project(":androidCheck").projectDir = file("tools/android-check")
+    // Same idea for :androidApp's framework-only files and its pure-JVM unit tests (tools/app-check).
+    include(":appCheck")
+    project(":appCheck").projectDir = file("tools/app-check")
     gradle.beforeProject { extensions.extraProperties.set("ledgerline.localAndroidJar", localAndroidJar) }
 }
 
