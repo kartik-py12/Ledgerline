@@ -69,8 +69,10 @@ class Ledger(
     private val allEdits = ArrayList<TxnEdit>()
     private val separated = HashSet<String>()
 
-    private val pendingUpserts = LinkedHashMap<String, Transaction>()
-    private val pendingRemovals = LinkedHashSet<String>()
+    /** Transaction ids touched since the last [drainChanges]. */
+    private val dirty = LinkedHashSet<String>()
+    /** The table as the consumer last saw it through [drainChanges]. */
+    private val drained = HashMap<String, Transaction>()
 
     // ---- reads -------------------------------------------------------------------------------
 
@@ -92,9 +94,19 @@ class Ledger(
 
     /** Returns and clears the transactions changed since the previous call. */
     fun drainChanges(): LedgerChanges {
-        val c = LedgerChanges(pendingUpserts.values.toList(), pendingRemovals.toList())
-        pendingUpserts.clear(); pendingRemovals.clear()
-        return c
+        val upserts = ArrayList<Transaction>()
+        val removals = ArrayList<String>()
+        for (id in dirty) {
+            val now = txns[id]
+            val before = drained[id]
+            if (now == null) {
+                if (before != null) { removals.add(id); drained.remove(id) }
+            } else if (now != before) {
+                upserts.add(now); drained[id] = now
+            }
+        }
+        dirty.clear()
+        return LedgerChanges(upserts, removals)
     }
 
     // ---- writes ------------------------------------------------------------------------------
@@ -215,30 +227,21 @@ class Ledger(
         val c = clusters.remove(txnId) ?: return
         for (m in c.members) if (txnOfEvidence[m.id] == txnId) txnOfEvidence.remove(m.id)
         txns.remove(txnId)
-        pendingUpserts.remove(txnId)
-        pendingRemovals.add(txnId)
+        dirty.add(txnId)
     }
 
     private fun installCluster(c: Cluster) {
         val id = txnId(c)
         clusters[id] = c
         for (m in c.members) txnOfEvidence[m.id] = id
-        val t = materialize(id, c)
-        val wasRemoved = pendingRemovals.remove(id)
-        val old = txns[id]
-        txns[id] = t
-        if (old != t || wasRemoved) pendingUpserts[id] = t
-        if (wasRemoved && previouslyStored[id] == t) pendingUpserts.remove(id)
-        previouslyStored[id] = t
+        txns[id] = materialize(id, c)
+        dirty.add(id)
     }
-
-    /** Last materialized copy per id, so a drop-and-reinstall of an unchanged row is not reported. */
-    private val previouslyStored = HashMap<String, Transaction>()
 
     private fun rematerialize(txnId: String): Transaction {
         val c = clusters.getValue(txnId)
         val t = materialize(txnId, c)
-        if (txns[txnId] != t) { txns[txnId] = t; pendingUpserts[txnId] = t; previouslyStored[txnId] = t }
+        if (txns[txnId] != t) { txns[txnId] = t; dirty.add(txnId) }
         return t
     }
 
@@ -370,7 +373,6 @@ class Ledger(
                 }
             }
             for (k in l.buckets.keys.sorted()) l.reclusterBucket(k)
-            l.pendingRemovals.clear()
             return l
         }
     }
