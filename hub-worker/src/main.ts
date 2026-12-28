@@ -52,7 +52,7 @@ async function main(): Promise<void> {
       const token = await readStdin();
       if (!/^[A-Za-z0-9._\-]{20,}$/.test(token)) throw new Error("That doesn't look like a setup token (expected one line, no spaces).");
       await secrets().set(TOKEN_ITEM, token);
-      process.stdout.write("Stored. Run `wristline apps reload ledgerline` (or restart the hub) so the worker picks it up.\n");
+      process.stdout.write("Stored. Run `wristline apps restart ledgerline` so the worker picks it up.\n");
       return;
     }
     case "clear-token": {
@@ -64,7 +64,7 @@ async function main(): Promise<void> {
     case "wipe": {
       // Local-only: a detached worker with an in-memory transport (no hub, no agent runs).
       const [a] = memoryPair();
-      const w = new LedgerlineWorker({ cfg, transport: a, secrets: secrets(), runtimeFactory });
+      const w = new LedgerlineWorker({ cfg, transport: a, secrets: secrets(), runtimeFactory, register: false });
       await w.start().catch(() => null);
       if (cmd === "status") {
         const s = await w.status();
@@ -79,7 +79,7 @@ async function main(): Promise<void> {
     }
     case "run": {
       const transport: Transport = typeof process.send === "function" ? new NodeIpcTransport() : new StdioTransport();
-      const w = new LedgerlineWorker({ cfg, transport, secrets: secrets(), runtimeFactory, schedule: true });
+      const w = new LedgerlineWorker({ cfg, transport, secrets: secrets(), runtimeFactory, schedule: true, onShutdown: () => process.exit(0) });
       transport.onClose(() => void w.stop().finally(() => process.exit(0)));
       for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void w.stop().finally(() => process.exit(0)));
       await w.start();

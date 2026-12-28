@@ -62,7 +62,7 @@ export const STATE_COPY: Record<UiState, StateCopy> = {
   auth_needed: { phone: "Mac needs a Claude sign-in: run `ledgerline-worker set-token` on the Mac", watch: "Fix on Mac", stillWorks: "Local" },
   degraded_voice: { phone: "Mic uses on-device recognition", watch: null, stillWorks: "Text asks" },
   degraded_web: { phone: "Couldn't check prices online", watch: null, stillWorks: "Ledger answers" },
-  version_mismatch: { phone: "Update the Mac worker: `wristline apps update ledgerline`", watch: "Update needed", stillWorks: "Local" },
+  version_mismatch: { phone: "Update Ledgerline on the Mac, then run `wristline apps restart ledgerline`", watch: "Update needed", stillWorks: "Local" },
   revoked: { phone: "This Mac forgot this phone. Pair again", watch: null, stillWorks: "Local" },
   agent_error: { phone: "Assistant stopped on the Mac (see the hub log)", watch: null, stillWorks: "Local" },
 };

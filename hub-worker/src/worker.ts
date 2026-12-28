@@ -53,6 +53,10 @@ export interface WorkerDeps {
   schedule?: boolean;
   /** Per-run wall-clock limit for the supervisor. */
   runTimeoutMs?: number;
+  /** false for the local CLI (status, wipe): no hub to register with. */
+  register?: boolean;
+  /** Called after app.shutdown was answered (main exits the process). */
+  onShutdown?: () => void;
 }
 
 interface Opened {
@@ -110,6 +114,7 @@ export class LedgerlineWorker {
     this.rpc.handle("app.health", () => ({ ok: true, state: this.stateMsg(null).state }));
     this.rpc.handle("app.shutdown", async () => {
       await this.stop();
+      if (d.onShutdown) setTimeout(d.onShutdown, 20);
       return { ok: true };
     });
     // Worker-local admin (the `ledgerline-worker` CLI, or a hub that forwards these).
@@ -127,7 +132,7 @@ export class LedgerlineWorker {
    */
   async start(): Promise<RegisterResult | null> {
     this.off = existsSync(this.d.cfg.offMarker);
-    const registering = this.rpc.request<RegisterResult>("hub.register", REGISTER, 10_000).then(
+    const registering = this.d.register === false ? Promise.resolve(null) : this.rpc.request<RegisterResult>("hub.register", REGISTER, 10_000).then(
       (r) => (this.registered = r ?? {}),
       (e) => {
         process.stderr.write(`ledgerline-worker: hub.register failed: ${(e as Error).message}\n`);
