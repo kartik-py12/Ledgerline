@@ -76,7 +76,7 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
         val ctx = RowContext(repo)
         val reviewTxns = all.filter { it.needsReview }
         val reviewTxn = reviewTxns.firstOrNull { it.id !in deferred }
-        val review = if (reviewTxn != null && (filter == TimelineFilter.All || filter == TimelineFilter.NeedsReview)) reviewCard(reviewTxn, ctx) else null
+        val review = if (reviewTxn != null && query == null && (filter == TimelineFilter.All || filter == TimelineFilter.NeedsReview)) reviewCard(reviewTxn, ctx) else null
         val q = query?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val shown = all.filter { t ->
             when (filter) {

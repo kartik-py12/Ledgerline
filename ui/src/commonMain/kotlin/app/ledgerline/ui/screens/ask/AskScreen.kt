@@ -83,10 +83,29 @@ fun AskContent(state: AskUiState, actions: AskActions) {
             Text("Ask", style = t.title, modifier = Modifier.weight(1f))
             state.chip?.let { StatusChip(it.text, it.dot, pulse = it.pulse) }
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(app.ledgerline.ui.components.screenScroll()), verticalArrangement = Arrangement.Bottom) {
-            if (state.messages.isEmpty() && state.phase is AskPhase.Idle && state.block == null) {
-                Spacer(Modifier.height(28.dp))
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(app.ledgerline.ui.components.screenScroll()), verticalArrangement = if (state.messages.isEmpty()) Arrangement.Top else Arrangement.Bottom) {
+            if (state.messages.isEmpty() && state.phase is AskPhase.Idle) {
+                Spacer(Modifier.height(20.dp))
                 Text("Ask about your money, out loud or typed. Your Mac works out the answer from your ledger and says it back.", style = t.body.copy(color = c.ink2), modifier = Modifier.padding(horizontal = Space.margin))
+                Spacer(Modifier.height(24.dp))
+                Text("FOR EXAMPLE", style = t.caps, modifier = Modifier.padding(horizontal = Space.margin))
+                Spacer(Modifier.height(6.dp))
+                Rule()
+                val blocked = state.block != null
+                (state.suggestions + "250 chai from Slice").forEach { q ->
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !blocked || q.first().isDigit()) { actions.send(q) }.heightIn(min = 52.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
+                        Text(q, style = t.body.copy(color = if (blocked && !q.first().isDigit()) c.ink3 else c.ink), modifier = Modifier.weight(1f))
+                        if (q.first().isDigit()) Text("adds a payment", style = t.label)
+                    }
+                    Rule()
+                }
+                if (state.stillWorks != null) {
+                    Spacer(Modifier.height(18.dp))
+                    Row(Modifier.padding(horizontal = Space.margin), verticalAlignment = Alignment.Top) {
+                        Box(Modifier.padding(top = 6.dp).size(10.dp).background(c.lime)); Spacer(Modifier.width(10.dp))
+                        Text(state.stillWorks, style = t.body)
+                    }
+                }
             }
             state.messages.forEachIndexed { i, m -> MessageView(m, i, state, actions) }
             val ph = state.phase
@@ -253,11 +272,6 @@ private fun ListeningPanel(l: AskPhase.Listening, actions: AskActions) {
 private fun InputBar(state: AskUiState, actions: AskActions) {
     val c = Ledger.colors
     val t = Ledger.type
-    if (state.messages.isEmpty()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.margin, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            state.suggestions.forEach { s -> Chip(s, false, { actions.send(s) }) }
-        }
-    }
     Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(12.dp)).background(c.paper2).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
             if (state.input.isEmpty()) Text("Ask about your money", style = t.body.copy(color = c.ink3))

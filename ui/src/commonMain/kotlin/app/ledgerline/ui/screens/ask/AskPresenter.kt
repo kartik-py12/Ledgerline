@@ -49,6 +49,8 @@ data class AskUiState(
     val suggestions: List<String>,
     val speaking: Boolean,
     val queueOffered: Boolean = false,
+    /** What keeps working in this hub state (hub-architecture.md section 10, "Still works"). */
+    val stillWorks: String? = null,
 )
 
 interface AskActions {
@@ -90,7 +92,7 @@ class AskPresenter(
     private fun build(msgs: List<AskMessage>, ph: AskPhase, inp: String): AskUiState {
         val hub = repo.hub()
         return AskUiState(hub, Chips.hub(hub), blockFor(hub), msgs, ph, inp,
-            listOf("Can I buy the smart glasses?", "How's food this month?", "What can I cut before 1 Jan?"), speaking, queueOffered)
+            listOf("Can I buy the smart glasses?", "How's food this month?", "What can I cut before 1 Jan?"), speaking, queueOffered, stillWorks(hub.state))
     }
 
     private fun blockFor(h: HubStatus): AskBlock? = when (h.state) {
@@ -104,6 +106,17 @@ class AskPresenter(
         HubState.REVOKED -> AskBlock.Revoked
         HubState.OFF -> AskBlock.Off(h.receipt)
         else -> null
+    }
+
+    private fun stillWorks(h: HubState): String? = when (h) {
+        HubState.CONNECTED_LAN, HubState.CONNECTED_RELAY, HubState.CONNECTING -> null
+        HubState.DEGRADED_VOICE -> "Speech is recognised on this phone while the Mac's voice service is down. Typed questions work as usual."
+        HubState.DEGRADED_WEB -> "Answers from your ledger work; price checks online are off for now."
+        HubState.SYNCING, HubState.AGENT_STARTING, HubState.BUSY -> "Questions wait in line (up to 5) and are answered in order."
+        HubState.AWAY_LAN_ONLY -> "Away from home Wi-Fi: questions can wait until you're back. Capture, Today and goals work as usual."
+        HubState.MAC_UNREACHABLE -> "Capture, Today, goals and quick add work as usual, and the last insights stay on Insights."
+        HubState.RELAY_UNREACHABLE -> "Trying home Wi-Fi instead. Everything on the phone works as usual."
+        else -> "Capture, Today, goals and quick add work as usual. Only questions to the Mac are off."
     }
 
     private fun waitingLine(h: HubState): String = when (h) {

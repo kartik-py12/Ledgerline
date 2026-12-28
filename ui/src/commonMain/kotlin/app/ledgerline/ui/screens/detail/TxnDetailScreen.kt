@@ -55,7 +55,17 @@ import app.ledgerline.ui.theme.Space
 @Composable
 fun TxnDetailScreen(state: TxnDetailUiState, actions: TxnDetailActions) {
     when (state) {
-        TxnDetailUiState.Loading -> Column(Modifier.fillMaxSize()) { Row(Modifier.padding(10.dp)) { BackButton(actions::back) } }
+        TxnDetailUiState.Loading -> Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(10.dp)) { BackButton(actions::back) }
+            Row(Modifier.padding(horizontal = Space.margin, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Ledger.colors.paper2))
+                Spacer(Modifier.width(14.dp))
+                Box(Modifier.width(160.dp).height(18.dp).background(Ledger.colors.paper2))
+            }
+            Text("₹—", style = Ledger.type.hero.copy(color = Ledger.colors.ink3), modifier = Modifier.padding(horizontal = Space.margin, vertical = 18.dp))
+            Rule()
+            repeat(6) { app.ledgerline.ui.components.EmptyLine(height = 52.dp) }
+        }
         is TxnDetailUiState.NotFound -> Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(10.dp)) { BackButton(actions::back) }
             EmptyState("This payment moved", "It was merged with another sighting or separated. Find it on the Timeline.", action = "Back", onAction = actions::back)

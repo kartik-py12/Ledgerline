@@ -80,7 +80,8 @@ private fun HeaderBlock(h: TodayHeader, actions: TodayActions) {
             contentAlignment = Alignment.Center,
         ) { Text(h.monogram, style = Ledger.type.title.copy(fontSize = 17.sp)) }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.margin), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         StatusChip(h.capture.text, h.capture.dot, pulse = h.capture.pulse, onClick = actions::openCapture)
         h.hub?.let { StatusChip(it.text, it.dot, pulse = it.pulse, onClick = actions::openMacSettings) }
     }

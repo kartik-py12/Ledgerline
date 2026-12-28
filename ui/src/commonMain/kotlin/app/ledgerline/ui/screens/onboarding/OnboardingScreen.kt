@@ -171,7 +171,15 @@ fun OnboardingScreen(s: OnboardingUiState, actions: OnboardingActions) {
             OnboardingStep.Gmail -> { LButton("Connect Gmail", actions::next, Modifier.fillMaxWidth()); Spacer(Modifier.height(8.dp)); LButton("Not now", actions::next, Modifier.fillMaxWidth(), kind = ButtonKind.Outline) }
             OnboardingStep.Pair -> LButton(if (s.pair == PairPhase.Paired) "Continue" else "Not now", actions::next, Modifier.fillMaxWidth(), kind = if (s.pair == PairPhase.Paired) ButtonKind.Primary else ButtonKind.Outline)
             OnboardingStep.Done -> LButton("Go to Today", actions::next, Modifier.fillMaxWidth())
-            else -> {}
+            OnboardingStep.Accessibility, OnboardingStep.Notifications, OnboardingStep.Battery -> {
+                val perm = when (s.step) { OnboardingStep.Accessibility -> Permission.ACCESSIBILITY; OnboardingStep.Notifications -> Permission.NOTIFICATIONS; else -> Permission.BATTERY }
+                val label = when (s.step) { OnboardingStep.Accessibility -> "Open accessibility settings"; OnboardingStep.Notifications -> "Open notification access"; else -> "Open battery settings" }
+                when {
+                    perm in s.granted -> LButton("Continue", actions::next, Modifier.fillMaxWidth())
+                    s.denied -> {}
+                    else -> LButton(label, { actions.openSystemSettings(perm) }, Modifier.fillMaxWidth())
+                }
+            }
         }
         Spacer(Modifier.height(20.dp))
     }
@@ -200,10 +208,24 @@ private fun androidx.compose.foundation.layout.ColumnScope.PermissionStep(
     Spacer(Modifier.height(12.dp))
     Text(body, style = t.body.copy(color = c.ink2))
     if (apps.isNotEmpty()) {
-        Spacer(Modifier.height(18.dp))
-        Text("READS ONLY", style = t.caps)
+        Spacer(Modifier.height(24.dp))
+        Text("READS", style = t.caps)
         Spacer(Modifier.height(6.dp))
-        Text(apps.joinToString(" · "), style = t.body)
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.rule))
+        listOf("Amount and payee on a payment's result screen", "Which app showed it, and when", "UPI reference, to match the bank's message").forEach { line ->
+            Row(Modifier.padding(vertical = 9.dp), verticalAlignment = Alignment.Top) { Box(Modifier.padding(top = 7.dp).size(8.dp).background(c.lime)); Spacer(Modifier.width(10.dp)); Text(line, style = t.body) }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.rule))
+        Spacer(Modifier.height(14.dp))
+        Text("NEVER READS", style = t.caps)
+        Spacer(Modifier.height(6.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.rule))
+        listOf("Passwords, PINs or OTP fields", "Chats, mail or any app not on the list", "Anything while capture is paused").forEach { line ->
+            Row(Modifier.padding(vertical = 9.dp), verticalAlignment = Alignment.Top) { Box(Modifier.padding(top = 7.dp).size(8.dp).background(c.rule2)); Spacer(Modifier.width(10.dp)); Text(line, style = t.body) }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.rule))
+        Spacer(Modifier.height(14.dp))
+        Text("Apps: " + apps.joinToString(" · "), style = t.label)
     }
     if (steps != null) {
         Spacer(Modifier.height(18.dp))
@@ -211,7 +233,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.PermissionStep(
     }
     Spacer(Modifier.height(28.dp))
     when {
-        p in s.granted -> HighlightText("On", t.display)
+        p in s.granted -> HighlightText("On", t.display.copy(fontSize = t.display.fontSize * 1.2f))
         s.denied -> {
             Box(Modifier.fillMaxWidth().height(2.dp).background(c.tangerine))
             Spacer(Modifier.height(10.dp))
@@ -222,7 +244,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.PermissionStep(
                 LButton("Continue anyway", actions::continueAnyway, kind = ButtonKind.Outline, compact = true)
             }
         }
-        else -> LButton(button, { actions.openSystemSettings(p) }, Modifier.fillMaxWidth())
+        else -> {}
     }
     Spacer(Modifier.weight(1f))
 }

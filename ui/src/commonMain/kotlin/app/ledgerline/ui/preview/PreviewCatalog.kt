@@ -91,9 +91,9 @@ internal fun repo(hub: HubState = HubState.CONNECTED_LAN, empty: Boolean = false
     FakeRepository(hub = HubStatus(hub, lastInsightAt = SampleData.NOW - 18 * 60_000L), empty = empty)
 
 @Composable
-internal fun Phone(tab: Tab?, reduced: Boolean = true, toast: String? = null, timelineBadge: Boolean = true, content: @Composable () -> Unit) {
+internal fun Phone(tab: Tab?, reduced: Boolean = true, toast: String? = null, timelineBadge: Boolean = true, askConnected: Boolean = true, content: @Composable () -> Unit) {
     LedgerTheme(LedgerMotion(reduced = reduced)) {
-        AppFrame(tab = tab, timelineBadge = timelineBadge, toast = toast, content = content)
+        AppFrame(tab = tab, timelineBadge = timelineBadge, toast = toast, askConnected = askConnected, content = content)
     }
 }
 
@@ -120,7 +120,7 @@ object PreviewCatalog {
     }
 
     private fun todayEntry(id: String, toast: String? = null, state: () -> TodayUiState) =
-        PreviewScreen(id) { val s = state(); Phone(Tab.Today, toast = toast ?: (s as? TodayUiState.Content)?.toast) { TodayScreen(s, NoTodayActions) } }
+        PreviewScreen(id) { val s = state(); Phone(Tab.Today, toast = toast ?: (s as? TodayUiState.Content)?.toast, timelineBadge = !id.endsWith("empty"), askConnected = !id.endsWith("mac-asleep")) { TodayScreen(s, NoTodayActions) } }
 
     private fun today(): List<PreviewScreen> = listOf(
         todayEntry("today-content") { todayState(repo()) },
@@ -148,7 +148,7 @@ object PreviewCatalog {
     private object NoTimeline : TimelineActions
 
     private fun timelineEntry(id: String, state: () -> TimelineUiState) =
-        PreviewScreen(id) { val s = state(); Phone(Tab.Timeline, toast = (s as? TimelineUiState.Content)?.toast) { TimelineScreen(s, NoTimeline) } }
+        PreviewScreen(id) { val s = state(); Phone(Tab.Timeline, toast = (s as? TimelineUiState.Content)?.toast, timelineBadge = ((s as? TimelineUiState.Content)?.reviewCount ?: 0) > 0) { TimelineScreen(s, NoTimeline) } }
 
     private fun tl(r: FakeRepository = repo(), setup: (TimelinePresenter) -> Unit = {}) =
         TimelinePresenter(r, PreviewScope).also { it.refresh(); setup(it) }.state.value
@@ -196,7 +196,7 @@ object PreviewCatalog {
     private object NoGoals : GoalsActions
 
     private fun insightsEntry(id: String, state: () -> InsightsUiState) =
-        PreviewScreen(id) { val s = state(); Phone(Tab.Insights) { InsightsScreen(s, NoInsights) } }
+        PreviewScreen(id) { val s = state(); Phone(Tab.Insights, timelineBadge = !id.endsWith("empty"), askConnected = !(id.endsWith("asleep") || id.endsWith("limited") || id.endsWith("set-up"))) { InsightsScreen(s, NoInsights) } }
 
     private fun ins(r: FakeRepository = repo(), setup: (InsightsPresenter) -> Unit = {}) =
         InsightsPresenter(r, PreviewScope).also { it.refresh(); setup(it) }.state.value
@@ -214,7 +214,7 @@ object PreviewCatalog {
     )
 
     private fun goalsEntry(id: String, state: () -> GoalsUiState) =
-        PreviewScreen(id) { val s = state(); Phone(Tab.Goals, toast = (s as? GoalsUiState.Content)?.toast) { GoalsScreen(s, NoGoals) } }
+        PreviewScreen(id) { val s = state(); Phone(Tab.Goals, toast = (s as? GoalsUiState.Content)?.toast, timelineBadge = !id.endsWith("empty")) { GoalsScreen(s, NoGoals) } }
 
     private fun gl(r: FakeRepository = repo(), setup: (GoalsPresenter) -> Unit = {}) =
         GoalsPresenter(r, PreviewScope).also { it.refresh(); setup(it) }.state.value
@@ -258,7 +258,7 @@ object PreviewCatalog {
 
     private fun shared(): List<PreviewScreen> = listOf(
         PreviewScreen("shared-content") { val s = SharedPresenter(repo(), PreviewScope).also { it.refresh() }.state.value; Phone(Tab.Shared) { SharedScreen(s, NoShared) } },
-        PreviewScreen("shared-empty") { val s = SharedPresenter(repo(empty = true), PreviewScope).also { it.refresh() }.state.value; Phone(Tab.Shared) { SharedScreen(s, NoShared) } },
+        PreviewScreen("shared-empty") { val s = SharedPresenter(repo(empty = true), PreviewScope).also { it.refresh() }.state.value; Phone(Tab.Shared, timelineBadge = false) { SharedScreen(s, NoShared) } },
         PreviewScreen("shared-loading") { Phone(Tab.Shared) { SharedScreen(SharedUiState.Loading, NoShared) } },
         groupEntry("group-flat") { group("group_flat") },
         groupEntry("group-goa-you-owe") { group("group_goa") },

@@ -101,7 +101,7 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
                 if (!a.spendable) "Card dues · not counted as spendable" else if ('B' !in cov) "No statement link" else null,
             )
         }
-        val lastStatement = txns.flatMap { repo.evidenceOf(it.id) }.filter { it.source == Source.ACCOUNT_AGGREGATOR }.maxByOrNull { it.seenAt }
+        val lastStatement = txns.flatMap { repo.evidenceOf(it.id) }.filter { it.source == Source.ACCOUNT_AGGREGATOR && it.seenAt <= now }.maxByOrNull { it.seenAt }
         val footer = "Balances are worked out from opening balance + every payment seen." +
             (lastStatement?.let { " Last checked against a statement: ${it.accountHint?.let { h -> if (h.contains("5678")) "SBI" else "Slice" } ?: ""} ${Fmt.shortDate(Fmt.date(it.seenAt))}." } ?: "")
         return AccountsUiState.Content(
@@ -148,7 +148,8 @@ fun AccountsScreen(state: AccountsUiState, actions: AccountsActions) {
                         }
                         Spacer(Modifier.width(8.dp))
                         r.balancePaise?.let { b ->
-                            Text(if (r.spendable) Fmt.whole(b) else "${Fmt.whole(-b)} due", style = t.num.copy(color = if (r.spendable) c.ink else c.ink2))
+                            if (r.spendable) Text(Fmt.whole(b), style = t.num)
+                            else Column(horizontalAlignment = Alignment.End) { Text(Fmt.whole(-b), style = t.num.copy(color = c.ink2)); Text("due", style = t.label) }
                         }
                     }
                     Rule()

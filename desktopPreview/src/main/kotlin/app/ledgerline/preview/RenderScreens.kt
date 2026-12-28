@@ -37,6 +37,10 @@ fun main(args: Array<String>) {
     }
     if (only.isEmpty()) {
         File(outDir, "contact-sheet.png").writeBytes(contactSheet(rendered))
+        // One sheet per screen too, easier to review than the full grid.
+        rendered.groupBy { it.first.screen }.forEach { (screen, items) ->
+            File(outDir, "contact-$screen.png").writeBytes(contactSheet(items, "Ledgerline · $screen"))
+        }
         println("contact sheet: ${rendered.size} screens")
     }
     println("Rendered ${screens.size} screen(s) to ${outDir.path}")
@@ -66,8 +70,8 @@ private fun loadFont(name: String): Typeface? {
 }
 
 /** A grid of thumbnails with captions, grouped in catalog order. */
-fun contactSheet(items: List<Pair<PreviewScreen, ByteArray>>): ByteArray {
-    val cols = 6
+fun contactSheet(items: List<Pair<PreviewScreen, ByteArray>>, heading: String = "Ledgerline · phone screens (${items.size})"): ByteArray {
+    val cols = minOf(6, items.size)
     val thumbW = 270
     val thumbH = 585
     val pad = 28
@@ -84,7 +88,7 @@ fun contactSheet(items: List<Pair<PreviewScreen, ByteArray>>): ByteArray {
     val ink = Paint().apply { color = 0xFF142019.toInt() }
     val ink2 = Paint().apply { color = 0xFF5C6B62.toInt() }
     val rule = Paint().apply { color = 0xFFCDD1C4.toInt(); mode = org.jetbrains.skia.PaintMode.STROKE; strokeWidth = 2f }
-    canvas.drawString("Ledgerline · phone screens (${items.size})", pad.toFloat(), 60f, title, ink)
+    canvas.drawString(heading, pad.toFloat(), 60f, title, ink)
     items.forEachIndexed { i, (screen, png) ->
         val col = i % cols
         val row = i / cols
