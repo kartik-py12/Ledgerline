@@ -26,8 +26,8 @@ PLATFORM="$DEST/platforms/android-$API"
 
 mkdir -p "$CACHE" "$PLATFORM"
 if [ ! -s "$CACHE/$JAR" ] || [ ! -s "$CACHE/$JAR.sha1" ]; then
-  curl -fsSL --retry 5 --retry-delay 10 -o "$CACHE/$JAR.sha1" "$BASE/$JAR.sha1"
-  curl -fsSL --retry 5 --retry-delay 10 -o "$CACHE/$JAR.part" "$BASE/$JAR"
+  curl -fsSL --retry 12 --retry-delay 30 --retry-max-time 900 -o "$CACHE/$JAR.sha1" "$BASE/$JAR.sha1"
+  curl -fsSL --retry 12 --retry-delay 30 --retry-max-time 900 -o "$CACHE/$JAR.part" "$BASE/$JAR"
   mv "$CACHE/$JAR.part" "$CACHE/$JAR"
 fi
 echo "$(cut -c1-40 "$CACHE/$JAR.sha1")  $CACHE/$JAR" | sha1sum -c --quiet
