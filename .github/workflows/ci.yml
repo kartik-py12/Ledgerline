@@ -30,17 +30,34 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      # android.jar assembled from Robolectric's android-all on Maven Central (~230 MB, cached): lets
+      # :androidCheck / :appCheck / :wearPreview type-check framework-only Android code and run
+      # androidApp's JVM tests in the same Android-OFF build (settings.gradle.kts includes them when it exists).
+      - name: Cache the local android.jar
+        uses: actions/cache@v4
+        with:
+          path: build-local-sdk
+          key: local-sdk-${{ hashFiles('scripts/make-local-sdk.sh') }}
+      - name: Local android.jar
+        run: scripts/make-local-sdk.sh
       # Android OFF = the same Maven-Central-only graph (with the AndroidX shim) builders use locally.
-      # :shared covers the domain, parsers, store and the sharing-server client (Ktor MockEngine);
-      # :hubclient covers the vendored Wristline protocol (shared test vectors) and the Ledgerline hub client.
-      - name: Tests (shared, ui, hubclient) and screenshot render
-        run: ./gradlew -Pledgerline.android=false :shared:desktopTest :ui:desktopTest :hubclient:test :desktopPreview:renderScreens --stacktrace
+      # :shared covers the domain, parsers, store, watch contract and the sharing-server client (Ktor MockEngine);
+      # :hubclient the vendored Wristline protocol (shared test vectors) and the Ledgerline hub client;
+      # :appCheck androidApp's tests (repository, watch contract, end-to-end); :wearPreview the watch logic.
+      - name: JVM tests, Android type-checks, phone and watch screenshots
+        run: >-
+          ./gradlew -Pledgerline.android=false --stacktrace
+          :shared:desktopTest :ui:desktopTest :hubclient:test
+          :appCheck:test :androidCheck:compileKotlin :wearPreview:test :wearPreview:androidFrameworkCheck
+          :desktopPreview:renderScreens :wearPreview:renderWatchScreens
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: screenshots
-          path: docs/screenshots/*.png
+          path: |
+            docs/screenshots/*.png
+            docs/screenshots/watch/*.png
           if-no-files-found: warn
       - name: Upload test reports
         if: always()

@@ -33,5 +33,5 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.core)
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
 }

@@ -1,7 +1,7 @@
 # Building Ledgerline
 
-One Gradle build for the Kotlin side (`:shared`, `:ui`, `:desktopPreview`, `:hubclient`, `:androidApp`,
-`:capture`, `:wear`), plus two Node packages (`server/`, `hub-worker/`) with their own `package.json`.
+One Gradle build for the Kotlin side (`:shared`, `:ui`, `:desktopPreview`, `:hubclient`, `:wearPreview`,
+`:androidApp`, `:capture`, `:wear`, plus the local check modules `:androidCheck` and `:appCheck`), plus two Node packages (`server/`, `hub-worker/`) with their own `package.json`.
 
 ## TL;DR
 
@@ -10,8 +10,10 @@ One Gradle build for the Kotlin side (`:shared`, `:ui`, `:desktopPreview`, `:hub
 ./gradlew :shared:desktopTest :ui:desktopTest :hubclient:test :desktopPreview:renderScreens
 #   -> unit tests on the JVM, and docs/screenshots/<id>.png for every PreviewCatalog screen
 
-# Here (no Google Maven), after scripts/make-local-sdk.sh: type-check and unit-test the Android code
-./gradlew -Pledgerline.android=false :androidCheck:compileKotlin :appCheck:test :appCheck:skippedFiles
+# Here (no Google Maven), after scripts/make-local-sdk.sh: everything that runs without the Android SDK
+./gradlew -Pledgerline.android=false --max-workers=2 :shared:desktopTest :ui:desktopTest :hubclient:test \
+  :appCheck:test :wearPreview:test :androidCheck:compileKotlin :desktopPreview:renderScreens :wearPreview:renderWatchScreens
+./gradlew -Pledgerline.android=false :appCheck:skippedFiles   # androidApp files only CI compiles
 
 # Where the Android SDK and Google Maven are reachable (a laptop with Android Studio, or CI):
 ./gradlew :androidApp:assembleDebug :wear:assembleDebug testDebugUnitTest
@@ -156,9 +158,12 @@ are skipped, and so is any file that imports a skipped file's class (BootReceive
 `R` references fail; `android-all` contains hidden APIs, so CI is the final word.
 
 `:appCheck` (`tools/app-check`) does the same for `androidApp/src/main/kotlin` against `android.jar`,
-`:shared`, `:hubclient` and `:androidCheck`'s capture classes, and also **runs `androidApp/src/test`**
-(pure-JVM tests of the ledger writer, replica minimisation, watch payloads and messages, UPI link
-checks; CI runs the same tests in `testDebugUnitTest`). `androidx.compose.*` imports are checked
+`:shared`, `:ui`, `:hubclient` and `:androidCheck`'s capture classes, and also **runs `androidApp/src/test`**
+(pure-JVM tests of the ledger writer, replica minimisation, the watch contract on the phone side, the
+UI repository with real presenters, split-this and settle-up against a fake sharing server, payment
+notifications, held asks, and `EndToEndTest`: SMS + bank email through parsers, ledger, UI, watch DTOs
+and the Mac replica checked against the hub worker's own rules read from `hub-worker/src`; CI runs the
+same tests in `testDebugUnitTest`). `androidx.compose.*` imports are checked
 against Compose Multiplatform's desktop jars (same packages), so the shell UI is type-checked too.
 Files that need Google-Maven-only libraries (Activity, WorkManager, SQLCipher's androidx.sqlite glue,
 Play services, Credential Manager) are CI-only; `./gradlew :appCheck:skippedFiles` lists them.
@@ -168,8 +173,11 @@ the build here).
 
 ## CI (`.github/workflows/ci.yml`)
 
-* **jvm**: JDK 21, Gradle cache, `-Pledgerline.android=false :shared:desktopTest :ui:desktopTest
-  :hubclient:test :desktopPreview:renderScreens`; uploads `docs/screenshots/*.png` and test reports.
+* **jvm**: JDK 21, Gradle cache, the local `android.jar` (`scripts/make-local-sdk.sh`, cached), then
+  `-Pledgerline.android=false :shared:desktopTest :ui:desktopTest :hubclient:test :appCheck:test
+  :androidCheck:compileKotlin :wearPreview:test :wearPreview:androidFrameworkCheck
+  :desktopPreview:renderScreens :wearPreview:renderWatchScreens`; uploads `docs/screenshots/*.png`,
+  `docs/screenshots/watch/*.png` and test reports.
 * **android**: JDK 21, `android-actions/setup-android`, installs `platforms;android-37` and
   build-tools 36.0.0, then `-Pledgerline.android=true :androidApp:assembleDebug :wear:assembleDebug
   testDebugUnitTest :hubclient:test`; uploads both APKs (`ledgerline-phone-debug`, `ledgerline-wear-debug`).
@@ -214,10 +222,27 @@ Tests drive a fake hub over a real WebSocket (`FakeHub.kt`).
 | phone UI | `ui/src/commonMain`; register screens in `PreviewCatalog` to get a PNG |
 | capture services | `capture/src/main` |
 | watch | `wear/src/main` |
-| phone app wiring | `androidApp/src/main` (pure logic in `.../android/logic` and `.../android/watch`) |
+| phone app wiring | `androidApp/src/main` (pure logic in `.../android/logic` and `.../android/watch`; framework-only Android in `.../android/system`) |
 | sharing-server client | `shared/src/commonMain/kotlin/app/ledgerline/net` (tests in `shared/src/desktopTest`) |
 | hub client | `hubclient/` |
 
 Machine etiquette: `org.gradle.jvmargs=-Xmx1536m`, Kotlin daemon `-Xmx1536m`, one daemon each; use
 `--max-workers=2` if Maven Central starts answering 429 (it rate-limits when many builds resolve at
 once; just re-run).
+
+## How the phone app is put together
+
+* `MainActivity` hosts the shared UI, `:ui`'s `LedgerlineApp(repository, platform, reducedMotion, navigator)`,
+  and forwards system back to the `Navigator` (the Ask sheet closes first).
+* `logic/AppLedgerRepository` is the UI's `LedgerRepository`: an immutable snapshot of the ledger re-read
+  on the writer thread after every write burst (writes queue on `LedgerWriter`), the hub state and
+  insights through `logic/HubBridge`, the capture switch and health, and sharing through
+  `logic/SharingBridge` ("Split this" = `net.ShareTransaction` + `net.SharingOutbox`).
+* `system/AndroidPlatform` is the UI's `Platform` (UPI chooser, share, copy, settings, the add-tile
+  prompt, TextToSpeech, the on-device SpeechRecognizer).
+* `logic/HubBridge` is the only mapping between the three spellings of the 19 hub states (hubclient
+  `HubUiState`, ui `HubState`, watch `sync.HubState`); a test checks it is total and keeps the wire names.
+* The watch contract (`wear/CONTRACT.md`) is implemented on `app.ledgerline.sync` only:
+  `watch/WatchLogic.kt` (payloads + message handler, pure) and `watch/DataLayer.kt` (Play services glue).
+* New captured payments post the notification of `sync.PaymentNotificationContract` (`system/PaymentNotifier`),
+  which Wear OS bridges to the watch with Category / Split / Not mine.
