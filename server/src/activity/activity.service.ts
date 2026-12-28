@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { Database, jsonb, KYSELY } from '../db/database';
 import type { DB } from '../db/types';
+import { ActivityItemView, AuditEntryView } from './activity.dto';
 
 export type ActivityType =
   | 'group.created'
@@ -18,6 +19,7 @@ export type ActivityType =
   | 'expense.restored'
   | 'comment.created'
   | 'settlement.created'
+  | 'settlement.updated'
   | 'settlement.deleted'
   | 'friend.added';
 
@@ -30,16 +32,7 @@ export interface ActivityRecord {
   summary?: Record<string, unknown>;
 }
 
-export interface ActivityView {
-  id: number;
-  groupId: string | null;
-  type: string;
-  actorId: string;
-  actorName: string;
-  entityId: string | null;
-  summary: Record<string, unknown>;
-  createdAt: string;
-}
+export type ActivityView = ActivityItemView;
 
 /** Activity feed (user facing) and audit log (before/after for every change). */
 @Injectable()
@@ -75,14 +68,17 @@ export class ActivityService {
       .execute();
   }
 
-  async auditTrail(entityType: string, entityId: string) {
-    return this.db
-      .selectFrom('auditLog')
-      .selectAll()
-      .where('entityType', '=', entityType)
-      .where('entityId', '=', entityId)
-      .orderBy('id')
+  /** Audit trail of one shared record, oldest first. */
+  async history(entityType: string, entityId: string): Promise<AuditEntryView[]> {
+    const rows = await this.db
+      .selectFrom('auditLog as a')
+      .innerJoin('users as u', 'u.id', 'a.actorId')
+      .select(['a.id', 'a.actorId', 'u.name as actorName', 'a.action', 'a.before', 'a.after', 'a.createdAt'])
+      .where('a.entityType', '=', entityType)
+      .where('a.entityId', '=', entityId)
+      .orderBy('a.id')
       .execute();
+    return rows.map((r) => ({ ...r, id: Number(r.id), createdAt: r.createdAt.toISOString() }));
   }
 
   /**

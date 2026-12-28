@@ -57,7 +57,12 @@ export class ExpensesService {
     try {
       await this.db.transaction().execute(async (trx) => {
         me = await requireMember(trx, groupId, userId);
-        const shares = await this.planShares(trx, groupId, dto, new Set());
+        const shares = await this.planShares(
+          trx,
+          groupId,
+          { payerMemberId: dto.payerMemberId, totalPaise: dto.totalPaise, splitType: dto.splitType, inputs: dto.shares },
+          new Set(),
+        );
         await trx
           .insertInto('expenses')
           .values({
