@@ -1,8 +1,7 @@
 package app.ledgerline.capture.gmail
 
-import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.net.URLEncoder
 
 /** One HTTP answer from Gmail. */
@@ -42,7 +41,7 @@ class HttpGmailApi(
 
     private fun get(token: String, path: String, params: List<Pair<String, String>>): GmailResponse {
         val qs = if (params.isEmpty()) "" else "?" + params.joinToString("&") { (k, v) -> enc(k) + "=" + enc(v) }
-        val conn = URL(base + path + qs).openConnection() as HttpURLConnection
+        val conn = URI(base + path + qs).toURL().openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "GET"
             conn.connectTimeout = connectTimeoutMs
@@ -53,8 +52,6 @@ class HttpGmailApi(
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
             return GmailResponse(code, body)
-        } catch (e: IOException) {
-            throw e
         } finally {
             conn.disconnect()
         }

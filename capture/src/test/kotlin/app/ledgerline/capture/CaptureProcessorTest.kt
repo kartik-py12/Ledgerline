@@ -89,5 +89,11 @@ class CaptureProcessorTest {
         assertTrue(d.shouldEmit("a", 1))
     }
 
+    @Test fun failedPaymentNotCountedButStillSubmitted() {
+        p.onScreen(phonepe, screen("Transaction Failed", "₹750"), now)
+        assertEquals(1, got.size)
+        assertEquals(0, store.state().countToday(now))
+    }
+
     @Test fun stateDefaultsRunning() = assertTrue(CaptureState().allows(phonepe, now))
 }

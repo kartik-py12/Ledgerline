@@ -43,7 +43,7 @@ class RuleEngine(rules: List<ScreenRule>) {
     val rules: List<ScreenRule> get() = compiled.map { it.rule }
 
     /** Packages that have an app-specific rule: the accessibility allowlist. */
-    val packages: Set<String> get() = byPackage.keys
+    val packages: Set<String> = byPackage.keys
 
     fun evaluate(packageName: String, root: ScreenNode, seenAt: Long): ScreenResult {
         val snap = ScreenSnapshot.of(root)
@@ -156,8 +156,8 @@ private class CompiledRule(val rule: ScreenRule) {
     fun validate() {
         val f = rule.fields
         (f.amount + f.payee + f.vpa + f.utr + f.account + f.time).forEach { ex ->
-            ex.regex?.let { Regex(it, OPTS) }
-            ex.afterLabel?.let { Regex(it, OPTS) }
+            ex.regex?.let { require(Regex(it, OPTS).pattern.isNotEmpty()) }
+            ex.afterLabel?.let { require(Regex(it, OPTS).pattern.isNotEmpty()) }
         }
     }
     private val labelRegex = HashMap<String, Regex>()

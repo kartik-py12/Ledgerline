@@ -1,6 +1,7 @@
 package app.ledgerline.capture.core
 
 import app.ledgerline.core.Source
+import app.ledgerline.core.TxnStatus
 import app.ledgerline.parse.notification.NotificationParser
 import app.ledgerline.parse.notification.NotificationText
 import app.ledgerline.parse.screen.RuleEngine
@@ -21,7 +22,7 @@ class CaptureProcessor(
     private val deduper: ScreenDeduper = ScreenDeduper(),
 ) {
     /** Packages the accessibility service listens to. */
-    val screenPackages: Set<String> get() = engine.packages + GENERIC_SCREEN_PACKAGES
+    val screenPackages: Set<String> = engine.packages + GENERIC_SCREEN_PACKAGES
 
     fun wantsScreen(packageName: String, now: Long): Boolean =
         packageName in screenPackages && store.state().allows(packageName, now)
@@ -35,7 +36,7 @@ class CaptureProcessor(
         store.updateHealth { it.recordScreen(res, now) }
         if (res is ScreenResult.Matched && deduper.shouldEmit(res.dedupeKey, now)) {
             sink.submit(res.parsed)
-            store.updateState { it.countedOne(now) }
+            if (res.parsed.evidence.status != TxnStatus.FAILED) store.updateState { it.countedOne(now) }
         }
         return res
     }
@@ -46,7 +47,7 @@ class CaptureProcessor(
         store.updateHealth { it.recordText(Source.NOTIFICATION, res, now) }
         if (res is TextResult.Matched) {
             res.items.forEach(sink::submit)
-            store.updateState { it.countedOne(now) }
+            if (res.items.any { it.evidence.status != TxnStatus.FAILED }) store.updateState { it.countedOne(now) }
         }
         return res
     }

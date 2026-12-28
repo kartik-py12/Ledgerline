@@ -32,7 +32,8 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         thread = HandlerThread("ledgerline-a11y").also { it.start() }
         worker = Handler(thread.looper)
         processor = CaptureRuntime.processor(this)
-        // Narrow the event stream to exactly the packages the rules know (the XML is the upper bound).
+        // Narrow the event stream to the packages the rules know. The XML lists the bundled set;
+        // a rule override in filesDir/capture-rules can add a package, and only this app writes there.
         serviceInfo = serviceInfo?.apply { packageNames = processor.screenPackages.toTypedArray() }
     }
 

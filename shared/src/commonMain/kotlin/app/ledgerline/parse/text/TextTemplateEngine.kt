@@ -55,8 +55,8 @@ class TextTemplateEngine(templates: List<TextTemplate>, private val smsPackages:
     val smsPackagesView: Set<String> get() = smsPackages
 
     /** Packages a notification listener should hand over (template packages + SMS apps). */
-    val notificationPackages: Set<String>
-        get() = compiled.filter { it.channel == TextChannel.NOTIFICATION }
+    val notificationPackages: Set<String> =
+        compiled.filter { it.channel == TextChannel.NOTIFICATION }
             .flatMap { c -> c.t.packages.flatMap { if (it == "@sms") smsPackages else setOf(it) } }.toSet()
 
     fun parse(msg: TextMessage): TextResult {
