@@ -16,7 +16,7 @@ One Gradle build for the Kotlin side (`:shared`, `:ui`, `:desktopPreview`, `:hub
 # Where the Android SDK and Google Maven are reachable (a laptop with Android Studio, or CI):
 ./gradlew :androidApp:assembleDebug :wear:assembleDebug testDebugUnitTest
 #   -> androidApp/build/outputs/apk/debug/androidApp-debug.apk   (app.ledgerline)
-#   -> wear/build/outputs/apk/debug/wear-debug.apk               (app.ledgerline.wear)
+#   -> wear/build/outputs/apk/debug/wear-debug.apk               (also app.ledgerline: same id + key for the Data Layer)
 
 ./gradlew ledgerlineInfo     # prints whether the Android modules are ON in this build
 ./gradlew --stop             # please stop your daemon when done (shared machine)
