@@ -363,10 +363,10 @@ fun ConfidenceMeter(confidence: Double, needsReview: Boolean, modifier: Modifier
 
 /** Payee stamp (design.md 2.2): initials on paper2; people get a circle; a mono mark for special rows. */
 @Composable
-fun Stamp(text: String, modifier: Modifier = Modifier, person: Boolean = false, size: Dp = 36.dp, mono: Boolean = false) {
+fun Stamp(text: String, modifier: Modifier = Modifier, person: Boolean = false, size: Dp = 36.dp, mono: Boolean = false, fill: Color = Ledger.colors.paper2) {
     val c = Ledger.colors
     val shape = if (person) CircleShape else RoundedCornerShape(if (size > 40.dp) 10.dp else 6.dp)
-    Box(modifier.size(size).clip(shape).background(c.paper2), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).clip(shape).background(fill), contentAlignment = Alignment.Center) {
         val base = if (mono) Ledger.type.num.copy(fontWeight = FontWeight.SemiBold) else Ledger.type.title.copy(fontWeight = FontWeight.SemiBold)
         Text(text, style = base.copy(fontSize = (15 * size.value / 36).sp, lineHeight = (18 * size.value / 36).sp, color = c.ink), maxLines = 1)
     }
@@ -376,7 +376,7 @@ fun initials(name: String): String {
     val words = name.split(' ', '-', '.').filter { it.isNotBlank() && it.first().isLetterOrDigit() }
     return when {
         words.isEmpty() -> "?"
-        words.size == 1 -> words[0].take(2).replaceFirstChar { it.uppercase() }
+        words.size == 1 -> words[0].take(2).uppercase()
         else -> (words[0].take(1) + words[1].take(1)).uppercase()
     }
 }

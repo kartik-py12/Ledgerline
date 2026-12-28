@@ -158,7 +158,7 @@ fun HighlightNumber(
     Row(
         modifier
             .semantics { this.contentDescription = cd }
-            .drawBehind { if (!struck) highlighterStroke(strokeColor, baseline, style.fontSize.toPx(), width, p) }
+            .drawBehind { if (!struck) highlighterStroke(strokeColor, baseline, style.fontSize.toPx(), size.width - 2.dp.toPx(), p) }
             .padding(end = 2.dp),
     ) {
         RollingText(main, big, Modifier.alignByBaseline(), increasing, onLayout = { b, w -> baseline = b; width = w })

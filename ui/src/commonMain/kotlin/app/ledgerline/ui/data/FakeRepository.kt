@@ -65,7 +65,7 @@ class FakeRepository(
     private var perms = Permission.entries.map { PermissionStatus(it, granted = true) }
 
     private fun emptyBook(): LedgerBook {
-        val s = sample.copy(evidence = emptyList(), edits = emptyList(), contributions = emptyList(), goals = emptyList(), wishes = emptyList())
+        val s = sample.copy(evidence = emptyList(), edits = emptyList(), contributions = emptyList(), goals = emptyList(), wishes = emptyList(), incomes = emptyList(), bills = emptyList())
         return s.book()
     }
 
