@@ -58,6 +58,14 @@ object SharingMapper {
         return GroupData(full, ex, st, Splits.settleUp(full, ex, st))
     }
 
+    /** The payee UPI id (`pa=`) of a server settle-up link, when the link is a valid `upi://pay` link. */
+    fun payee(upiUrl: String?): String? {
+        if (upiUrl == null || UpiLink.problem(upiUrl) != null) return null
+        val query = upiUrl.substringAfter('?', "")
+        return query.split('&').firstOrNull { it.startsWith("pa=") }?.substringAfter("pa=")
+            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.takeIf { '@' in it }
+    }
+
     /** "Split this" with everyone in the group, equally, paid by the owner. */
     fun splitChoice(view: GroupView, categoryName: String?): SplitChoice = SplitChoice(
         groupId = view.id,
@@ -99,7 +107,10 @@ class SharingBridge(
         if (!c.isSignedIn) return
         try {
             val vs = c.groups().map { c.group(it.id) }
-            groups = vs.map { v -> SharingMapper.group(v, c.expenses(v.id), c.settlements(v.id), days) }
+            groups = vs.map { v ->
+                val g = SharingMapper.group(v, c.expenses(v.id), c.settlements(v.id), days)
+                g.copy(vpas = payeeVpas(c, v, g))
+            }
             views = vs.associateBy { it.id }
             onChange()
         } catch (e: CancellationException) {
@@ -108,6 +119,19 @@ class SharingBridge(
             log("sharing refresh failed: ${e::class.simpleName}")
         }
     }
+
+    /**
+     * The UPI ids the owner needs to settle up from the group screen: for each member the owner owes
+     * and who shared their UPI id with the group, the server's settle-up link names it (`pa=`). Only
+     * links that pass [UpiLink] are used; a member without one gets no Pay button target.
+     */
+    private suspend fun payeeVpas(c: SharingClient, v: GroupView, g: GroupData): Map<String, String> =
+        g.summary.transfers.filter { it.from == SharingMapper.ME }.mapNotNull { tr ->
+            val remote = SharingMapper.remote(v, tr.to)
+            if (v.members.none { it.id == remote && it.upiAvailable }) return@mapNotNull null
+            val link = try { c.settleUpLink(v.id, remote, tr.amountPaise).upiUrl } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            SharingMapper.payee(link)?.let { tr.to to it }
+        }.toMap()
 
     /** Queues the shared expense for [txn] in [groupId] and tries to send it. */
     suspend fun share(txn: Transaction, groupId: String, categoryName: String?): ShareResult {

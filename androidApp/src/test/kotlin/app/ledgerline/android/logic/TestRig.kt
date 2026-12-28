@@ -61,13 +61,17 @@ class FakeEnv : PhoneEnv {
  * A tiny stand-in for the sharing server: one group "g1" (owner m_me, Asha m_asha, Ravi m_ravi),
  * expenses and settlements kept in memory, every request body recorded.
  */
-class FakeSharingServer {
+class FakeSharingServer(ashaPaidFirst: Boolean = false) {
     val bodies = CopyOnWriteArrayList<Pair<String, String>>() // path to body of each write
-    private val expenses = CopyOnWriteArrayList<String>()
+    private val expenses = CopyOnWriteArrayList<String>().also {
+        // Asha paid ₹900 for groceries, split three ways: the owner owes her ₹300.
+        if (ashaPaidFirst) it += """{"id":"e0","groupId":"g1","payerMemberId":"m_asha","totalPaise":90000,"description":"Groceries","date":"2026-12-27","splitType":"equal",
+            "shares":[{"memberId":"m_me","sharePaise":30000},{"memberId":"m_asha","sharePaise":30000},{"memberId":"m_ravi","sharePaise":30000}]}"""
+    }
     private val settlements = CopyOnWriteArrayList<String>()
     private val group = """{"id":"g1","name":"Flat","myMemberId":"m_me","members":[
         {"id":"m_me","displayName":"Kay Test","position":0},
-        {"id":"m_asha","displayName":"Asha Verma","position":1},
+        {"id":"m_asha","displayName":"Asha Verma","position":1,"upiAvailable":true},
         {"id":"m_ravi","displayName":"Ravi Nair","position":2}]}"""
 
     val engine = MockEngine { req ->
@@ -79,6 +83,12 @@ class FakeSharingServer {
             req.method == HttpMethod.Get && path == "/groups/g1" -> ok(group)
             req.method == HttpMethod.Get && path == "/groups/g1/expenses" -> ok("[" + expenses.joinToString(",") + "]")
             req.method == HttpMethod.Get && path == "/groups/g1/settlements" -> ok("[" + settlements.joinToString(",") + "]")
+            req.method == HttpMethod.Get && path == "/groups/g1/settle-up" -> {
+                val to = req.url.parameters["toMemberId"]
+                val amount = req.url.parameters["amountPaise"]?.toLong() ?: 0
+                if (to != "m_asha") ok("""{"statusCode":409,"code":"upi_unavailable","message":"no UPI id"}""", HttpStatusCode.Conflict)
+                else ok("""{"upiUrl":"upi://pay?pa=asha.verma%40okicici&pn=Asha%20Verma&am=${amount / 100}.${(amount % 100).toString().padStart(2, '0')}&cu=INR&tn=Flat","fromMemberId":"m_me","toMemberId":"m_asha","payeeName":"Asha Verma","amountPaise":$amount}""")
+            }
             req.method == HttpMethod.Post && path == "/groups/g1/expenses" -> {
                 bodies += path to body
                 val o = kotlinx.serialization.json.Json.parseToJsonElement(body).let { it as kotlinx.serialization.json.JsonObject }
@@ -103,7 +113,7 @@ class FakeSharingServer {
 }
 
 /** The app's object graph without Android: real writer, controller, hub client (unpaired), repository and sharing bridge. */
-class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true) : AutoCloseable {
+class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, ashaPaidFirst: Boolean = false) : AutoCloseable {
     private val exec = Executors.newSingleThreadExecutor()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val writer = LedgerWriter({ book }, scope, exec.asCoroutineDispatcher())
@@ -113,7 +123,7 @@ class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true) : Au
     val hub = LedgerlineHubClient(scope, MemoryCredentialStore(), MemoryReplicaStateStore(), settings = { HubSettings() }, now = { now })
     val alerts = CopyOnWriteArrayList<PaymentAlerts.Batch>()
     val controller = AppController(scope, writer, hub, ReplicaMapper(ByteArray(32) { 3 }), { p, b -> puts += p to b }, capture, now = { now }, debounceMs = 0, onPayments = { alerts += it })
-    val server = FakeSharingServer()
+    val server = FakeSharingServer(ashaPaidFirst)
     private val client = if (withSharing) SharingClient("https://sharing.test", server.engine, MemorySharingTokenStore(SharingTokens("acc", Long.MAX_VALUE, "ref", "u1")), now = { now }) else null
     private var ids = 0
     val outbox = client?.let { SharingOutbox(it, MemoryOutboxStore(), { now }) { "id-${++ids}" } }

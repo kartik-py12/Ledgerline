@@ -176,6 +176,26 @@ class AppIntegrationTest {
         assertTrue(body.contains("\"method\":\"upi\""))
     }
 
+    @Test fun settleUpHandsTheServersUpiIdToTheOwnersUpiApp() = runBlocking {
+        TestRig(month.book(), month.now, ashaPaidFirst = true).use { r ->
+            r.start()
+            val g = r.repo.groups().single()
+            assertEquals("asha.verma@okicici", g.vpas["m_asha"]) // from the server's settle-up link
+            assertNull(g.vpas["m_ravi"]) // Ravi shared no UPI id
+            var handed: app.ledgerline.ui.data.UpiRequest? = null
+            val p = GroupPresenter(r.repo, r.scope, "g1", launchUpi = { handed = it; true }).also { it.start() }
+            r.until("group renders") { p.state.value is GroupUiState.Content }
+            val owe = (p.state.value as GroupUiState.Content).transfers.single { it.mine }
+            p.openSettle(owe)
+            p.payWithUpi()
+            assertEquals("asha.verma@okicici", handed?.payeeVpa)
+            assertEquals(300_00L, handed?.amountPaise)
+            assertNull(UpiLink.problem(handed!!.deepLink())) // the link the platform opens passes the app's own check
+        }
+        assertNull(SharingMapper.payee("https://evil.example/pay?pa=x@y"))
+        assertNull(SharingMapper.payee("upi://pay?pa=x@y&evil=1"))
+    }
+
     // ---- watch quick adds, notifications, held asks -------------------------------------------------
 
     @Test fun newCapturedPaymentsAlertButWatchQuickAddsDoNot() {
