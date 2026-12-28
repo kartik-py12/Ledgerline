@@ -8,7 +8,7 @@ const val HOUR = 60 * MIN
 const val DAY = 24 * HOUR
 
 /** 2026-12-01 10:00 IST in epoch millis. */
-const val T0 = 1_764_563_400_000L
+const val T0 = 1_796_099_400_000L
 
 val testAccounts = listOf(
     Account("acc_slice", "Slice", AccountKind.CARD, last4 = "1234", aliases = listOf("slice")),
