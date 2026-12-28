@@ -282,7 +282,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       shape: { text: z.string().min(1).max(500) },
       handler: async (a) => {
         const r = await d.notes.append(a.text, now());
-        if (!r.ok) return err("empty note");
+        if (!r.ok) return err(r.problem ?? "note refused");
         await d.log.append({ ts: now(), kind: "notes", text: a.text });
         turn().toolsUsed.push({ name: "notes_append", args: cleanLine(a.text, 60) });
         return ok({ saved: true, count: r.count, truncated: r.truncated });

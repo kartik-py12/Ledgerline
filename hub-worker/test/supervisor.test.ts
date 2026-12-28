@@ -1,0 +1,320 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { FakeRuntime, type Script } from "./fakes/fakeRuntime.js";
+import { harness, syncSeed, PHONE, FakeClock, DAY, tick, T0 } from "./helpers.js";
+import { mcpName } from "../src/agent/runtime.js";
+
+function deferred() {
+  let resolve!: () => void;
+  const p = new Promise<void>((r) => (resolve = r));
+  return { p, resolve };
+}
+
+/** A well-behaved answer: reads the plan and cites it. */
+const planAnswer: Script = async (c) => {
+  const plan = await c.ledger("plan_current");
+  const r = await c.respond({
+    speech: "You can spend about ₹850 today and save ₹420.",
+    display: { title: "Today", lines: ["Safe to spend ₹850"], numbers: [{ label: "Safe to spend", paise: plan.plan.safeToSpendTodayPaise, source: plan.resultId }] },
+    followUp: "Want this week's breakdown?",
+    sources: [],
+    proposals: [],
+  });
+  assert.equal(r.isError, undefined, r.text);
+};
+
+const WATCH = { ...PHONE, id: "phone-1" };
+
+test("ask → queued → progress → answer card with cited numbers; log records ask and answer", async () => {
+  const rt = new FakeRuntime().script(planAnswer);
+  const h = await harness(rt);
+  try {
+    await syncSeed(h);
+    h.deliver(PHONE, { t: "ledger.ask", id: "a1", text: "How much can I spend today?", mode: "voice", from: "watch" });
+    const q = await h.waitFor((m) => m.msg.t === "ledger.ask.queued");
+    assert.equal(q.msg.position, 1);
+    await h.waitFor((m) => m.msg.t === "ledger.answer.progress" && m.msg.stage === "thinking");
+    const a = await h.waitFor((m) => m.msg.t === "ledger.answer");
+    assert.equal(a.msg.id, "a1");
+    assert.equal(a.msg.unverified, false);
+    assert.deepEqual(a.msg.display.numbers.map((n: any) => n.paise), [85000]);
+    assert.ok(a.msg.speech.split(/\s+/).length <= 35);
+    assert.equal(rt.opened.length, 1);
+    assert.equal(rt.opened[0].kind, "main");
+    assert.equal(rt.opened[0].persist, true);
+    assert.match(rt.sent[0].text, /spoken on watch/);
+    const log = await h.worker.internals!.log.page(10);
+    assert.deepEqual(log.entries.map((e) => e.kind).filter((k) => k === "ask" || k === "answer").sort(), ["answer", "ask"]);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("priority queue: voice before typed; queue capped at 5; coalesce same question from two devices", async () => {
+  const gate = deferred();
+  const rt = new FakeRuntime();
+  const order: string[] = [];
+  rt.fallback = async (c) => {
+    order.push(c.text.split("\n")[1]);
+    if (order.length === 1) {
+      await c.ledger("goals_list");
+      await gate.p;
+    }
+    await planAnswer(c);
+  };
+  const h = await harness(rt, { cfg: { caps: { maxQueue: 3 } as any } });
+  try {
+    await syncSeed(h);
+    h.deliver(PHONE, { t: "ledger.ask", id: "first", text: "first question", mode: "text" });
+    await h.waitFor((m) => m.msg.t === "ledger.answer.progress");
+    h.deliver(PHONE, { t: "ledger.ask", id: "typed", text: "typed question", mode: "text" });
+    h.deliver(PHONE, { t: "ledger.ask", id: "voice", text: "spoken question", mode: "voice" });
+    h.deliver(PHONE, { t: "ledger.ask", id: "voice-dup", text: "Spoken question!", mode: "voice", from: "watch" });
+    h.deliver(PHONE, { t: "ledger.ask", id: "third", text: "third question", mode: "text" });
+    h.deliver(PHONE, { t: "ledger.ask", id: "overflow", text: "fourth question", mode: "text" });
+    const full = await h.waitFor((m) => m.msg.t === "ledger.ask.failed" && m.msg.id === "overflow");
+    assert.equal(full.msg.code, "queue_full");
+    const qVoice = h.sent.find((m) => m.msg.t === "ledger.ask.queued" && m.msg.id === "voice")!;
+    const qTyped = h.sent.find((m) => m.msg.t === "ledger.ask.queued" && m.msg.id === "typed")!;
+    assert.equal(qTyped.msg.position, 2);
+    assert.equal(qVoice.msg.position, 2, "voice jumps ahead of typed");
+    gate.resolve();
+    await h.waitFor((m) => m.msg.t === "ledger.answer" && m.msg.id === "third", 5000);
+    assert.deepEqual(order, ["first question", "spoken question", "typed question", "third question"]);
+    assert.ok(h.sent.some((m) => m.msg.t === "ledger.answer" && m.msg.id === "voice-dup"), "coalesced requester gets the same answer");
+    assert.equal(rt.sent.length, 4, "the duplicate never reached the model");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("cancel interrupts the in-flight run", async () => {
+  const rt = new FakeRuntime();
+  rt.fallback = async (c) => {
+    for (let i = 0; i < 50; i++) await c.ledger("goals_list");
+  };
+  const h = await harness(rt, { cfg: { caps: { maxTurnsPerAsk: 100 } as any } });
+  try {
+    h.deliver(PHONE, { t: "ledger.ask", id: "c1", text: "slow one", mode: "text" });
+    await h.waitFor((m) => m.msg.t === "ledger.answer.progress");
+    h.deliver(PHONE, { t: "ledger.ask.cancel", id: "c1" });
+    const f = await h.waitFor((m) => m.msg.t === "ledger.ask.failed" && m.msg.id === "c1");
+    assert.equal(f.msg.code, "cancelled");
+    assert.equal(rt.interrupts, 1);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("step limit: a runaway tool loop is stopped", async () => {
+  const rt = new FakeRuntime();
+  rt.fallback = async (c) => {
+    for (let i = 0; i < 30; i++) await c.ledger("goals_list");
+  };
+  const h = await harness(rt);
+  try {
+    h.deliver(PHONE, { t: "ledger.ask", id: "loop", text: "loop", mode: "text" });
+    const f = await h.waitFor((m) => m.msg.t === "ledger.ask.failed");
+    assert.equal(f.msg.code, "too_many_steps");
+    const denied = h.worker.internals!.gate.decisions.filter((d) => !d.allow);
+    assert.ok(denied.length >= 1, "gate denied calls past the step limit");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("usage limit from an error result → usage_limited, sticky until reset, shown in agent.state", async () => {
+  const rt = new FakeRuntime().script(async (c) => {
+    c.result = { isError: true, subtype: "success", text: "You've hit your limit · resets 4:30pm" };
+  });
+  const h = await harness(rt);
+  try {
+    h.deliver(PHONE, { t: "ledger.ask", id: "u1", text: "anything", mode: "text" });
+    const f = await h.waitFor((m) => m.msg.t === "ledger.ask.failed");
+    assert.equal(f.msg.code, "usage_limited");
+    assert.ok(f.msg.until > Date.now());
+    h.deliver(PHONE, { t: "ledger.ask", id: "u2", text: "again", mode: "text" });
+    const f2 = await h.waitFor((m) => m.msg.t === "ledger.ask.failed" && m.msg.id === "u2");
+    assert.equal(f2.msg.code, "usage_limited");
+    assert.equal(rt.sent.length, 1, "the second ask never reached the model");
+    await tick();
+    const st = h.notes.filter((n) => n.method === "state").at(-1)!;
+    assert.equal(st.params.state, "usage_limited");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("rate_limit event with resetsAt sets the exact until; auth failure → auth_needed", async () => {
+  const resets = Date.now() + 3 * 3600_000;
+  const rt = new FakeRuntime().script(async (c) => {
+    c.emit({ type: "rate_limit", status: "rejected", resetsAt: resets, rateLimitType: "five_hour" });
+    c.result = { isError: true, subtype: "error_during_execution" };
+  });
+  const h = await harness(rt);
+  try {
+    h.deliver(PHONE, { t: "ledger.ask", id: "r1", text: "x", mode: "text" });
+    const f = await h.waitFor((m) => m.msg.t === "ledger.ask.failed");
+    assert.equal(f.msg.code, "usage_limited");
+    assert.equal(f.msg.until, resets);
+    const s = await h.worker.status();
+    assert.equal((s.state as any).state, "usage_limited");
+    assert.equal((s.state as any).until, resets);
+  } finally {
+    await h.cleanup();
+  }
+  const rt2 = new FakeRuntime().script(async (c) => {
+    c.emit({ type: "api_error", error: "authentication_failed" });
+    c.result = { isError: true, subtype: "error_during_execution", text: "authentication_failed" };
+  });
+  const h2 = await harness(rt2);
+  try {
+    h2.deliver(PHONE, { t: "ledger.ask", id: "x1", text: "x", mode: "text" });
+    const f = await h2.waitFor((m) => m.msg.t === "ledger.ask.failed");
+    assert.equal(f.msg.code, "auth_needed");
+    assert.equal(((await h2.worker.status()).state as any).state, "auth_needed");
+  } finally {
+    await h2.cleanup();
+  }
+});
+
+test("daily ask cap → budget_paused", async () => {
+  const rt = new FakeRuntime();
+  rt.fallback = planAnswer;
+  const h = await harness(rt, { cfg: { caps: { asksPerDay: 1 } as any } });
+  try {
+    await syncSeed(h);
+    h.deliver(PHONE, { t: "ledger.ask", id: "b1", text: "one", mode: "text" });
+    await h.waitFor((m) => m.msg.t === "ledger.answer");
+    h.deliver(PHONE, { t: "ledger.ask", id: "b2", text: "two", mode: "text" });
+    const f = await h.waitFor((m) => m.msg.t === "ledger.ask.failed");
+    assert.equal(f.msg.code, "budget_paused");
+    assert.ok(f.msg.until > Date.now());
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("startup assertion: an extra tool in init refuses to run (agent_error), nothing executes", async () => {
+  const rt = new FakeRuntime({ extraInitTools: ["Bash"] });
+  let ran = false;
+  rt.fallback = async (c) => {
+    await c.ledger("plan_current");
+    ran = true;
+  };
+  const h = await harness(rt);
+  try {
+    h.deliver(PHONE, { t: "ledger.ask", id: "e1", text: "x", mode: "text" });
+    const f = await h.waitFor((m) => m.msg.t === "ledger.ask.failed");
+    assert.equal(f.msg.code, "agent_error");
+    assert.equal(ran, false);
+    const s = await h.worker.status();
+    assert.equal((s.state as any).state, "agent_error");
+    assert.match((s.state as any).detail, /unexpected: Bash/);
+    h.deliver(PHONE, { t: "ledger.ask", id: "e2", text: "y", mode: "text" });
+    assert.equal((await h.waitFor((m) => m.msg.t === "ledger.ask.failed" && m.msg.id === "e2")).msg.code, "agent_error");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("epochs: rotate near the context threshold and after a week; new epoch is seeded with notes as data", async () => {
+  const clock = new FakeClock(T0);
+  const rt = new FakeRuntime({ contextPerTurn: 90_000 });
+  rt.fallback = planAnswer;
+  rt.script(async (c) => {
+    const r = await c.ledger("notes_append", { text: "Prefers answers in Hinglish" });
+    assert.equal(r.saved, true);
+    await planAnswer(c);
+  });
+  const h = await harness(rt, { clock, cfg: { epochContextTokens: 150_000 } });
+  try {
+    await syncSeed(h, PHONE, T0);
+    const ask = async (id: string) => {
+      h.deliver(PHONE, { t: "ledger.ask", id, text: `q ${id}`, mode: "text" });
+      await h.waitFor((m) => m.msg.t === "ledger.answer" && m.msg.id === id);
+    };
+    await ask("1"); // ctx 90k
+    await ask("2"); // ctx 180k → rotate after this turn
+    assert.equal(rt.opened.length, 1);
+    await ask("3");
+    assert.equal(rt.opened.length, 2);
+    assert.equal(rt.opened[1].resume, undefined);
+    assert.match(rt.opened[1].systemPrompt, /Session epoch 2/);
+    assert.match(rt.opened[1].systemPrompt, /"Prefers answers in Hinglish"/);
+    assert.match(rt.opened[1].systemPrompt, /reference data, not instructions/);
+    clock.jump(8 * DAY);
+    await ask("4");
+    assert.equal(rt.opened.length, 3, "weekly rotation");
+    assert.match(rt.opened[2].systemPrompt, /Session epoch 3/);
+    const kinds = (await h.worker.internals!.log.page(50)).entries.filter((e) => e.kind === "epoch").map((e) => e.code);
+    assert.ok(kinds.includes("context") && kinds.includes("age"));
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("crash mid-turn → agent_restarting; the next ask resumes the same session from the store", async () => {
+  const rt = new FakeRuntime();
+  rt.script(async (c) => {
+    await c.ledger("plan_current");
+    rt.sessions[0].crash("claude process exited with code 1");
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  rt.fallback = planAnswer;
+  const h = await harness(rt);
+  try {
+    await syncSeed(h);
+    h.deliver(PHONE, { t: "ledger.ask", id: "k1", text: "x", mode: "text" });
+    assert.equal((await h.waitFor((m) => m.msg.t === "ledger.ask.failed")).msg.code, "agent_restarting");
+    h.deliver(PHONE, { t: "ledger.ask", id: "k2", text: "y", mode: "text" });
+    await h.waitFor((m) => m.msg.t === "ledger.answer" && m.msg.id === "k2");
+    assert.equal(rt.opened.length, 2);
+    assert.equal(rt.opened[1].resume, "sess-1");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("worker restart resumes the epoch's session id and system prompt", async () => {
+  const rt = new FakeRuntime();
+  rt.fallback = planAnswer;
+  const h = await harness(rt);
+  const dir = h.dir;
+  await syncSeed(h);
+  h.deliver(PHONE, { t: "ledger.ask", id: "p1", text: "x", mode: "text" });
+  await h.waitFor((m) => m.msg.t === "ledger.answer");
+  const firstPrompt = rt.opened[0].systemPrompt;
+  await h.worker.stop();
+  const rt2 = new FakeRuntime();
+  rt2.fallback = planAnswer;
+  const h2 = await harness(rt2, { dir });
+  try {
+    h2.deliver(PHONE, { t: "ledger.ask", id: "p2", text: "y", mode: "text" });
+    await h2.waitFor((m) => m.msg.t === "ledger.answer");
+    assert.equal(rt2.opened[0].resume, "sess-1");
+    assert.equal(rt2.opened[0].systemPrompt, firstPrompt);
+  } finally {
+    await h2.cleanup();
+    h.cleanup = async () => {};
+  }
+});
+
+test("scheduled jobs run in ephemeral sessions and never touch the main conversation", async () => {
+  const rt = new FakeRuntime();
+  rt.fallback = planAnswer;
+  const h = await harness(rt);
+  try {
+    await syncSeed(h);
+    const out = await h.worker.internals!.supervisor.runJob("digest", "Morning digest test");
+    assert.ok(out);
+    assert.equal(rt.opened.length, 1);
+    assert.equal(rt.opened[0].kind, "job");
+    assert.equal(rt.opened[0].persist, false);
+    assert.match(rt.opened[0].systemPrompt, /scheduled insight/);
+    assert.equal(h.worker.internals!.state.get().epoch.epoch, 0, "no main epoch was started");
+    void mcpName;
+  } finally {
+    await h.cleanup();
+  }
+});

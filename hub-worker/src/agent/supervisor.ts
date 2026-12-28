@@ -131,12 +131,16 @@ export class Supervisor {
   private queue: QueueItem[] = [];
   private seq = 0;
   private running: Run | null = null;
+  /** The item taken off the queue (set before its session is ready, unlike `running`). */
+  private active: QueueItem | null = null;
   private main: { session: AgentSession; asserted: boolean; pump: Promise<void> } | null = null;
   private starting = false;
   private pumping = false;
   private crashes: number[] = [];
   private fatal: string | null = null;
   private avgMs = 6000;
+  /** Sessions whose init passed the tool assertion. */
+  private verified = new WeakSet<AgentSession>();
   private stopped = false;
   readonly required: string[];
 
@@ -165,8 +169,8 @@ export class Supervisor {
       phase = "budget_paused";
       until = s.budgetPausedUntil;
     } else if (this.starting) phase = "starting";
-    else if (this.running || this.queue.length) phase = "busy";
-    const inFlightFrom = this.running ? (this.running.item.job ? "job" : this.running.item.requesters[0]?.from ?? "phone") : null;
+    else if (this.active || this.queue.length) phase = "busy";
+    const inFlightFrom = this.active ? (this.active.job ? "job" : this.active.requesters[0]?.from ?? "phone") : null;
     return {
       phase,
       until,
@@ -200,7 +204,7 @@ export class Supervisor {
     }
     const norm = normaliseQuestion(req.text);
     // Coalesce: same question from another device within 10 s → one run, answer to both.
-    const twin = [this.running?.item, ...this.queue].find(
+    const twin = [this.active, ...this.queue].find(
       (q) => q && !q.job && q.norm === norm && now - q.enqueuedAt <= COALESCE_MS,
     );
     if (twin) {
@@ -224,17 +228,22 @@ export class Supervisor {
   async cancel(askId: string, deviceId: string): Promise<boolean> {
     const match = (r: Requester) => r.askId === askId && r.deviceId === deviceId;
     for (const q of this.queue) {
-      if (q.requesters.some(match)) {
-        q.requesters = q.requesters.filter((r) => !match(r));
+      const r = q.requesters.find(match);
+      if (r) {
+        q.requesters = q.requesters.filter((x) => x !== r);
         if (!q.requesters.length) this.queue = this.queue.filter((x) => x !== q);
+        this.d.hooks.failed([r], "cancelled");
         this.d.hooks.stateChanged();
         return true;
       }
     }
-    const run = this.running;
-    if (run && !run.item.job && run.item.requesters.some(match)) {
-      run.item.requesters = run.item.requesters.filter((r) => !match(r));
-      if (!run.item.requesters.length) {
+    const item = this.active;
+    const r = item && !item.job ? item.requesters.find(match) : undefined;
+    if (item && r) {
+      item.requesters = item.requesters.filter((x) => x !== r);
+      this.d.hooks.failed([r], "cancelled");
+      const run = this.running;
+      if (!item.requesters.length && run && run.item === item) {
         run.cancelled = true;
         await run.session.interrupt().catch(() => {});
       }
@@ -245,7 +254,7 @@ export class Supervisor {
 
   /** A device went away: cancel everything it was waiting for (§6.8). */
   async cancelDevice(deviceId: string): Promise<void> {
-    const ids = [...(this.running ? [this.running.item] : []), ...this.queue].flatMap((q) => q.requesters.filter((r) => r.deviceId === deviceId).map((r) => r.askId));
+    const ids = [...(this.active ? [this.active] : []), ...this.queue].flatMap((q) => q.requesters.filter((r) => r.deviceId === deviceId).map((r) => r.askId));
     for (const id of ids) await this.cancel(id, deviceId);
   }
 
@@ -317,10 +326,11 @@ export class Supervisor {
     this.queue.sort((a, b) => a.priority - b.priority || a.seq - b.seq);
   }
 
+  /** 1 = running now or next; 2 = one run ahead of it; and so on. */
   private positionOf(item: QueueItem): { position: number; etaMs: number } {
-    if (this.running?.item === item) return { position: 0, etaMs: this.avgMs };
+    if (this.active === item) return { position: 1, etaMs: this.avgMs };
     const idx = this.queue.indexOf(item);
-    const position = idx + 1 + (this.running ? 1 : 0);
+    const position = idx + 1 + (this.active ? 1 : 0);
     return { position, etaMs: position * this.avgMs };
   }
 
@@ -338,8 +348,14 @@ export class Supervisor {
           continue;
         }
         if (!item.job && !item.requesters.length) continue;
-        if (!item.job && this.d.syncIdle) await withTimeout(this.d.syncIdle(), 20_000);
-        await this.execute(item);
+        this.active = item;
+        try {
+          if (!item.job && this.d.syncIdle) await withTimeout(this.d.syncIdle(), 20_000);
+          if (!item.job && !item.requesters.length) continue; // cancelled while waiting for sync
+          await this.execute(item);
+        } finally {
+          this.active = null;
+        }
       }
     } finally {
       this.pumping = false;
@@ -373,6 +389,7 @@ export class Supervisor {
     if (!item.job) await this.d.log.append({ ts: now, kind: "ask", device: item.requesters[0]?.from, text: item.req!.text, askId: item.req!.id });
 
     this.d.turns.current = turn;
+    this.d.gate.ready = this.verified.has(session);
     const result = await new Promise<Extract<AgentEvent, { type: "result" }> | null>((resolve) => {
       let timer: unknown = null;
       let settled = false;
@@ -408,6 +425,7 @@ export class Supervisor {
     const run = this.running!;
     this.running = null;
     this.d.turns.current = null;
+    this.d.gate.ready = false;
     if (!isMain) session.close();
     await this.finish(run, result);
     if (isMain) await this.maybeRotate();
@@ -511,14 +529,18 @@ export class Supervisor {
         case "init":
           try {
             assertToolset(ev.tools, this.d.gate.allowed, this.required);
+            this.verified.add(session);
+            if (run) this.d.gate.ready = true;
             if (isMain && this.main?.session === session) this.main.asserted = true;
           } catch (err) {
+            this.d.gate.ready = false;
+            this.verified.delete(session);
             this.fatal = (err as Error).message;
-            await this.d.log.append({ ts: this.d.clock.now(), kind: "error", code: "toolset", text: this.fatal });
             if (run) run.failure = { code: "agent_error", detail: { message: this.fatal } };
             if (isMain) this.closeMain();
             else session.close();
             run?.done(null);
+            await this.d.log.append({ ts: this.d.clock.now(), kind: "error", code: "toolset", text: this.fatal });
             this.d.hooks.stateChanged();
             return;
           }
@@ -653,7 +675,12 @@ export class Supervisor {
   }
 
   private async ensureMain(): Promise<AgentSession> {
-    if (this.main) return this.main.session;
+    if (this.main) {
+      const why = this.needsRotation(this.d.clock.now());
+      if (!why || why === "first") return this.main.session;
+      this.closeMain();
+      await this.endEpoch(why);
+    }
     this.starting = true;
     this.d.hooks.stateChanged();
     try {

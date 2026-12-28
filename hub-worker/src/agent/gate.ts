@@ -25,6 +25,11 @@ export class ToolGateImpl implements ToolGate {
   readonly allowed: ReadonlySet<string>;
   /** Every decision, for the injection tests and the log (name + allow only). */
   readonly decisions: Array<{ tool: string; allow: boolean; reason?: string }> = [];
+  /**
+   * False until the session running the current turn passed the startup tool assertion. While
+   * false, every tool call is denied, so nothing runs on an unverified session.
+   */
+  ready = false;
 
   constructor(private turns: TurnRef, ledgerToolNames: string[], private limits: GateLimits) {
     this.allowed = new Set<string>([...BUILTIN_ALLOWED, ...ledgerToolNames.map(mcpName)]);
@@ -39,6 +44,7 @@ export class ToolGateImpl implements ToolGate {
   private decide(toolName: string, input: unknown): GateDecision {
     const turn = this.turns.current;
     if (!turn) return { allow: false, reason: "no turn in progress" };
+    if (!this.ready) return { allow: false, reason: "assistant tool list not verified yet" };
     if (!this.allowed.has(toolName)) return { allow: false, reason: `tool ${toolName} is not available to this assistant` };
     turn.toolRounds++;
     if (turn.toolRounds > this.limits.maxToolRounds) return { allow: false, reason: "step limit for this question reached; call respond now" };

@@ -1,7 +1,8 @@
 /**
  * EncryptedFileStore: the Agent SDK SessionStore adapter (hub-architecture.md §6.2).
  * One file per transcript, one AES-GCM sealed line per entry, deduplicated by entry.uuid.
- * Layout: <root>/<b64url(projectKey)>/<b64url(sessionId)>[.<b64url(subpath)>].jsonl.enc
+ * Layout: <root>/<b64url(projectKey)>/<b64url(sessionId)>[~<b64url(subpath)>].jsonl.enc
+ * ("~" is outside the base64url alphabet, so main and subagent files never collide).
  * Structurally compatible with the SDK's `SessionStore` type (checked in sdkRuntime.ts).
  */
 import { readFile, readdir, rm, stat } from "node:fs/promises";
@@ -25,6 +26,7 @@ export interface StoreEntry {
 const enc = (s: string) => Buffer.from(s, "utf8").toString("base64url");
 const dec = (s: string) => Buffer.from(s, "base64url").toString("utf8");
 const SUFFIX = ".jsonl.enc";
+const SUB = "~";
 
 export class EncryptedFileStore {
   private uuids = new Map<string, Set<string>>();
@@ -38,7 +40,7 @@ export class EncryptedFileStore {
 
   private file(k: StoreKey): string {
     if (k.subpath === "") throw new Error("empty subpath is invalid");
-    const name = enc(k.sessionId) + (k.subpath ? "." + enc(k.subpath) : "") + SUFFIX;
+    const name = enc(k.sessionId) + (k.subpath ? SUB + enc(k.subpath) : "") + SUFFIX;
     return join(this.dir(k.projectKey), name);
   }
 
@@ -111,7 +113,7 @@ export class EncryptedFileStore {
     for (const n of names) {
       if (!n.endsWith(SUFFIX)) continue;
       const base = n.slice(0, -SUFFIX.length);
-      if (base.includes(".")) continue; // subagent file
+      if (base.includes(SUB)) continue; // subagent file
       const s = await stat(join(this.dir(projectKey), n));
       out.push({ sessionId: dec(base), mtime: Math.floor(s.mtimeMs) });
     }
@@ -125,7 +127,7 @@ export class EncryptedFileStore {
     } catch {
       return [];
     }
-    const prefix = enc(key.sessionId) + ".";
+    const prefix = enc(key.sessionId) + SUB;
     return names.filter((n) => n.startsWith(prefix) && n.endsWith(SUFFIX)).map((n) => dec(n.slice(prefix.length, -SUFFIX.length)));
   }
 
