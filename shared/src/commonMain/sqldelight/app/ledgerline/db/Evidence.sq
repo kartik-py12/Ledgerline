@@ -1,0 +1,42 @@
+-- Raw sightings of money movement. Append-only; the ledger is always rebuildable from this table.
+CREATE TABLE IF NOT EXISTS evidence (
+  id TEXT NOT NULL PRIMARY KEY,
+  source TEXT NOT NULL,
+  source_ref TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'INR',
+  account_hint TEXT,
+  counterparty_raw TEXT,
+  vpa TEXT,
+  utr TEXT,
+  occurred_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  app TEXT,
+  raw_excerpt TEXT,
+  parser_version TEXT NOT NULL,
+  UNIQUE (source, source_ref)
+);
+
+CREATE INDEX IF NOT EXISTS evidence_occurred ON evidence(occurred_at);
+CREATE INDEX IF NOT EXISTS evidence_utr ON evidence(utr);
+
+insertEvidence:
+INSERT OR IGNORE INTO evidence(id, source, source_ref, direction, amount_paise, currency, account_hint, counterparty_raw, vpa, utr, occurred_at, seen_at, status, app, raw_excerpt, parser_version)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+allEvidence:
+SELECT * FROM evidence ORDER BY occurred_at, source, source_ref, id;
+
+evidenceById:
+SELECT * FROM evidence WHERE id = ?;
+
+evidenceByKey:
+SELECT * FROM evidence WHERE source = ? AND source_ref = ?;
+
+deleteEvidence:
+DELETE FROM evidence WHERE id = ?;
+
+countEvidence:
+SELECT count(*) FROM evidence;

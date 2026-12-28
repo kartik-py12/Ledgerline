@@ -1,0 +1,48 @@
+-- Derived ledger rows (one per real payment). Written from Ledger.drainChanges(); rebuildable from evidence.
+CREATE TABLE IF NOT EXISTS txn (
+  id TEXT NOT NULL PRIMARY KEY,
+  direction TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL,
+  account_id TEXT,
+  counterparty TEXT,
+  vpa TEXT,
+  category_id TEXT,
+  occurred_at INTEGER NOT NULL,
+  utr TEXT,
+  status TEXT NOT NULL,
+  confidence REAL NOT NULL,
+  evidence_ids TEXT NOT NULL,        -- JSON array of evidence ids
+  needs_review INTEGER NOT NULL,
+  split_id TEXT,
+  goal_id TEXT,
+  note TEXT,
+  user_edited_fields TEXT NOT NULL   -- JSON array of field names
+);
+
+CREATE INDEX IF NOT EXISTS txn_occurred ON txn(occurred_at);
+CREATE INDEX IF NOT EXISTS txn_review ON txn(needs_review);
+
+upsertTxn:
+INSERT OR REPLACE INTO txn(id, direction, amount_paise, account_id, counterparty, vpa, category_id, occurred_at, utr, status, confidence, evidence_ids, needs_review, split_id, goal_id, note, user_edited_fields)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteTxn:
+DELETE FROM txn WHERE id = ?;
+
+deleteAllTxns:
+DELETE FROM txn;
+
+allTxns:
+SELECT * FROM txn ORDER BY occurred_at DESC, id;
+
+txnById:
+SELECT * FROM txn WHERE id = ?;
+
+txnsBetween:
+SELECT * FROM txn WHERE occurred_at >= ? AND occurred_at < ? ORDER BY occurred_at DESC, id;
+
+txnsNeedingReview:
+SELECT * FROM txn WHERE needs_review = 1 ORDER BY occurred_at DESC, id;
+
+recentTxns:
+SELECT * FROM txn ORDER BY occurred_at DESC, id LIMIT ?;

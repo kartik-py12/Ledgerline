@@ -88,6 +88,9 @@ class Ledger(
 
     fun evidenceOf(txnId: String): List<Evidence> = clusters[txnId]?.members?.toList() ?: emptyList()
 
+    /** The copy of the evidence with this (source, sourceRef) that the ledger keeps (earliest seen). */
+    fun canonicalEvidence(source: Source, sourceRef: String): Evidence? = evidenceByKey[source.name + "\u0000" + sourceRef]
+
     fun edits(): List<TxnEdit> = allEdits.toList()
 
     fun separatedEvidence(): Set<String> = separated.toSet()
