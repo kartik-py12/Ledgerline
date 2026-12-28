@@ -141,6 +141,15 @@ export class EncryptedFileStore {
     }
   }
 
+  /** Project keys that have transcripts (the SDK derives them from the session cwd). */
+  async projects(): Promise<string[]> {
+    try {
+      return (await readdir(this.root, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => dec(d.name));
+    } catch {
+      return [];
+    }
+  }
+
   /** Retention: deletes sessions of `projectKey` not modified since `olderThan`, except `keep`. */
   async sweep(projectKey: string, olderThan: number, keep: Set<string>): Promise<number> {
     let n = 0;
