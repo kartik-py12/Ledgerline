@@ -301,6 +301,16 @@ export class GroupsService {
         throw conflict('balance_not_settled', 'settle this member\'s balance before removing them', { netPaise: net });
       }
       await trx.updateTable('groupMembers').set({ leftAt: new Date() }).where('id', '=', memberId).execute();
+      if (target.userId) {
+        // Their group links stop working with them (review A1).
+        await trx
+          .updateTable('invites')
+          .set({ revokedAt: new Date() })
+          .where('groupId', '=', groupId)
+          .where('createdBy', '=', target.userId)
+          .where('revokedAt', 'is', null)
+          .execute();
+      }
       await this.touch(trx, groupId);
       await this.activity.record(trx, {
         groupId,

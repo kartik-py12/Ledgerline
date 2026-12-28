@@ -9,6 +9,7 @@ import { ActivityService } from '../activity/activity.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireMember } from '../groups/group-access';
 import { GroupsService } from '../groups/groups.service';
+import { assertLeftMembersUntouched, expenseEffect } from '../groups/left-members';
 import { computeSplit, PayerInput, SplitError, SplitShare, SplitType, validatePayers } from '../domain/split';
 import { formatRupees } from '../domain/upi';
 import {
@@ -345,6 +346,7 @@ export class ExpensesService {
       };
       const referenced = new Set([...before.payers.map((p) => p.memberId), ...before.shares.map((s) => s.memberId)]);
       const shares = await this.planShares(trx, groupId, plan, referenced);
+      await assertLeftMembersUntouched(trx, groupId, expenseEffect(before), expenseEffect({ payers: plan.payers, shares }));
       description = dto.description?.trim() ?? row.description;
       await trx
         .updateTable('expenses')
@@ -404,6 +406,7 @@ export class ExpensesService {
         throw versionConflict('expense', row.version, await this.viewOf(trx, expenseId));
       }
       const before = await this.viewOf(trx, expenseId);
+      await assertLeftMembersUntouched(trx, groupId, expenseEffect(before), new Map());
       await trx
         .updateTable('expenses')
         .set({ deletedAt: new Date(), deletedBy: userId, version: row.version + 1, updatedAt: new Date(), updatedBy: userId })
@@ -442,6 +445,7 @@ export class ExpensesService {
         .executeTakeFirst();
       if (!row) throw notFound('expense');
       if (!row.deletedAt) return;
+      await assertLeftMembersUntouched(trx, groupId, new Map(), expenseEffect(await this.viewOf(trx, expenseId)));
       await trx
         .updateTable('expenses')
         .set({ deletedAt: null, deletedBy: null, version: row.version + 1, updatedAt: new Date(), updatedBy: userId })

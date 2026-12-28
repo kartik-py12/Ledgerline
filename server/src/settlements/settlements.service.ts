@@ -10,6 +10,7 @@ import { ActivityService } from '../activity/activity.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireMember } from '../groups/group-access';
 import { GroupsService } from '../groups/groups.service';
+import { assertLeftMembersUntouched, settlementEffect } from '../groups/left-members';
 import { loadGroupLedger, netBalances, pairwise, simplified } from '../groups/ledger';
 import { buildUpiLink, formatRupees } from '../domain/upi';
 import {
@@ -177,6 +178,12 @@ export class SettlementsService {
       const row = await this.lockLive(trx, groupId, id);
       const before = SettlementsService.toView(row);
       if (row.version !== dto.version) throw versionConflict('settlement', row.version, before);
+      await assertLeftMembersUntouched(
+        trx,
+        groupId,
+        settlementEffect(before),
+        settlementEffect({ ...before, amountPaise: dto.amountPaise ?? before.amountPaise }),
+      );
       const after = await trx
         .updateTable('settlements')
         .set({
@@ -218,6 +225,7 @@ export class SettlementsService {
       if (row.deletedAt) return;
       const before = SettlementsService.toView(row);
       if (version !== undefined && version !== row.version) throw versionConflict('settlement', row.version, before);
+      await assertLeftMembersUntouched(trx, groupId, settlementEffect(before), new Map());
       await trx
         .updateTable('settlements')
         .set({ deletedAt: new Date(), deletedBy: userId, version: row.version + 1, updatedAt: new Date() })
