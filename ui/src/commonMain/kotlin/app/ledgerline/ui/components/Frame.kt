@@ -68,6 +68,8 @@ fun AppFrame(
     content: @Composable () -> Unit,
 ) {
     val c = Ledger.colors
+    val host = androidx.compose.runtime.remember { OverlayHost() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalOverlayHost provides host) {
     Box(Modifier.fillMaxSize().background(c.paper)) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(Insets.status))
@@ -83,7 +85,9 @@ fun AppFrame(
             enter = if (Ledger.motion.reduced) fadeIn() else fadeIn() + slideInVertically { it / 3 },
             exit = fadeOut(),
         ) { Toast(toast ?: "", action = toastAction, onAction = onToastAction) }
+        host.content?.invoke(this)
         overlay()
+    }
     }
 }
 

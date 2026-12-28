@@ -132,7 +132,7 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
 fun CaptureScreen(state: CaptureUiState, actions: CaptureActions) {
     val c = Ledger.colors
     val t = Ledger.type
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
         Header("Capture", onBack = actions::back)
         if (state !is CaptureUiState.Content) return@Column
         Spacer(Modifier.height(22.dp))

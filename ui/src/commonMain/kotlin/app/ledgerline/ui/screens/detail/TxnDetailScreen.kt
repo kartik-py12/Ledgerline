@@ -70,7 +70,7 @@ private fun DetailContent(s: TxnDetailUiState.Content, actions: TxnDetailActions
     val t = Ledger.type
     val r = s.row
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(actions::back)
                 Spacer(Modifier.weight(1f))
@@ -164,7 +164,7 @@ private fun BoxScope.DetailSheets(s: TxnDetailUiState.Content, actions: TxnDetai
     when (s.sheet) {
         DetailSheet.None -> {}
         DetailSheet.Category -> Sheet(close, title = "Category", heightFraction = 0.78f) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Column(Modifier.weight(1f).verticalScroll(app.ledgerline.ui.components.screenScroll())) {
                 s.categories.forEach { cat ->
                     Row(Modifier.fillMaxWidth().clickable { actions.pickCategory(cat.id) }.heightIn(min = 52.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(10.dp).background(if (cat.selected) c.lime else c.rule2))

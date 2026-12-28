@@ -48,7 +48,7 @@ import app.ledgerline.ui.theme.Space
 @Composable
 fun InsightsScreen(state: InsightsUiState, actions: InsightsActions) {
     val t = Ledger.type
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
         Header("Insights") { (state as? InsightsUiState.Content)?.macChip?.let { StatusChip(it.text, it.dot, pulse = it.pulse) } }
         when (state) {
             InsightsUiState.Loading -> {

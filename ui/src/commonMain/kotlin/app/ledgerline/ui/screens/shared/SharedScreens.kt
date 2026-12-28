@@ -48,7 +48,7 @@ import app.ledgerline.ui.theme.Space
 fun SharedScreen(state: SharedUiState, actions: SharedActions) {
     val c = Ledger.colors
     val t = Ledger.type
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
         Header("Shared") { TextAction("+ Group", actions::newGroup) }
         when (state) {
             SharedUiState.Loading -> { Spacer(Modifier.height(30.dp)); Rule(); repeat(3) { EmptyLine(height = 72.dp) } }
@@ -92,7 +92,7 @@ fun GroupScreen(state: GroupUiState, actions: GroupActions) {
     val c = Ledger.colors
     val t = Ledger.type
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
             when (state) {
                 GroupUiState.Loading -> Header("", onBack = actions::back)
                 is GroupUiState.NotFound -> { Header("Group", onBack = actions::back); EmptyState("This group is gone", "It may have been deleted on another device.") }
@@ -105,7 +105,7 @@ fun GroupScreen(state: GroupUiState, actions: GroupActions) {
                             Stamp(if (m.isMe) "K" else initials(m.name), person = true)
                             Spacer(Modifier.width(12.dp))
                             Text(m.name, style = t.subtitle, modifier = Modifier.weight(1f))
-                            Text(m.text, style = if (m.isMe) t.num.copy(color = if (m.netPaise >= 0) c.credit else c.ink) else t.label.copy(color = if (m.netPaise == 0L) c.ink2 else c.ink))
+                            Text(m.text, style = if (m.isMe && m.netPaise >= 0) t.num.copy(color = c.credit) else if (m.isMe) t.label.copy(color = c.ink) else t.label.copy(color = if (m.netPaise == 0L) c.ink2 else c.ink))
                         }
                         Rule()
                     }

@@ -51,7 +51,7 @@ val Lane.label: String get() = when (this) { Lane.BUY_NOW -> "Buy now"; Lane.PLA
 @Composable
 fun GoalsScreen(state: GoalsUiState, actions: GoalsActions) {
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
             Header("Goals") { TextAction("+ Add", actions::openAdd) }
             when (state) {
                 GoalsUiState.Loading -> { Spacer(Modifier.height(16.dp)); Rule(); repeat(6) { EmptyLine(height = 80.dp) } }

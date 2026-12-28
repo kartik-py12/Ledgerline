@@ -111,7 +111,7 @@ private fun TodayContent(s: TodayUiState.Content, actions: TodayActions) {
     val t = Ledger.type
     if (s.arrival != null) LaunchedEffect(s.arrival) { kotlinx.coroutines.delay(6_000); actions.dismissArrival() }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
             HeaderBlock(s.header, actions)
             Spacer(Modifier.height(if (s.header.paused != null || s.header.degradedSource != null) 20.dp else 30.dp))
             // Hero
@@ -303,7 +303,7 @@ private fun TodayLoading() {
 @Composable
 private fun TodayEmpty(s: TodayUiState.Empty, actions: TodayActions) {
     val t = Ledger.type
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
         HeaderBlock(s.header, actions)
         Spacer(Modifier.height(40.dp))
         Column(Modifier.padding(horizontal = Space.margin)) {

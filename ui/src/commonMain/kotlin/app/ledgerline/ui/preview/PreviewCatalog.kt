@@ -108,7 +108,16 @@ internal fun chaiAt(minuteAfterNow: Int, rupees: Long, name: String = "Chai Poin
 }
 
 object PreviewCatalog {
-    val screens: List<PreviewScreen> by lazy { today() + timeline() + detail() + insights() + goals() + accounts() + shared() + capture() + ask() + settings() + onboarding() }
+    val screens: List<PreviewScreen> by lazy { withLower(today() + timeline() + detail() + insights() + goals() + accounts() + shared() + capture() + ask() + settings() + onboarding()) }
+
+    /** Screens whose lower half matters get a second shot scrolled to the end ("-lower"). */
+    private val lowerOf = setOf("today-content", "detail-content", "detail-split", "insights-month", "goals-content", "goals-afford-answer", "accounts-content", "group-flat", "capture-on", "settings-content")
+
+    private fun withLower(list: List<PreviewScreen>): List<PreviewScreen> = list.flatMap { p ->
+        if (p.id !in lowerOf) listOf(p) else listOf(p, p.copy(id = p.id + "-lower", caption = p.caption + " (scrolled)") {
+            androidx.compose.runtime.CompositionLocalProvider(app.ledgerline.ui.components.LocalInitialScroll provides 100_000) { p.content() }
+        })
+    }
 
     private fun todayEntry(id: String, toast: String? = null, state: () -> TodayUiState) =
         PreviewScreen(id) { val s = state(); Phone(Tab.Today, toast = toast ?: (s as? TodayUiState.Content)?.toast) { TodayScreen(s, NoTodayActions) } }

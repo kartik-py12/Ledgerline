@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -522,9 +523,31 @@ fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, actio
     }
 }
 
-/** Bottom sheet (design.md 2.11) inside the screen's Box: white sheet, r3 top, scrim 32% ink. */
+/**
+ * Where sheets draw: [AppFrame] provides one so a sheet's scrim covers the status bar and the tab bar
+ * too. Without a host (a bare screen in a test) the sheet draws in place.
+ */
+class OverlayHost {
+    var content: (@Composable BoxScope.() -> Unit)? by androidx.compose.runtime.mutableStateOf(null)
+}
+
+val LocalOverlayHost = androidx.compose.runtime.staticCompositionLocalOf<OverlayHost?> { null }
+
+/** Bottom sheet (design.md 2.11): white sheet, r3 top corners, 32% ink scrim, 1dp rule top edge. */
 @Composable
 fun BoxScope.Sheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, title: String? = null, heightFraction: Float? = null, content: @Composable ColumnScope.() -> Unit) {
+    val host = LocalOverlayHost.current
+    val body: @Composable BoxScope.() -> Unit = { SheetBody(onDismiss, modifier, title, heightFraction, content) }
+    if (host == null) { body(); return }
+    val latest = androidx.compose.runtime.rememberUpdatedState(body)
+    androidx.compose.runtime.DisposableEffect(host) {
+        host.content = { latest.value(this) }
+        onDispose { host.content = null }
+    }
+}
+
+@Composable
+private fun BoxScope.SheetBody(onDismiss: () -> Unit, modifier: Modifier, title: String?, heightFraction: Float?, content: @Composable ColumnScope.() -> Unit) {
     val c = Ledger.colors
     Box(Modifier.matchParentSize().background(c.ink.copy(alpha = 0.32f)).clickable(onClick = onDismiss))
     Column(
@@ -533,7 +556,7 @@ fun BoxScope.Sheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, title: 
             .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(c.sheet)
             .drawBehind { drawLine(c.rule, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
             .clickable(enabled = false) {}
-            .padding(bottom = 16.dp),
+            .padding(bottom = 32.dp),
     ) {
         Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(c.rule2))
@@ -577,3 +600,9 @@ private fun Modifier.androidxShadow(): Modifier = this.then(
         }
     },
 )
+
+/** Initial vertical scroll for screen previews (0 on the phone); lets the renderer show lower parts. */
+val LocalInitialScroll = androidx.compose.runtime.compositionLocalOf { 0 }
+
+@Composable
+fun screenScroll(): androidx.compose.foundation.ScrollState = androidx.compose.foundation.rememberScrollState(LocalInitialScroll.current)

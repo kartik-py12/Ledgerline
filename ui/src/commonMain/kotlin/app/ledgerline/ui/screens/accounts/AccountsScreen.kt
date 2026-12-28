@@ -118,7 +118,7 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
 fun AccountsScreen(state: AccountsUiState, actions: AccountsActions) {
     val c = Ledger.colors
     val t = Ledger.type
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
         Header("Accounts", onBack = actions::back)
         when (state) {
             AccountsUiState.Loading -> { Spacer(Modifier.height(30.dp)); Rule(); repeat(4) { EmptyLine(height = 76.dp) } }

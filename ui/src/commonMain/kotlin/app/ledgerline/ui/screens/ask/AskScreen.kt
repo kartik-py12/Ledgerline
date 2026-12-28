@@ -83,7 +83,7 @@ fun AskContent(state: AskUiState, actions: AskActions) {
             Text("Ask", style = t.title, modifier = Modifier.weight(1f))
             state.chip?.let { StatusChip(it.text, it.dot, pulse = it.pulse) }
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Bottom) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(app.ledgerline.ui.components.screenScroll()), verticalArrangement = Arrangement.Bottom) {
             if (state.messages.isEmpty() && state.phase is AskPhase.Idle && state.block == null) {
                 Spacer(Modifier.height(28.dp))
                 Text("Ask about your money, out loud or typed. Your Mac works out the answer from your ledger and says it back.", style = t.body.copy(color = c.ink2), modifier = Modifier.padding(horizontal = Space.margin))
@@ -142,9 +142,9 @@ private fun MessageView(m: AskMessage, index: Int, state: AskUiState, actions: A
                     PlayButton(state.speaking && index == state.messages.lastIndex, { if (state.speaking) actions.stopSpeaking() else actions.play(a) })
                     Spacer(Modifier.width(10.dp))
                     TextAction(if (m.spokenOpen) "Hide spoken" else "Spoken", { actions.toggleSpoken(index) }, color = c.ink2)
-                    Spacer(Modifier.weight(1f))
-                    Text("as of ${Fmt.time(a.asOf)} · ${if (a.fromMac) "from your Mac" else "on this phone"}", style = t.numS.copy(fontSize = t.numS.fontSize * 0.9f))
                 }
+                Spacer(Modifier.height(6.dp))
+                Text("as of ${Fmt.time(a.asOf)} · ${if (a.fromMac) "from your Mac" else "on this phone"}", style = t.numS.copy(fontSize = t.numS.fontSize * 0.9f))
                 if (m.spokenOpen) Text("“${a.speech}”", style = t.body.copy(color = c.ink2), modifier = Modifier.padding(top = 4.dp))
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

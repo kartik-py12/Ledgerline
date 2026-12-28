@@ -1,0 +1,188 @@
+package app.ledgerline.ui
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import app.ledgerline.ui.components.AppFrame
+import app.ledgerline.ui.components.Tab
+import app.ledgerline.ui.data.InsightCard
+import app.ledgerline.ui.data.LedgerRepository
+import app.ledgerline.ui.data.Permission
+import app.ledgerline.ui.data.UpiRequest
+import app.ledgerline.ui.nav.Navigator
+import app.ledgerline.ui.nav.Route
+import app.ledgerline.ui.screens.accounts.AccountsActions
+import app.ledgerline.ui.screens.accounts.AccountsPresenter
+import app.ledgerline.ui.screens.accounts.AccountsScreen
+import app.ledgerline.ui.screens.ask.AskPresenter
+import app.ledgerline.ui.screens.ask.AskSheet
+import app.ledgerline.ui.screens.capture.CapturePresenter
+import app.ledgerline.ui.screens.capture.CaptureScreen
+import app.ledgerline.ui.screens.detail.TxnDetailPresenter
+import app.ledgerline.ui.screens.detail.TxnDetailScreen
+import app.ledgerline.ui.screens.goals.GoalsPresenter
+import app.ledgerline.ui.screens.goals.GoalsScreen
+import app.ledgerline.ui.screens.insights.InsightsPresenter
+import app.ledgerline.ui.screens.insights.InsightsScreen
+import app.ledgerline.ui.screens.onboarding.OnboardingPresenter
+import app.ledgerline.ui.screens.onboarding.OnboardingScreen
+import app.ledgerline.ui.screens.onboarding.OnboardingStep
+import app.ledgerline.ui.screens.settings.SettingsPresenter
+import app.ledgerline.ui.screens.settings.SettingsScreen
+import app.ledgerline.ui.screens.shared.GroupPresenter
+import app.ledgerline.ui.screens.shared.GroupScreen
+import app.ledgerline.ui.screens.shared.SharedPresenter
+import app.ledgerline.ui.screens.shared.SharedScreen
+import app.ledgerline.ui.screens.timeline.TimelinePresenter
+import app.ledgerline.ui.screens.timeline.TimelineScreen
+import app.ledgerline.ui.screens.timeline.TimelineUiState
+import app.ledgerline.ui.screens.today.TodayPresenter
+import app.ledgerline.ui.screens.today.TodayScreen
+import app.ledgerline.ui.screens.today.TodayUiState
+import app.ledgerline.ui.state.Chips
+import app.ledgerline.ui.theme.LedgerMotion
+import app.ledgerline.ui.theme.LedgerTheme
+
+/**
+ * What only the platform can do. The Android app implements it (Intent.ACTION_VIEW on the upi:// link
+ * via a chooser, the share sheet, ClipboardManager, Settings intents, StatusBarManager.requestAddTileService,
+ * TextToSpeech); previews and tests use [NoPlatform].
+ */
+interface Platform {
+    /** Hands the payment to a UPI app; true when one accepted it. Ledgerline never moves money. */
+    fun openUpi(request: UpiRequest): Boolean = false
+    fun share(text: String) {}
+    fun copy(text: String) {}
+    fun openSettings(permission: Permission) {}
+    fun requestAddTile() {}
+    fun speak(text: String) {}
+    fun exit() {}
+}
+
+object NoPlatform : Platform
+
+/**
+ * The whole phone app: theme, bottom bar + stack navigation, one presenter per screen, the Ask sheet.
+ * [reducedMotion] comes from the system animator scale on Android.
+ */
+@Composable
+fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reducedMotion: Boolean = false, navigator: Navigator = remember { Navigator() }) {
+    val scope = rememberCoroutineScope()
+    val stack by navigator.stack.collectAsState()
+    var askOpen by remember { mutableStateOf(false) }
+    val settings = remember(repo.version.collectAsState().value) { repo.settings() }
+    val route = stack.last()
+
+    val today = remember { TodayPresenter(repo, scope).also { it.start() } }
+    val timeline = remember { TimelinePresenter(repo, scope).also { it.start() } }
+    val insights = remember { InsightsPresenter(repo, scope).also { it.start() } }
+    val goals = remember { GoalsPresenter(repo, scope).also { it.start() } }
+    val shared = remember { SharedPresenter(repo, scope).also { it.start() } }
+    val ask = remember { AskPresenter(repo, scope, platform::speak) }
+
+    LedgerTheme(LedgerMotion(reduced = reducedMotion || settings.reducedMotion)) {
+        val todayState by today.state.collectAsState()
+        val timelineState by timeline.state.collectAsState()
+        val askState by ask.state.collectAsState()
+        val badge = (timelineState as? TimelineUiState.Content)?.reviewCount?.let { it > 0 } ?: false
+        val tab = (route as? Route.Root)?.tab
+        val toast = when (tab) {
+            Tab.Today -> (todayState as? TodayUiState.Content)?.toast
+            Tab.Timeline -> (timelineState as? TimelineUiState.Content)?.toast
+            else -> null
+        }
+        if (toast != null) LaunchedEffect(toast) { kotlinx.coroutines.delay(4_000); today.clearToast(); timeline.clearToast() }
+        AppFrame(
+            tab = tab,
+            onTab = { navigator.switchTab(it) },
+            timelineBadge = badge,
+            askConnected = Chips.askDotConnected(repo.hub()),
+            onAsk = { ask.refresh(); askOpen = true },
+            toast = toast,
+            overlay = { if (askOpen) AskSheet(askState, object : app.ledgerline.ui.screens.ask.AskActions by ask { override fun close() { askOpen = false } }) },
+        ) {
+            Crossfade(route, animationSpec = tween(if (reducedMotion) 120 else 160), label = "route") { r ->
+                when (r) {
+                    is Route.Root -> when (r.tab) {
+                        Tab.Today -> TodayScreen(todayState, object : app.ledgerline.ui.screens.today.TodayActions by today {
+                            override fun openRow(txnId: String) = navigator.push(Route.Txn(txnId))
+                            override fun seeAll() = navigator.switchTab(Tab.Timeline)
+                            override fun openInsights() = navigator.switchTab(Tab.Insights)
+                            override fun openCapture() { today.openSheet(app.ledgerline.ui.screens.today.TodaySheet.None); navigator.push(Route.Capture) }
+                            override fun openAccounts() { today.openSheet(app.ledgerline.ui.screens.today.TodaySheet.None); navigator.push(Route.Accounts) }
+                            override fun openSettings() { today.openSheet(app.ledgerline.ui.screens.today.TodaySheet.None); navigator.push(Route.Settings) }
+                            override fun openMacSettings() { today.openSheet(app.ledgerline.ui.screens.today.TodaySheet.None); navigator.push(Route.Settings) }
+                            override fun fixPermissions() = platform.openSettings(Permission.NOTIFICATIONS)
+                            override fun addIncome() = navigator.push(Route.Onboarding)
+                        })
+                        Tab.Timeline -> TimelineScreen(timelineState, object : app.ledgerline.ui.screens.timeline.TimelineActions by timeline {
+                            override fun openRow(txnId: String) = navigator.push(Route.Txn(txnId))
+                            override fun checkCapture() = navigator.push(Route.Capture)
+                        })
+                        Tab.Insights -> InsightsScreen(insights.state.collectAsState().value, object : app.ledgerline.ui.screens.insights.InsightsActions by insights {
+                            override fun openCategory(id: String?) { timeline.categoryFilter = id; navigator.switchTab(Tab.Timeline) }
+                            override fun askAbout(card: InsightCard) { ask.editInput("Tell me more about: ${card.title}"); askOpen = true }
+                            override fun setUpMac() = navigator.push(Route.Settings)
+                        })
+                        Tab.Goals -> GoalsScreen(goals.state.collectAsState().value, goals)
+                        Tab.Shared -> SharedScreen(shared.state.collectAsState().value, object : app.ledgerline.ui.screens.shared.SharedActions by shared {
+                            override fun openGroup(id: String) = navigator.push(Route.Group(id))
+                        })
+                    }
+                    is Route.Txn -> {
+                        val p = remember(r.id) { TxnDetailPresenter(repo, scope, r.id).also { it.start() } }
+                        TxnDetailScreen(p.state.collectAsState().value, object : app.ledgerline.ui.screens.detail.TxnDetailActions by p {
+                            override fun back() { navigator.back() }
+                            override fun copy(text: String) = platform.copy(text)
+                        })
+                    }
+                    is Route.Group -> {
+                        val p = remember(r.id) { GroupPresenter(repo, scope, r.id, platform::openUpi, platform::share).also { it.start() } }
+                        GroupScreen(p.state.collectAsState().value, object : app.ledgerline.ui.screens.shared.GroupActions by p {
+                            override fun back() { navigator.back() }
+                        })
+                    }
+                    Route.Accounts -> {
+                        val p = remember { AccountsPresenter(repo, scope).also { it.start() } }
+                        AccountsScreen(p.state.collectAsState().value, object : AccountsActions by p { override fun back() { navigator.back() } })
+                    }
+                    Route.Capture -> {
+                        val p = remember { CapturePresenter(repo, scope).also { it.start() } }
+                        CaptureScreen(p.state.collectAsState().value, object : app.ledgerline.ui.screens.capture.CaptureActions by p {
+                            override fun back() { navigator.back() }
+                            override fun addTile() = platform.requestAddTile()
+                            override fun fixSource(name: String) = platform.openSettings(if (name.startsWith("Screen")) Permission.ACCESSIBILITY else Permission.NOTIFICATIONS)
+                        })
+                    }
+                    Route.Settings -> {
+                        val p = remember { SettingsPresenter(repo, scope).also { it.start() } }
+                        SettingsScreen(p.state.collectAsState().value, object : app.ledgerline.ui.screens.settings.SettingsActions by p {
+                            override fun back() { navigator.back() }
+                            override fun open(key: String) = when (key) {
+                                "capture", "quiet" -> navigator.push(Route.Capture)
+                                "permissions" -> navigator.push(Route.Onboarding)
+                                else -> p.open(key)
+                            }
+                        })
+                    }
+                    Route.Onboarding -> {
+                        val p = remember { OnboardingPresenter(OnboardingStep.Welcome, platform::openSettings) }
+                        val s = p.state.collectAsState().value
+                        OnboardingScreen(s, object : app.ledgerline.ui.screens.onboarding.OnboardingActions by p {
+                            override fun next() { if (s.step == OnboardingStep.Done) navigator.replaceAll(Route.Root(Tab.Today)) else p.next() }
+                            override fun skip() { navigator.replaceAll(Route.Root(Tab.Today)) }
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+

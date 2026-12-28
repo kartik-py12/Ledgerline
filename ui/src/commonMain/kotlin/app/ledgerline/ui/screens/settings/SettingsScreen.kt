@@ -123,7 +123,7 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
     val c = Ledger.colors
     val t = Ledger.type
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
             Header("Settings", onBack = actions::back)
             state.groups.forEach { g ->
                 Spacer(Modifier.height(26.dp))
