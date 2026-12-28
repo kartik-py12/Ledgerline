@@ -85,6 +85,8 @@ dependencyResolutionManagement {
 include(":shared")
 include(":ui")
 include(":desktopPreview")
+// Pure JVM: Ledgerline <-> Wristline hub client (always built; the Android app depends on it).
+include(":hubclient")
 
 // Local compile check for framework-only Android code (tools/android-check, docs/BUILD.md). Needs the
 // android.jar from scripts/make-local-sdk.sh; never used when real Android modules are ON.
