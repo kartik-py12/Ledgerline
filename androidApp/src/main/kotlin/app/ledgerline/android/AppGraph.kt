@@ -94,6 +94,8 @@ class AppGraph(
 
     val hub = LedgerlineHubClient(
         scope = scope,
+        // The watch gives up after this plus transit; the phone must fail (and cancel on the Mac) first.
+        askTimeoutMs = app.ledgerline.sync.WatchPaths.ASK_PHONE_DEADLINE_MS,
         credentials = PrefsHubCredentialStore(secure),
         replicaState = PrefsReplicaStateStore(secure),
         settings = { HubSettings(relayAllowed = settings.relayAllowed, aiOff = settings.macAiOff, onHomeNetwork = homeNetwork.onHome()) },

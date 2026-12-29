@@ -9,8 +9,8 @@ package app.ledgerline.sync
  * Null when nothing readable is left ("ravi.k@okicici"): the watch then shows the category. Never
  * rebuilds a UPI id from its pieces (no "Ravi K" from the local part).
  *
- * The phone's own new-payment notification uses `ReplicaMapper.merchantName` for the same job; both
- * strip the same identifiers.
+ * The phone's `Payees.scrub` (new-payment notification, watch Recent rows, Mac replica) delegates
+ * here, so every surface strips the same identifiers.
  */
 object PayeeScrub {
     const val MAX_CHARS: Int = 40

@@ -6,6 +6,7 @@ import app.ledgerline.core.Names
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.category.Categories
 import app.ledgerline.hub.replica.Minimiser
+import app.ledgerline.sync.PayeeScrub
 
 /**
  * The one payee minimiser for everything that leaves the ledger (review findings 16 and 17):
@@ -15,12 +16,13 @@ import app.ledgerline.hub.replica.Minimiser
  * person into a stable pseudonym ("Person 3fa2") in the replica's personLabel.
  */
 object Payees {
-    /** Display name with identifiers removed first (UPI ids, masked accounts, long digit runs, their labels); null when nothing readable is left. */
-    fun scrub(counterparty: String?): String? {
-        val scrubbed = counterparty?.let(Minimiser::redact)?.replace("[redacted]", " ")
-            ?.replace(LABELS, " ") ?: return null
-        return Names.display(scrubbed)?.let { Minimiser.line(it, 40) }
-    }
+    /**
+     * Display name with identifiers removed first: [PayeeScrub.payee], the watch contract's one scrub
+     * (UPI ids, masked accounts, long digit runs, their labels), then title case for the phone's
+     * surfaces. Null when nothing readable is left.
+     */
+    fun scrub(counterparty: String?): String? =
+        PayeeScrub.payee(counterparty)?.let(Names::display)?.let { Minimiser.line(it, PayeeScrub.MAX_CHARS) }
 
     /** What the Mac gets for a payee: a merchant name, or for a person only a pseudonym. */
     data class ForMac(val merchant: String?, val personLabel: String?)
@@ -51,8 +53,6 @@ object Payees {
         if (words.size !in 1..3 || words.any { w -> w.any { !it.isLetter() && it != '.' } }) return false
         return words.none { it.lowercase().trimEnd('.') in BUSINESS_WORDS }
     }
-
-    private val LABELS = Regex("\\b(a/c|a/c no\\.?|acct|account|ref|ref no\\.?|utr|rrn|txn id|upi ref)\\b", RegexOption.IGNORE_CASE)
 
     private val MERCHANT_VPA = listOf("paytmqr", "bharatpe", "merchant", "store", "shop", "razorpay", "payu", "biz", "billdesk", "cashfree")
 

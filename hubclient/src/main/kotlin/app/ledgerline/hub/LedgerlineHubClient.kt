@@ -95,7 +95,8 @@ class LedgerlineHubClient(
     private val untilLabel: (Long) -> String? = { null },
     private val lingerMs: Long = 120_000,
     private val connectTimeoutMs: Long = 12_000,
-    private val askTimeoutMs: Long = 180_000,
+    /** Must equal the watch contract's WatchPaths.ASK_PHONE_DEADLINE_MS (the app passes it; a test checks the default). */
+    private val askTimeoutMs: Long = DEFAULT_ASK_TIMEOUT_MS,
     private val syncReplyTimeoutMs: Long = 20_000,
     private val discoveryTimeoutMs: Long = 2_500,
     private val revokeSender: suspend (app.ledgerline.hub.protocol.PendingRevoke) -> RevokeResult = { Revoke.send(it) },
@@ -615,6 +616,8 @@ class LedgerlineHubClient(
     private fun newId(prefix: String) = prefix + UUID.randomUUID().toString().replace("-", "").take(12)
 
     companion object {
+        /** How long the phone waits for an answer before failed + timeout and a cancel on the Mac. */
+        const val DEFAULT_ASK_TIMEOUT_MS: Long = 180_000
         const val MAX_INSIGHTS = 50
     }
 }

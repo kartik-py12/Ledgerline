@@ -70,10 +70,21 @@ class CaptureModelTest {
 
     @Test fun aRevokedPairingSaysPairAgainNotAssistantStopped() {
         assertEquals(HubBridge.REVOKED_TEXT, HubBridge.failureText("revoked"))
-        assertEquals(app.ledgerline.sync.AskFailure.NOT_SET_UP, HubBridge.failure("revoked"))
+        assertEquals(app.ledgerline.sync.AskFailure.REVOKED, HubBridge.failure("revoked"))
         assertEquals(app.ledgerline.sync.AskFailure.AGENT_ERROR, HubBridge.failure("agent_error"))
     }
 
     private fun last(puts: List<Pair<String, ByteArray>>): TodayDto? =
         puts.lastOrNull { it.first == WatchPaths.TODAY }?.let { WatchCodec.decode(TodayDto.serializer(), it.second) }
+
+    @Test fun thePhonesAskTimeoutIsTheWatchContractsDeadline() {
+        assertEquals(app.ledgerline.sync.WatchPaths.ASK_PHONE_DEADLINE_MS, app.ledgerline.hub.LedgerlineHubClient.DEFAULT_ASK_TIMEOUT_MS)
+        assertEquals(180_000L, app.ledgerline.sync.WatchPaths.ASK_PHONE_DEADLINE_MS)
+    }
+
+    @Test fun phoneAndWatchScrubPayeesTheSameWay() {
+        for (raw in listOf("BEACH SHACK chai.wala@okaxis", "Rent A/c XX1234 Ref 612345678901", "ravi.k@okicici", "UTR 612345678901", "SBI Card")) {
+            assertEquals(raw, app.ledgerline.sync.PayeeScrub.payee(raw)?.let(app.ledgerline.core.Names::display), Payees.scrub(raw))
+        }
+    }
 }
