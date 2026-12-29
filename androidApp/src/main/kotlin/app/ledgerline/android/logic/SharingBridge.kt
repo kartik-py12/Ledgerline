@@ -1,5 +1,6 @@
 package app.ledgerline.android.logic
 
+import app.ledgerline.net.GroupSyncCache
 import app.ledgerline.core.split.SplitIds
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.split.Expense
@@ -105,6 +106,8 @@ class SharingBridge(
     @Volatile var groups: List<GroupData> = emptyList()
         private set
     @Volatile private var views: Map<String, GroupView> = emptyMap()
+    /** Per group: what was synced and the changeSeq cursors, so a refresh reads only what changed. */
+    private val caches = java.util.concurrent.ConcurrentHashMap<String, GroupSyncCache>()
 
     val enabled: Boolean get() = client != null && outbox != null
 
@@ -115,7 +118,8 @@ class SharingBridge(
         try {
             val vs = c.groups().map { c.group(it.id) }
             groups = vs.map { v ->
-                val g = SharingMapper.group(v, c.expenses(v.id), c.settlements(v.id), days)
+                val cache = c.sync(v.id, caches[v.id] ?: GroupSyncCache()).also { caches[v.id] = it }
+                val g = SharingMapper.group(v, cache.expenses.values.toList(), cache.settlements.values.toList(), days)
                 g.copy(vpas = payeeVpas(c, v, g))
             }
             views = vs.associateBy { it.id }

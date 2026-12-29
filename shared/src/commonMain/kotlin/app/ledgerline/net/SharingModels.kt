@@ -177,6 +177,8 @@ data class ExpenseView(
     val createdAt: String = "",
     val updatedAt: String = "",
     val deletedAt: String? = null,
+    /** The group's change counter at this row's last change: the sync cursor (`changedAfter`). */
+    val changeSeq: Long = 0,
 )
 
 @Serializable data class CreateCommentRequest(val id: String, val body: String)
@@ -228,6 +230,8 @@ data class SettlementView(
     val createdAt: String = "",
     val updatedAt: String = "",
     val deletedAt: String? = null,
+    /** The group's change counter at this row's last change: the sync cursor (`changedAfter`). */
+    val changeSeq: Long = 0,
 )
 
 @Serializable data class CreateInviteRequest(val kind: String, val groupId: String? = null, val memberId: String? = null, val ttlHours: Int? = null, val maxUses: Int? = null)

@@ -74,6 +74,15 @@ class FakeSharingServer(ashaPaidFirst: Boolean = false) {
         {"id":"m_asha","displayName":"Asha Verma","position":1,"upiAvailable":true},
         {"id":"m_ravi","displayName":"Ravi Nair","position":2}]}"""
 
+    /** Requests that asked for changes after a cursor other than 0 (the phone's incremental syncs). */
+    val incremental = CopyOnWriteArrayList<String>()
+
+    private fun changed(rows: List<String>, after: String?): String {
+        val from = after?.toLong() ?: 0L
+        if (from > 0) incremental += after!!
+        return rows.withIndex().filter { it.index + 1 > from }.joinToString(",", "[", "]") { (i, r) -> r.trimEnd().removeSuffix("}") + ",\"changeSeq\":${i + 1}}" }
+    }
+
     val engine = MockEngine { req ->
         val path = req.url.encodedPath
         val body = (req.body as? TextContent)?.text ?: ""
@@ -81,8 +90,9 @@ class FakeSharingServer(ashaPaidFirst: Boolean = false) {
         when {
             req.method == HttpMethod.Get && path == "/groups" -> ok("""[{"id":"g1","name":"Flat","memberCount":3,"myMemberId":"m_me"}]""")
             req.method == HttpMethod.Get && path == "/groups/g1" -> ok(group)
-            req.method == HttpMethod.Get && path == "/groups/g1/expenses" -> ok("[" + expenses.joinToString(",") + "]")
-            req.method == HttpMethod.Get && path == "/groups/g1/settlements" -> ok("[" + settlements.joinToString(",") + "]")
+            // Rows carry changeSeq = their position + 1; changedAfter skips what the phone has seen.
+            req.method == HttpMethod.Get && path == "/groups/g1/expenses" -> ok(changed(expenses, req.url.parameters["changedAfter"]))
+            req.method == HttpMethod.Get && path == "/groups/g1/settlements" -> ok(changed(settlements, req.url.parameters["changedAfter"]))
             req.method == HttpMethod.Get && path == "/groups/g1/settle-up" -> {
                 val to = req.url.parameters["toMemberId"]
                 val amount = req.url.parameters["amountPaise"]?.toLong() ?: 0

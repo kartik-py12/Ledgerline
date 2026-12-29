@@ -210,6 +210,38 @@ class SharingClient(
     }
 
     suspend fun settlements(groupId: String): List<SettlementView> = get("/groups/${seg(groupId)}/settlements", ListSerializer(SettlementView.serializer()))
+
+    /** One page of settlement changes after [changedAfter] (oldest change first, deleted rows included). */
+    suspend fun settlementsChangedAfter(groupId: String, changedAfter: Long, limit: Int = SYNC_PAGE): List<SettlementView> =
+        get("/groups/${seg(groupId)}/settlements", ListSerializer(SettlementView.serializer())) {
+            parameter("changedAfter", changedAfter); parameter("limit", limit)
+        }
+
+    /** One page of expense changes after [changedAfter] (oldest change first, deleted rows included). */
+    suspend fun expensesChangedAfter(groupId: String, changedAfter: Long, limit: Int = SYNC_PAGE): List<ExpenseView> =
+        get("/groups/${seg(groupId)}/expenses", ListSerializer(ExpenseView.serializer())) {
+            parameter("changedAfter", changedAfter); parameter("limit", limit)
+        }
+
+    /**
+     * Brings [cache] up to date with the group's expenses and settlements: only the changes after its
+     * cursors (the largest changeSeq seen), page by page, so a group with hundreds of rows is read in
+     * full once and then only what changed. Deleted rows leave the cache.
+     */
+    suspend fun sync(groupId: String, cache: GroupSyncCache = GroupSyncCache()): GroupSyncCache {
+        var c = cache
+        while (true) {
+            val page = expensesChangedAfter(groupId, c.expenseSeq)
+            c = c.withExpenses(page)
+            if (page.size < SYNC_PAGE) break
+        }
+        while (true) {
+            val page = settlementsChangedAfter(groupId, c.settlementSeq)
+            c = c.withSettlements(page)
+            if (page.size < SYNC_PAGE) break
+        }
+        return c
+    }
     suspend fun deleteSettlement(groupId: String, id: String, version: Int? = null) =
         callUnit(HttpMethod.Delete, "/groups/${seg(groupId)}/settlements/${seg(id)}") { version?.let { parameter("version", it) } }
 
@@ -290,6 +322,9 @@ class SharingClient(
     }
 
     companion object {
+        /** Rows per sync page (the server's maximum). */
+        const val SYNC_PAGE = 200
+
         val SharingJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true; isLenient = false }
 
         internal suspend fun apiError(r: HttpResponse): SharingApiException {
@@ -299,5 +334,27 @@ class SharingClient(
         }
 
         private fun seg(s: String) = s.encodeURLPathPart()
+    }
+}
+
+/** A group's live expenses and settlements as the phone last synced them, with the two cursors. */
+data class GroupSyncCache(
+    val expenses: Map<String, ExpenseView> = emptyMap(),
+    val settlements: Map<String, SettlementView> = emptyMap(),
+    val expenseSeq: Long = 0,
+    val settlementSeq: Long = 0,
+) {
+    fun withExpenses(changes: List<ExpenseView>): GroupSyncCache {
+        if (changes.isEmpty()) return this
+        val m = expenses.toMutableMap()
+        for (e in changes) if (e.deletedAt != null) m.remove(e.id) else m[e.id] = e
+        return copy(expenses = m, expenseSeq = maxOf(expenseSeq, changes.maxOf { it.changeSeq }))
+    }
+
+    fun withSettlements(changes: List<SettlementView>): GroupSyncCache {
+        if (changes.isEmpty()) return this
+        val m = settlements.toMutableMap()
+        for (s in changes) if (s.deletedAt != null) m.remove(s.id) else m[s.id] = s
+        return copy(settlements = m, settlementSeq = maxOf(settlementSeq, changes.maxOf { it.changeSeq }))
     }
 }
