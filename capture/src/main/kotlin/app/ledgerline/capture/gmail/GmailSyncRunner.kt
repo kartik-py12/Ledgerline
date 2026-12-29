@@ -30,6 +30,10 @@ sealed interface SyncOutcome {
  * One Gmail sync pass: plan (full search or history), list new ids, fetch, parse, hand Evidence
  * to the sink, save the bookkeeping. Pure Kotlin over [GmailApi], so it is tested with a fake.
  *
+ * Gmail is not stopped by the capture pause, on purpose (review item 22): the pause is "don't read
+ * my screen or notifications for a while"; Gmail reads only bank alert mail from the allowlisted
+ * senders the owner connected, through its own switch ([GmailSwitch]).
+ *
  * Nothing listed is dropped (review finding 14): ids over [maxFetchPerRun] go to the store's backlog
  * and are fetched first next run, and a history list longer than [maxPages] keeps the ids it read
  * and also searches the days since the last good run, because the historyId can't be advanced

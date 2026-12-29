@@ -12,7 +12,7 @@ One Gradle build for the Kotlin side (`:shared`, `:ui`, `:desktopPreview`, `:hub
 
 # Here (no Google Maven), after scripts/make-local-sdk.sh: everything that runs without the Android SDK
 ./gradlew -Pledgerline.android=false --max-workers=2 :shared:desktopTest :ui:desktopTest :hubclient:test \
-  :appCheck:test :wearPreview:test :androidCheck:compileKotlin :desktopPreview:renderScreens :wearPreview:renderWatchScreens
+  :appCheck:test :wearPreview:test :androidCheck:compileKotlin :androidCheck:test :desktopPreview:renderScreens :wearPreview:renderWatchScreens
 ./gradlew -Pledgerline.android=false :appCheck:skippedFiles   # androidApp files only CI compiles
 
 # Where the Android SDK and Google Maven are reachable (a laptop with Android Studio, or CI):
@@ -146,6 +146,7 @@ Third-party mirrors of Google Maven were deliberately not used.
 ```bash
 scripts/make-local-sdk.sh            # once: ~230 MB download of org.robolectric:android-all (API 37)
 ./gradlew :androidCheck:compileKotlin
+./gradlew :androidCheck:test         # capture/src/test (pure JVM: processor, health buffer, Gmail sync)
 ./gradlew :androidCheck:skippedFiles # files not checked because they import androidx/com.google
 ```
 
@@ -155,7 +156,9 @@ scripts/make-local-sdk.sh            # once: ~230 MB download of org.robolectric
 kotlin-jvm against `android.jar` + `:shared`. It catches type errors in AccessibilityService,
 NotificationListenerService and TileService code. Limits: files importing `androidx.*`/`com.google.*`
 are skipped, and so is any file that imports a skipped file's class (BootReceiver uses GmailSyncWorker);
-`R` references fail; `android-all` contains hidden APIs, so CI is the final word.
+`R` references fail; `android-all` contains hidden APIs, so CI is the final word. `:androidCheck:test`
+also runs `capture/src/test` (fakes for the store, the sink and the Gmail API), which CI's Android job
+runs again in `testDebugUnitTest`.
 
 `:appCheck` (`tools/app-check`) does the same for `androidApp/src/main/kotlin` against `android.jar`,
 `:shared`, `:ui`, `:hubclient` and `:androidCheck`'s capture classes, and also **runs `androidApp/src/test`**
@@ -175,7 +178,7 @@ the build here).
 
 * **jvm**: JDK 21, Gradle cache, the local `android.jar` (`scripts/make-local-sdk.sh`, cached), then
   `-Pledgerline.android=false :shared:desktopTest :ui:desktopTest :hubclient:test :appCheck:test
-  :androidCheck:compileKotlin :wearPreview:test :wearPreview:androidFrameworkCheck
+  :androidCheck:compileKotlin :androidCheck:test :wearPreview:test :wearPreview:androidFrameworkCheck
   :desktopPreview:renderScreens :wearPreview:renderWatchScreens`; uploads `docs/screenshots/phone/*.png`,
   `docs/screenshots/watch/*.png` and test reports.
 * **android**: JDK 21, `android-actions/setup-android`, installs `platforms;android-37` and

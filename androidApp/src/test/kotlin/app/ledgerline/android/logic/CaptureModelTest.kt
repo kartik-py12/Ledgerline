@@ -68,6 +68,12 @@ class CaptureModelTest {
         assertTrue(wait <= 86_400_000L + 5_000)
     }
 
+    @Test fun aRevokedPairingSaysPairAgainNotAssistantStopped() {
+        assertEquals(HubBridge.REVOKED_TEXT, HubBridge.failureText("revoked"))
+        assertEquals(app.ledgerline.sync.AskFailure.NOT_SET_UP, HubBridge.failure("revoked"))
+        assertEquals(app.ledgerline.sync.AskFailure.AGENT_ERROR, HubBridge.failure("agent_error"))
+    }
+
     private fun last(puts: List<Pair<String, ByteArray>>): TodayDto? =
         puts.lastOrNull { it.first == WatchPaths.TODAY }?.let { WatchCodec.decode(TodayDto.serializer(), it.second) }
 }
