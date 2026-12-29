@@ -133,12 +133,18 @@ class AppGraph(
 
     val outbox: SharingOutbox? = sharing?.let { SharingOutbox(it, PrefsOutboxStore(secure), System::currentTimeMillis) { UUID.randomUUID().toString() } }
 
-    val sharingBridge = SharingBridge(sharing, outbox, newId = { UUID.randomUUID().toString() }, log = { Log.i(TAG, it) })
+    val sharingBridge = SharingBridge(
+        sharing, outbox, newId = { UUID.randomUUID().toString() },
+        // Read on first share (a Keystore hiccup fails that share, not the app start).
+        installSalt = { secure.secret("sharing.splitSalt.v1", 32).joinToString("") { "%02x".format(it.toInt() and 0xff) } },
+        log = { Log.i(TAG, it) },
+    )
 
     /** What the shared phone UI (:ui LedgerlineApp) reads and writes. */
     val repository = AppLedgerRepository(
         scope, writer, controller, capture, sharingBridge, env,
         macAi = MacAiSwitch { hub.turnOffMacAi().also { hub.disconnect() } },
+        forgetPending = { hub.forgetPending.value },
         log = { Log.i(TAG, it) },
     )
 
@@ -150,7 +156,7 @@ class AppGraph(
         homeNetwork.start()
         // Revokes and an owed forget are privacy duties: retry them on every network change, Mac AI on or off.
         homeNetwork.onChange { scope.launch { hub.retryPendingRevoke(); hub.flushPendingForget() } }
-        scope.launch { hub.forgetPending.collect { dataLock.forgetPending(it, hub.pairedMacName ?: "your Mac") } }
+        scope.launch { hub.forgetPending.collect { dataLock.forgetPending(it, hub.pairedMacName ?: "your Mac"); repository.invalidate() } }
         controller.start()
         repository.start()
         notifier?.ensureChannel()

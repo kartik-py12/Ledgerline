@@ -137,7 +137,8 @@ class PaymentActionReceiver : BroadcastReceiver() {
                 graph.writer.write { b ->
                     val choices = PaymentNotificationContract.categoryChoices(b.store.categories().ifEmpty { app.ledgerline.core.category.Categories.defaults })
                     val cat = PaymentNotificationContract.categoryIdForChoice(reply, choices) ?: return@write
-                    if (b.ledger.transaction(txnId) != null) b.edit(txnId, mapOf(TxnFields.CATEGORY to cat), System.currentTimeMillis())
+                    // A kept id: the payment may have merged into another since the notification went up.
+                    b.ledger.resolve(txnId)?.let { t -> b.edit(t.id, mapOf(TxnFields.CATEGORY to cat), System.currentTimeMillis()) }
                 }
                 graph.notifier?.cancel(txnId)
             } finally {

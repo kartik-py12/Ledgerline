@@ -57,7 +57,11 @@ object WatchPayloads {
         val today = book.today(now)
         return linkedMapOf(
             WatchPaths.TODAY to WatchCodec.encodeToday(
-                WatchMapper.today(today, capture, now, mac, txns.count { it.needsReview }, accounts, book.store.moneySettings().defaultAccountId),
+                WatchMapper.today(
+                    today, capture, now, mac, txns.count { it.needsReview }, accounts, book.store.moneySettings().defaultAccountId,
+                    // The watch drops its local copy of a quick add once the phone's /today counts it.
+                    reflectedQuickAdds = WatchMapper.reflectedQuickAdds(book.ledger.evidence(), now),
+                ),
             ),
             WatchPaths.RECENT to WatchCodec.encodeRecent(WatchMapper.recent(txns, now, categories, accounts, watchTxnIds(book).map(idOf).toSet())),
             WatchPaths.GOALS to WatchCodec.encodeGoals(WatchMapper.goals(book.store.goals(), book.wishlistPlan(now), today.date, now)),

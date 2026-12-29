@@ -157,7 +157,11 @@ class MainActivity : ComponentActivity() {
                 val txnId = intent.getStringExtra(PaymentNotificationContract.EXTRA_TXN_ID) ?: return
                 graph.notifier?.cancel(txnId)
                 navigator.replaceAll(Route.Root(Tab.Timeline))
-                navigator.push(Route.Txn(txnId))
+                // A kept id: the payment may have merged into another since the notification went up.
+                lifecycleScope.launch {
+                    val id = runCatching { graph.writer.read { it.ledger.resolve(txnId)?.id } }.getOrNull() ?: txnId
+                    navigator.push(Route.Txn(id))
+                }
             }
         }
     }

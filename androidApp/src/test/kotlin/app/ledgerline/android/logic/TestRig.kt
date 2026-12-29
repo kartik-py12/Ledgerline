@@ -113,10 +113,10 @@ class FakeSharingServer(ashaPaidFirst: Boolean = false) {
 }
 
 /** The app's object graph without Android: real writer, controller, hub client (unpaired), repository and sharing bridge. */
-class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, ashaPaidFirst: Boolean = false, macAi: MacAiSwitch = MacAiSwitch { null }) : AutoCloseable {
+class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, ashaPaidFirst: Boolean = false, macAi: MacAiSwitch = MacAiSwitch { null }, openBook: (() -> LedgerBook)? = null) : AutoCloseable {
     private val exec = Executors.newSingleThreadExecutor()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val writer = LedgerWriter({ book }, scope, exec.asCoroutineDispatcher())
+    val writer = LedgerWriter(openBook ?: { book }, scope, exec.asCoroutineDispatcher())
     val puts = CopyOnWriteArrayList<Pair<String, ByteArray>>()
     val capture = FakeCapture { now }
     val env = FakeEnv()
@@ -127,8 +127,9 @@ class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, asha
     private val client = if (withSharing) SharingClient("https://sharing.test", server.engine, MemorySharingTokenStore(SharingTokens("acc", Long.MAX_VALUE, "ref", "u1")), now = { now }) else null
     private var ids = 0
     val outbox = client?.let { SharingOutbox(it, MemoryOutboxStore(), { now }) { "id-${++ids}" } }
-    val sharing = SharingBridge(client, outbox, newId = { "exp-${++ids}" })
-    val repo = AppLedgerRepository(scope, writer, controller, capture, sharing, env, macAi = macAi, clock = { now })
+    val sharing = SharingBridge(client, outbox, newId = { "exp-${++ids}" }, installSalt = { "test-install-salt-0123456789" })
+    var forgetPending = false
+    val repo = AppLedgerRepository(scope, writer, controller, capture, sharing, env, macAi = macAi, clock = { now }, forgetPending = { forgetPending })
 
     suspend fun start() {
         controller.start()
