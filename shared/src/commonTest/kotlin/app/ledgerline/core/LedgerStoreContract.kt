@@ -61,6 +61,24 @@ abstract class LedgerStoreContract {
     }
 
     @Test
+    fun stableIdsPersistMoveAndDelete() {
+        val s = newStore()
+        s.applyChanges(LedgerChanges(emptyList(), emptyList(), listOf(TxnIdentity("e2", "txn_e2", 2), TxnIdentity("e1", "txn_e1", 1))))
+        assertEquals(listOf(TxnIdentity("e1", "txn_e1", 1), TxnIdentity("e2", "txn_e2", 2)), s.txnIdentities())
+        // A dedup swap moves an id to the replacement evidence.
+        s.applyChanges(LedgerChanges(emptyList(), emptyList(), listOf(TxnIdentity("e1b", "txn_e1", 1)), listOf("e1")))
+        assertEquals(listOf(TxnIdentity("e1b", "txn_e1", 1), TxnIdentity("e2", "txn_e2", 2)), s.txnIdentities())
+    }
+
+    @Test
+    fun accountsCanBeDeleted() {
+        val s = newStore()
+        s.upsertAccount(Account("a1", "SBI")); s.upsertAccount(Account("a2", "Cash", AccountKind.CASH))
+        s.deleteAccount("a1")
+        assertEquals(listOf("a2"), s.accounts().map { it.id })
+    }
+
+    @Test
     fun editsAndSeparations() {
         val s = newStore()
         val e1 = TxnEdit("ev1", 1, mapOf(TxnFields.CATEGORY to "cat_food", TxnFields.NOTE to null), emptySet(), 5)

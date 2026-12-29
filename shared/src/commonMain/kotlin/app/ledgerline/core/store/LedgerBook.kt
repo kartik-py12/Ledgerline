@@ -4,6 +4,7 @@ import app.ledgerline.core.CaptureState
 import app.ledgerline.core.Evidence
 import app.ledgerline.core.IngestResult
 import app.ledgerline.core.Ledger
+import app.ledgerline.core.LedgerChanges
 import app.ledgerline.core.MatchConfig
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.TxnFields
@@ -35,12 +36,16 @@ class LedgerBook(
     val model = MoneyModel(zone)
     var rules: CategoryRules = CategoryRules.withLearned(store.rules().filter { it.origin == RuleOrigin.LEARNED })
         private set
-    val ledger: Ledger = Ledger.rebuild(store.evidence(), store.accounts(), store.edits(), store.separated(), config, rules)
+    val ledger: Ledger = Ledger.rebuild(store.evidence(), store.accounts(), store.edits(), store.separated(), config, rules, store.txnIdentities())
 
     init {
         if (store.categories().isEmpty()) store.inTransaction { Categories.defaults.forEach { store.upsertCategory(it) } }
-        store.inTransaction { store.replaceTransactions(ledger.transactions()) }
-        ledger.drainChanges() // the table now equals the ledger
+        store.inTransaction {
+            store.replaceTransactions(ledger.transactions())
+            // The table now equals the ledger; keep any ids the rebuild had to hand out (first open of an older book).
+            val drained = ledger.drainChanges()
+            store.applyChanges(LedgerChanges(emptyList(), emptyList(), drained.identities, drained.removedIdentities))
+        }
     }
 
     /** Whether capture should read [app] right now (pause, off and the quiet list). */

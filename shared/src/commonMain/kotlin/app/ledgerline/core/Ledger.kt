@@ -39,17 +39,35 @@ fun interface Categorizer {
     }
 }
 
+/**
+ * A transaction id, given once and kept: [evidenceId] founded transaction [txnId] (the [seq]-th id
+ * this ledger handed out). A transaction keeps the id of the earliest-seen founder among its evidence, so
+ * a later merge, a dedup swap or a rebuild never renames it; a split hands the founder's id to the
+ * part that still holds the founder and gives the other part an id of its own.
+ */
+@Serializable
+data class TxnIdentity(val evidenceId: String, val txnId: String, val seq: Long)
+
 /** Rows changed since the last [Ledger.drainChanges]: what a store must write. */
-data class LedgerChanges(val upserted: List<Transaction>, val removedIds: List<String>) {
-    val isEmpty: Boolean get() = upserted.isEmpty() && removedIds.isEmpty()
+data class LedgerChanges(
+    val upserted: List<Transaction>,
+    val removedIds: List<String>,
+    /** Ids handed out (or moved to a replacement copy of their evidence) since the last drain: persist them. */
+    val identities: List<TxnIdentity> = emptyList(),
+    /** Evidence ids whose identity row moved to another evidence id: delete them. */
+    val removedIdentities: List<String> = emptyList(),
+) {
+    val isEmpty: Boolean get() = upserted.isEmpty() && removedIds.isEmpty() && identities.isEmpty() && removedIdentities.isEmpty()
 }
 
 /**
  * The ledger: evidence in, transactions out. Implements the spec's [Matcher].
  *
  * Every change re-clusters only the affected component with [MatchEngine], which depends only on the
- * set of evidence, so incremental ingest and [rebuild] always agree, whatever the arrival order.
- * Transaction ids are `txn_<anchor evidence id>`, where the anchor is the earliest-seen evidence.
+ * set of evidence, so the clusters never depend on arrival order and [rebuild] always agrees with
+ * incremental ingest. Transaction ids are stable ([TxnIdentity]): a new transaction is named
+ * `txn_<anchor evidence id>` (anchor = earliest seen) and keeps that name for good; pass the
+ * persisted identities to [rebuild] to get the same ids back.
  */
 class Ledger(
     accounts: List<Account> = emptyList(),
@@ -68,6 +86,11 @@ class Ledger(
     private val editsByEvidence = HashMap<String, MutableList<TxnEdit>>()
     private val allEdits = ArrayList<TxnEdit>()
     private val separated = HashSet<String>()
+    private val identities = HashMap<String, TxnIdentity>() // founder evidence id -> identity
+    private val founderOfTxn = HashMap<String, String>() // txn id -> founder evidence id
+    private var identitySeq = 0L
+    private val newIdentities = LinkedHashMap<String, TxnIdentity>()
+    private val removedIdentityKeys = LinkedHashSet<String>()
 
     /** Transaction ids touched since the last [drainChanges]. */
     private val dirty = LinkedHashSet<String>()
@@ -83,6 +106,17 @@ class Ledger(
     fun transaction(id: String): Transaction? = txns[id]
 
     fun transactionForEvidence(evidenceId: String): Transaction? = txnOfEvidence[evidenceId]?.let { txns[it] }
+
+    /**
+     * The transaction an outside reference (a notification, a contribution, a bought wish) means:
+     * [txnId] itself, or, if that id was merged into another transaction, the one that now holds
+     * the evidence that founded it.
+     */
+    fun resolve(txnId: String): Transaction? =
+        txns[txnId] ?: founderOfTxn[txnId]?.let { transactionForEvidence(it) }
+
+    /** Every id handed out so far (persist through [drainChanges]). */
+    fun identities(): List<TxnIdentity> = identities.values.sortedBy { it.seq }
 
     fun evidence(): List<Evidence> = evidenceById.values.sortedWith(MatchEngine.CANONICAL)
 
@@ -109,7 +143,10 @@ class Ledger(
             }
         }
         dirty.clear()
-        return LedgerChanges(upserts, removals)
+        val ids = newIdentities.values.toList()
+        val gone = removedIdentityKeys.toList()
+        newIdentities.clear(); removedIdentityKeys.clear()
+        return LedgerChanges(upserts, removals, ids, gone)
     }
 
     // ---- writes ------------------------------------------------------------------------------
@@ -122,6 +159,7 @@ class Ledger(
             if (existing.id != e.id && key(existing) == key(e) && DEDUP.compare(e, existing) < 0) {
                 removeEvidence(existing)
                 addEvidence(e)
+                moveIdentity(existing.id, e.id)
                 recluster(bucketKey(existing), existing)
                 recluster(bucketKey(e), e)
                 return IngestResult.Duplicate(e.id)
@@ -192,6 +230,24 @@ class Ledger(
         txnOfEvidence.remove(e.id)?.let { tid ->
             clusters[tid]?.let { c -> c.members.removeAll { it.id == e.id } }
         }
+    }
+
+    /** The copy of an evidence that replaced another takes over its identity, so the id stays. */
+    private fun moveIdentity(fromEvidenceId: String, toEvidenceId: String) {
+        val id = identities.remove(fromEvidenceId) ?: return
+        val moved = id.copy(evidenceId = toEvidenceId)
+        identities[toEvidenceId] = moved
+        founderOfTxn[moved.txnId] = toEvidenceId
+        newIdentities.remove(fromEvidenceId)
+        newIdentities[toEvidenceId] = moved
+        removedIdentityKeys.add(fromEvidenceId)
+        removedIdentityKeys.remove(toEvidenceId)
+    }
+
+    private fun restoreIdentity(id: TxnIdentity) {
+        identities[id.evidenceId] = id
+        founderOfTxn[id.txnId] = id.evidenceId
+        if (id.seq > identitySeq) identitySeq = id.seq
     }
 
     private fun addEdit(edit: TxnEdit) {
@@ -336,7 +392,27 @@ class Ledger(
 
     private fun anchor(c: Cluster): Evidence = c.members.minWith(ANCHOR)
 
-    private fun txnId(c: Cluster): String = "txn_" + anchor(c).id
+    /**
+     * The id founded by the earliest-seen founder among the members (so a merge keeps the older
+     * payment's id, as the anchor rule would), or a new id founded by the anchor.
+     */
+    private fun txnId(c: Cluster): String {
+        var best: Evidence? = null
+        for (m in c.members) {
+            if (m.id !in identities) continue
+            if (best == null || ANCHOR.compare(m, best) < 0) best = m
+        }
+        if (best != null) return identities.getValue(best.id).txnId
+        val a = anchor(c)
+        var name = "txn_" + a.id
+        var n = 2
+        while (founderOfTxn[name].let { it != null && it != a.id }) name = "txn_" + a.id + "_" + n++
+        val fresh = TxnIdentity(a.id, name, ++identitySeq)
+        restoreIdentity(fresh)
+        newIdentities[a.id] = fresh
+        removedIdentityKeys.remove(a.id)
+        return name
+    }
 
     companion object {
         private val ANCHOR = compareBy<Evidence>({ it.seenAt }, { it.id })
@@ -364,17 +440,20 @@ class Ledger(
             separated: Set<String> = emptySet(),
             config: MatchConfig = MatchConfig(),
             categorizer: Categorizer = Categorizer.None,
+            identities: Collection<TxnIdentity> = emptyList(),
         ): Ledger {
             val l = Ledger(accounts, config, categorizer)
             for (ed in edits.sortedBy { it.seq }) l.addEdit(ed)
             l.separated.addAll(separated)
+            for (id in identities) l.restoreIdentity(id)
             for (e in evidence) {
                 val existing = l.evidenceByKey[key(e)] ?: l.evidenceById[e.id]
                 if (existing == null) { l.addEvidence(e); continue }
                 if (existing.id != e.id && key(existing) == key(e) && DEDUP.compare(e, existing) < 0) {
-                    l.removeEvidence(existing); l.addEvidence(e)
+                    l.removeEvidence(existing); l.addEvidence(e); l.moveIdentity(existing.id, e.id)
                 }
             }
+            // Ids are handed out in canonical order of the anchors, so a fresh rebuild is deterministic.
             for (k in l.buckets.keys.sorted()) l.reclusterBucket(k)
             return l
         }

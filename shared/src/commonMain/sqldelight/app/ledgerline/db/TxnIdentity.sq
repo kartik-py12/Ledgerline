@@ -1,0 +1,16 @@
+-- Stable transaction ids: the evidence that founded each id. Source of truth (not derived): a rebuild
+-- reads these so a transaction keeps its id across merges, dedup swaps and restarts.
+CREATE TABLE IF NOT EXISTS txn_identity (
+  evidence_id TEXT NOT NULL PRIMARY KEY,
+  txn_id TEXT NOT NULL,
+  seq INTEGER NOT NULL
+);
+
+upsertIdentity:
+INSERT OR REPLACE INTO txn_identity(evidence_id, txn_id, seq) VALUES (?, ?, ?);
+
+deleteIdentity:
+DELETE FROM txn_identity WHERE evidence_id = ?;
+
+allIdentities:
+SELECT * FROM txn_identity ORDER BY seq, evidence_id;
