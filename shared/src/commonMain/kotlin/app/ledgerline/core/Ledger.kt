@@ -1,5 +1,6 @@
 package app.ledgerline.core
 
+import app.ledgerline.core.category.Categories
 import kotlinx.serialization.Serializable
 
 /** Field names a user can edit on a transaction; they appear in [Transaction.userEditedFields]. */
@@ -10,10 +11,18 @@ object TxnFields {
     const val GOAL = "goalId"
     const val SPLIT = "splitId"
     const val ACCOUNT = "accountId"
+    /**
+     * The owner's answer to "did this go through?" on a pending payment: "CONFIRMED" or "FAILED"
+     * (null hands the status back to the evidence). A later reversal still wins.
+     */
+    const val STATUS = "status"
     /** Set when the user confirmed a transaction that was flagged for review. */
     const val REVIEWED = "needsReview"
 
-    val editable: Set<String> = setOf(CATEGORY, COUNTERPARTY, NOTE, GOAL, SPLIT, ACCOUNT)
+    val editable: Set<String> = setOf(CATEGORY, COUNTERPARTY, NOTE, GOAL, SPLIT, ACCOUNT, STATUS)
+
+    /** Values the owner may give [STATUS]. */
+    val statusValues: Set<String> = setOf(TxnStatus.CONFIRMED.name, TxnStatus.FAILED.name)
 }
 
 /**
@@ -74,6 +83,7 @@ class Ledger(
     val config: MatchConfig = MatchConfig(),
     private var categorizer: Categorizer = Categorizer.None,
 ) : Matcher {
+    private var accountList = accounts.toList()
     private var resolver = AccountResolver(accounts)
     private var engine = MatchEngine(config, resolver)
 
@@ -91,6 +101,8 @@ class Ledger(
     private var identitySeq = 0L
     private val newIdentities = LinkedHashMap<String, TxnIdentity>()
     private val removedIdentityKeys = LinkedHashSet<String>()
+    /** Own-account transfers: each leg's txn id -> the other leg's. */
+    private var transferPeers: Map<String, String> = emptyMap()
 
     /** Transaction ids touched since the last [drainChanges]. */
     private val dirty = LinkedHashSet<String>()
@@ -114,6 +126,13 @@ class Ledger(
      */
     fun resolve(txnId: String): Transaction? =
         txns[txnId] ?: founderOfTxn[txnId]?.let { transactionForEvidence(it) }
+
+    /**
+     * For a move between two of the owner's own accounts (a debit on one, the same amount credited to
+     * another soon after), the other leg's transaction id. Both legs are categorised as own
+     * transfers, so neither counts as spending or income.
+     */
+    fun transferPeer(txnId: String): String? = transferPeers[txnId]
 
     /** Every id handed out so far (persist through [drainChanges]). */
     fun identities(): List<TxnIdentity> = identities.values.sortedBy { it.seq }
@@ -162,6 +181,7 @@ class Ledger(
                 moveIdentity(existing.id, e.id)
                 recluster(bucketKey(existing), existing)
                 recluster(bucketKey(e), e)
+                refreshTransfers()
                 return IngestResult.Duplicate(e.id)
             }
             return IngestResult.Duplicate(existing.id)
@@ -169,7 +189,9 @@ class Ledger(
         addEvidence(e)
         val before = HashMap(clusters)
         val after = recluster(bucketKey(e), e)
-        return describe(e, before, after)
+        val r = describe(e, before, after)
+        refreshTransfers()
+        return r
     }
 
     fun ingestAll(evidence: Iterable<Evidence>): List<IngestResult> = evidence.map { ingest(it) }
@@ -177,9 +199,12 @@ class Ledger(
     /** Applies a user edit to the transaction. Fields not in [TxnFields.editable] are rejected. */
     fun edit(txnId: String, changes: Map<String, String?>, at: Long = 0): Transaction {
         require(changes.keys.all { it in TxnFields.editable }) { "not editable: ${changes.keys - TxnFields.editable}" }
+        changes[TxnFields.STATUS]?.let { require(it in TxnFields.statusValues) { "status must be one of ${TxnFields.statusValues}" } }
         val cluster = clusters[txnId] ?: throw NoSuchElementException("no transaction $txnId")
         addEdit(TxnEdit(anchor(cluster).id, nextSeq(), changes, emptySet(), at))
-        return rematerialize(txnId)
+        rematerialize(txnId)
+        refreshTransfers()
+        return txns.getValue(txnId)
     }
 
     /** The user confirms a transaction in review: the current evidence set is accepted as one payment. */
@@ -194,12 +219,13 @@ class Ledger(
         val e = evidenceById[evidenceId] ?: throw NoSuchElementException("no evidence $evidenceId")
         separated.add(evidenceId)
         recluster(bucketKey(e), e)
+        refreshTransfers()
         return transactionForEvidence(evidenceId)!!
     }
 
     fun unseparate(evidenceId: String) {
         val e = evidenceById[evidenceId] ?: return
-        if (separated.remove(evidenceId)) recluster(bucketKey(e), e)
+        if (separated.remove(evidenceId)) { recluster(bucketKey(e), e); refreshTransfers() }
     }
 
     /** Replaces the categorizer (e.g. after rules learned something) and re-derives categories. */
@@ -210,9 +236,20 @@ class Ledger(
 
     /** Replaces the account list and re-matches everything (account hints feed the matcher). */
     fun updateAccounts(accounts: List<Account>) {
+        accountList = accounts.toList()
         resolver = AccountResolver(accounts)
         engine = MatchEngine(config, resolver)
         for (k in buckets.keys.toList()) reclusterBucket(k)
+        refreshTransfers()
+    }
+
+    /** Re-pairs own-account transfers over the whole table and re-derives the legs whose pairing changed. */
+    private fun refreshTransfers() {
+        val next = Transfers.pair(txns.values, accountList, config.transferWindowMs, config.namedTransferWindowMs)
+        if (next == transferPeers) return
+        val changed = (next.keys + transferPeers.keys).filter { next[it] != transferPeers[it] }
+        transferPeers = next
+        for (id in changed) if (id in clusters) rematerialize(id)
     }
 
     // ---- internals ---------------------------------------------------------------------------
@@ -372,13 +409,19 @@ class Ledger(
                     TxnFields.GOAL -> t.copy(goalId = value)
                     TxnFields.SPLIT -> t.copy(splitId = value)
                     TxnFields.ACCOUNT -> t.copy(accountId = value)
+                    TxnFields.STATUS -> when {
+                        status == TxnStatus.REVERSED -> t // a reversal that arrived later outranks the owner's answer
+                        value == null -> t.copy(status = status)
+                        else -> t.copy(status = TxnStatus.valueOf(value))
+                    }
                     else -> t
                 }
             }
             if (ed.reviewedEvidenceIds.isNotEmpty()) edited.add(TxnFields.REVIEWED)
         }
         if (TxnFields.CATEGORY !in edited) {
-            t = t.copy(categoryId = categorizer.categorize(t.direction, t.counterparty, t.vpa))
+            val own = id in transferPeers
+            t = t.copy(categoryId = if (own) Categories.TRANSFER else categorizer.categorize(t.direction, t.counterparty, t.vpa))
         }
         return t.copy(userEditedFields = edited)
     }
@@ -455,6 +498,7 @@ class Ledger(
             }
             // Ids are handed out in canonical order of the anchors, so a fresh rebuild is deterministic.
             for (k in l.buckets.keys.sorted()) l.reclusterBucket(k)
+            l.refreshTransfers()
             return l
         }
     }

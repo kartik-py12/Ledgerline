@@ -28,6 +28,10 @@ data class MatchConfig(
     val resightReviewScore: Double = 0.65,
     /** Score for a same-observer sighting that only moves the status on (pending, then success or failure). */
     val resightProgressScore: Double = 0.9,
+    /** A debit on one own account and the same amount credited to another within this are one transfer. */
+    val transferWindowMs: Long = HOUR,
+    /** ...or within this when one leg names the other account ("SBI Card", "Slice"): card payments post late. */
+    val namedTransferWindowMs: Long = 3 * DAY,
 ) {
     fun windowFor(source: Source): Long = when (source) {
         Source.ACCESSIBILITY, Source.NOTIFICATION -> realtimeWindowMs
