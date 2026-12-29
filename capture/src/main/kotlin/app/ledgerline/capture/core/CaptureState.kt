@@ -16,7 +16,13 @@ data class CaptureState(
     /** IST day ("2026-12-28") that [todayCount] belongs to. */
     val todayKey: String? = null,
     val todayCount: Int = 0,
+    /**
+     * The one Gmail switch (the app's "Connect Gmail", the worker, boot and the capture screen all read
+     * this; see [GmailSwitch]).
+     */
     val gmailEnabled: Boolean = false,
+    /** Gmail refused the token twice: the owner has to sign in again. Cleared by [GmailSwitch.connect] or a good run. */
+    val gmailAuthNeeded: Boolean = false,
     val v: Int = 1,
 ) {
     fun isPaused(now: Long): Boolean = pausedUntil != null && now < pausedUntil

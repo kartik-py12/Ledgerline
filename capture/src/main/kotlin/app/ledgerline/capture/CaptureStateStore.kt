@@ -7,12 +7,14 @@ import app.ledgerline.capture.core.CaptureStore
 import app.ledgerline.parse.email.GmailSyncState
 import app.ledgerline.parse.health.HealthState
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
  * SharedPreferences-backed [CaptureStore]. Holds no secrets: pause state, quiet list, the day's
- * count, health counters and Gmail bookkeeping (ids and a historyId, never mail content or tokens).
+ * count, health counters and Gmail bookkeeping (ids, a backlog of ids and a historyId, never mail content or tokens).
  * Screen-rule overrides are JSON files in filesDir/capture-rules/ (one rule per file).
  */
 class CaptureStateStore private constructor(context: Context) : CaptureStore {
@@ -47,6 +49,10 @@ class CaptureStateStore private constructor(context: Context) : CaptureStore {
 
     override fun saveGmailSync(s: GmailSyncState) = synchronized(lock) { write(K_GMAIL, GmailSyncState.serializer(), s) }
 
+    override fun gmailBacklog(): List<String> = read(K_GMAIL_BACKLOG, ListSerializer(String.serializer()), emptyList())
+
+    override fun saveGmailBacklog(ids: List<String>) = synchronized(lock) { write(K_GMAIL_BACKLOG, ListSerializer(String.serializer()), ids) }
+
     override fun gmailLastAttemptAt(): Long? = prefs.getLong(K_GMAIL_ATTEMPT, -1L).takeIf { it >= 0 }
 
     override fun setGmailLastAttemptAt(at: Long) { prefs.edit().putLong(K_GMAIL_ATTEMPT, at).apply() }
@@ -65,6 +71,7 @@ class CaptureStateStore private constructor(context: Context) : CaptureStore {
         private const val K_HEALTH = "health"
         private const val K_GMAIL = "gmail_sync"
         private const val K_GMAIL_ATTEMPT = "gmail_last_attempt"
+        private const val K_GMAIL_BACKLOG = "gmail_backlog"
         const val RULES_DIR = "capture-rules"
 
         @Volatile private var instance: CaptureStateStore? = null
