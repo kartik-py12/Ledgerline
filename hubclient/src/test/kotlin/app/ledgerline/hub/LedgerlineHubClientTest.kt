@@ -100,7 +100,8 @@ class LedgerlineHubClientTest {
         val r = c.pairWithQr(hub.qrText())
         assertTrue("$r", r is PairResult.Failed)
         assertNull(creds.credentials)
-        assertEquals(HubUiState.REVOKED, c.status.value.state)
+        c.awaitState(HubUiState.REVOKED) // status is recomputed on its own collector, a moment after the result
+        Unit
     }
 
     @Test fun versionMismatchFromTheHubIsShownAndNotRetried() = runBlocking {
