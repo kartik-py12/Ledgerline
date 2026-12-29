@@ -2,7 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Inject, Injectable } from '@nestjs/common';
 import { Database, KYSELY } from '../db/database';
 import { notFound } from '../common/errors';
-import { loadGroupLedger, pairwise } from '../groups/ledger';
+import { GroupLedger, loadGroupLedgers, pairwise } from '../groups/ledger';
 
 export class FriendGroupBalanceView {
   @ApiProperty() groupId: string;
@@ -55,9 +55,11 @@ export class FriendsService {
       .execute();
 
     const perFriend = new Map<string, FriendGroupBalanceView[]>();
+    // Every shared group's ledger in a fixed number of queries (review A5).
+    const loaded = await loadGroupLedgers(this.db, shared.map((s) => s.groupId));
     const ledgers = new Map<string, ReturnType<typeof pairwise>>();
     for (const s of shared) {
-      if (!ledgers.has(s.groupId)) ledgers.set(s.groupId, pairwise(await loadGroupLedger(this.db, s.groupId)));
+      if (!ledgers.has(s.groupId)) ledgers.set(s.groupId, pairwise(loaded.get(s.groupId) as GroupLedger));
       const debts = ledgers.get(s.groupId)!;
       let net = 0;
       for (const d of debts) {

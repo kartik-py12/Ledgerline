@@ -19,7 +19,7 @@ import {
   UpdateGroupDto,
   UpdateMemberDto,
 } from './groups.dto';
-import { loadGroupLedger, netBalances, pairwise, simplified } from './ledger';
+import { GroupLedger, loadGroupLedger, loadGroupLedgers, netBalances, pairwise, simplified } from './ledger';
 
 @Injectable()
 export class GroupsService {
@@ -103,23 +103,29 @@ export class GroupsService {
       .where('g.deletedAt', 'is', null)
       .orderBy('g.updatedAt', 'desc')
       .execute();
+    if (rows.length === 0) return [];
+    // Fixed query count however many groups (review A5).
+    const groupIds = rows.map((r) => r.id);
+    const ledgers = await loadGroupLedgers(this.db, groupIds);
+    const counts = await this.db
+      .selectFrom('groupMembers')
+      .select((eb) => ['groupId', eb.fn.countAll<number>().as('n')])
+      .where('groupId', 'in', groupIds)
+      .where('leftAt', 'is', null)
+      .groupBy('groupId')
+      .execute();
+    const countOf = new Map(counts.map((c) => [c.groupId, Number(c.n)]));
     const out: GroupSummaryView[] = [];
     for (const r of rows) {
-      const ledger = await loadGroupLedger(this.db, r.id);
+      const ledger = ledgers.get(r.id) as GroupLedger;
       const net = netBalances(ledger).find((b) => b.memberId === r.myMemberId)?.netPaise ?? 0;
-      const memberCount = await this.db
-        .selectFrom('groupMembers')
-        .select((eb) => eb.fn.countAll<number>().as('n'))
-        .where('groupId', '=', r.id)
-        .where('leftAt', 'is', null)
-        .executeTakeFirstOrThrow();
       out.push({
         id: r.id,
         name: r.name,
         currency: r.currency,
         simplifyDebts: r.simplifyDebts,
         version: r.version,
-        memberCount: Number(memberCount.n),
+        memberCount: countOf.get(r.id) ?? 0,
         myMemberId: r.myMemberId,
         myNetPaise: net,
         updatedAt: r.updatedAt.toISOString(),

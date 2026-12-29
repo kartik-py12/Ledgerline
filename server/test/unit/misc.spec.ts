@@ -39,6 +39,18 @@ describe('config', () => {
     expect(c.accessTokenTtlSeconds).toBe(900);
     expect(() => loadConfig({ JWT_SECRET: 'x'.repeat(32), PORT: 'abc' })).toThrow(/PORT/);
   });
+  it('makes TRUST_PROXY an explicit choice in production (review A5)', () => {
+    const base = { JWT_SECRET: 'x'.repeat(32) };
+    // Unset in production: every client behind the reverse proxy would share one rate-limit bucket.
+    expect(() => loadConfig({ ...base, NODE_ENV: 'production' })).toThrow(/TRUST_PROXY/);
+    expect(loadConfig({ ...base, NODE_ENV: 'production', TRUST_PROXY: 'false' }).trustProxy).toBe(false);
+    expect(loadConfig({ ...base }).trustProxy).toBe(false);
+    expect(loadConfig({ ...base, TRUST_PROXY: 'true' }).trustProxy).toBe(true);
+    expect(loadConfig({ ...base, TRUST_PROXY: '1' }).trustProxy).toBe(1);
+    expect(loadConfig({ ...base, TRUST_PROXY: 'loopback, 172.16.0.0/12' }).trustProxy).toEqual(['loopback', '172.16.0.0/12']);
+    expect(() => loadConfig({ ...base, TRUST_PROXY: 'yes please' })).toThrow(/TRUST_PROXY/);
+    expect(() => loadConfig({ ...base, TRUST_PROXY: '10.0.0.0/99' })).toThrow(/TRUST_PROXY/);
+  });
 });
 
 describe('misc', () => {
