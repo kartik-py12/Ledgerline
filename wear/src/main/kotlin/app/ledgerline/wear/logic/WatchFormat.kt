@@ -35,6 +35,12 @@ class WatchFormat(val zone: TimeZone = TimeZone.of("Asia/Kolkata")) {
         return (if (neg) MINUS else "") + MoneyFormat.rupees((abs / 100) * 100)
     }
 
+    /**
+     * Whole rupees, half up, as the phone's planner writes plan figures ("₹260 a day", "Today's room →
+     * ₹209"): the watch shows the same number the phone does, in one format.
+     */
+    fun whole(paise: Long): String = MoneyFormat.wholeRupees(paise).replace("-", MINUS)
+
     /** At most 6 characters for complications: "₹9,999", "₹12.6k", "₹1.2L", "−₹62". */
     fun compact(paise: Long): String {
         val neg = paise < 0

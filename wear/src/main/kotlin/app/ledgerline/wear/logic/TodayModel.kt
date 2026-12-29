@@ -19,7 +19,7 @@ data class TodayUi(
     val mac: MacStatus,
     /** "as of 7:30 PM" when the numbers may be old, else null. */
     val staleLabel: String?,
-    /** "₹30 waiting for phone" while quick adds are queued. */
+    /** "₹30 not synced yet" while quick adds are queued. */
     val pendingNote: String?,
     val smallWin: String?,
     val contentDescription: String,
@@ -46,7 +46,7 @@ object TodayModel {
     ): TodayUi {
         val capture = CaptureStatusModel.of(dto?.captureState, now, fmt)
         val mac = MacStatusModel.of(dto?.macState, now, fmt)
-        val pendingNote = if (pendingCount > 0) "${fmt.amount(pendingSpent)} waiting for phone" else null
+        val pendingNote = if (pendingCount > 0) "${fmt.amount(pendingSpent)} not synced yet" else null
         if (dto == null || dto.asOf <= 0) {
             return TodayUi(TodayUi.State.LOADING, 0f, 0f, fmt.hero(0), "Open Ledgerline on your phone", null, 0,
                 capture, mac, null, pendingNote, null, "Waiting for your phone")

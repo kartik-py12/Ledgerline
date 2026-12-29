@@ -150,7 +150,7 @@ fun GoalsScreen(store: WatchStore, onWishes: () -> Unit) {
 fun WishesScreen(store: WatchStore, onAskMore: () -> Unit, onWish: (WishDto) -> Unit) {
     val goals by store.goals.collectAsState()
     val today by store.today.collectAsState()
-    val wishes = goals?.wishes.orEmpty()
+    val wishes = GoalsModel.orderedWishes(goals?.wishes.orEmpty()) // Buy now first, as on the phone
     WatchList {
         item { TitleItem("Can I buy it?") }
         if (wishes.isEmpty()) item { ListHeader("Your wishlist is empty") }
@@ -325,8 +325,8 @@ fun SettingsScreen(store: WatchStore, onFlush: () -> Unit) {
         item { SettingRow("Phone", if (reachable) "Connected" else if (last > 0) "Last seen ${fmt.asOf(last, now).removePrefix("as of ")}" else "Not connected") }
         item { SettingRow("Speak answers", if (settings.speakAnswers) "On" else "Off · buzz instead", onClick = { store.updateSettings { it.copy(speakAnswers = !it.speakAnswers) } }) }
         item { SettingRow("Haptics", if (settings.haptics) "On" else "Off", onClick = { store.updateSettings { it.copy(haptics = !it.haptics) } }) }
-        item { SettingRow("Data", today?.let { fmt.asOf(it.asOf, now) } ?: "Nothing yet") }
-        item { SettingRow("Waiting to sync", "${queue.waiting.size} quick adds · tap to send", onClick = onFlush) }
+        item { SettingRow("Data", today?.let { fmt.asOf(it.asOf, now) } ?: "Nothing yet", mono = today != null) }
+        item { SettingRow("Waiting to sync", "${queue.waiting.size} quick adds · tap to send", mono = true, onClick = onFlush) }
         item { SettingRow("Version", "Ledgerline watch 0.1.0") }
     }
 }

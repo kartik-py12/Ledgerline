@@ -187,9 +187,10 @@ class QuickAddModelTest {
         val picks = QuickAddModel.picks(recent)
         assertEquals("Campus", picks[0].label, "long payees shorten to the first word")
         assertEquals("Campus Canteen", picks[0].note)
-        assertEquals("Reliance Jio", picks[1].label)
+        assertTrue(picks.none { it.label == "Reliance Jio" }, "paid once: not a quick pick")
+        assertEquals("Chai", picks[1].label, "then the defaults")
         assertTrue(picks.none { it.label == "Stipend" })
-        assertEquals(6, picks.size)
+        assertEquals(QuickAddModel.MAX_PICKS, picks.size)
         assertEquals(picks.map { it.label.lowercase() }.toSet().size, picks.size)
         assertEquals(QuickAddModel.DEFAULT_PICKS, QuickAddModel.picks(null))
     }

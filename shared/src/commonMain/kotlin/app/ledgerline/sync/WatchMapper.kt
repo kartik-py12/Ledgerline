@@ -171,6 +171,12 @@ object WatchMapper {
         Lane.SOMEDAY -> WatchLane.SOMEDAY
     }
 
+    private fun laneRank(l: Lane): Int = when (l) {
+        Lane.BUY_NOW -> 0
+        Lane.PLAN -> 1
+        Lane.SOMEDAY -> 2
+    }
+
     fun goal(g: Goal, today: LocalDate): GoalDto = GoalDto(
         id = g.id,
         name = g.name,
@@ -184,8 +190,10 @@ object WatchMapper {
     )
 
     /**
-     * Goals (not archived, by priority) plus the top wishes from the planner's wishlist plan,
-     * which already comes most-wanted first.
+     * Goals (not archived, by priority) plus the top wishes from the planner's wishlist plan: Buy now
+     * first, then Plan, then Someday (the phone's lane order), most wanted first within a lane as the
+     * planner gives them. The lane order is applied before the cut to [maxWishes], so a wish that can
+     * be bought now always reaches the watch.
      */
     fun goals(
         goals: List<Goal>,
@@ -195,7 +203,7 @@ object WatchMapper {
         maxWishes: Int = WatchPaths.GOALS_MAX_WISHES,
     ): GoalsDto = GoalsDto(
         goals = goals.filterNot { it.archived }.sortedWith(compareBy<Goal>({ it.priority }, { it.id })).map { goal(it, today) },
-        wishes = plans.take(maxWishes).map { p ->
+        wishes = plans.sortedBy { laneRank(it.answer.lane) }.take(maxWishes).map { p ->
             WishDto(
                 id = p.wish.id,
                 name = p.wish.name,

@@ -183,7 +183,7 @@ fun TodayScreen(store: WatchStore, go: (String) -> Unit) {
             queue.rejected.firstOrNull()?.let { r ->
                 WatchChip("Not saved: ${fmt.amount(r.request.amount)}", secondary = r.message, onClick = { store.dismissRejected(r.clientId) })
             }
-            WatchChip("Recent", secondary = "Today · ${fmt.amount((today?.spent ?: 0) + queue.pendingSpentPaise)}", onClick = { go(Routes.RECENT) })
+            WatchChip("Recent", secondary = "Today · ${fmt.amount((today?.spent ?: 0) + queue.pendingSpentPaise)}", secondaryMono = true, onClick = { go(Routes.RECENT) })
             WatchChip("Quick add", primary = true, onClick = { go(Routes.QUICK_ADD) })
             WatchChip("Goals", secondary = "Can I buy it?", onClick = { go(Routes.GOALS) })
             if (mac.askVisible) WatchChip("Ask", secondary = mac.label, onClick = { go(Routes.ASK) })
