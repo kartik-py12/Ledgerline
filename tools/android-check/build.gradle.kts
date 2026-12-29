@@ -2,7 +2,7 @@
 // Maven are unreachable (docs/BUILD.md "Android without Google Maven"). Included by settings.gradle.kts
 // only when the Android switch is OFF and scripts/make-local-sdk.sh has produced android.jar.
 //
-// It compiles :capture's Kotlin sources with plain kotlin-jvm against that android.jar and :shared.
+// It compiles :capture's Kotlin sources (and runs capture/src/test) with plain kotlin-jvm against that android.jar and :shared.
 // Files that import androidx.* or com.google.* (WorkManager, core-ktx, Play services) cannot be checked
 // here and are skipped; run `./gradlew :androidCheck:skippedFiles` to list them. CI is the real check.
 plugins {
@@ -40,6 +40,15 @@ sourceSets {
             exclude { element -> element.file.absolutePath in skip }
         }
     }
+    // capture/'s unit tests are pure JVM (fakes for the store, the sink and the Gmail API), so they
+    // run here as well as on CI (testDebugUnitTest).
+    test {
+        kotlin { srcDir(rootProject.layout.projectDirectory.dir("capture/src/test/kotlin").asFile) }
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    systemProperty("capture.main", rootProject.layout.projectDirectory.dir("capture/src/main").asFile.absolutePath)
 }
 
 kotlin {
@@ -60,6 +69,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.datetime)
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit)
 }
 
 tasks.register("skippedFiles") {

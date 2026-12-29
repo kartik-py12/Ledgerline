@@ -113,7 +113,7 @@ class FakeSharingServer(ashaPaidFirst: Boolean = false) {
 }
 
 /** The app's object graph without Android: real writer, controller, hub client (unpaired), repository and sharing bridge. */
-class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, ashaPaidFirst: Boolean = false) : AutoCloseable {
+class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, ashaPaidFirst: Boolean = false, macAi: MacAiSwitch = MacAiSwitch { null }) : AutoCloseable {
     private val exec = Executors.newSingleThreadExecutor()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val writer = LedgerWriter({ book }, scope, exec.asCoroutineDispatcher())
@@ -128,7 +128,7 @@ class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, asha
     private var ids = 0
     val outbox = client?.let { SharingOutbox(it, MemoryOutboxStore(), { now }) { "id-${++ids}" } }
     val sharing = SharingBridge(client, outbox, newId = { "exp-${++ids}" })
-    val repo = AppLedgerRepository(scope, writer, controller, capture, sharing, env, macAi = MacAiSwitch { null }, clock = { now })
+    val repo = AppLedgerRepository(scope, writer, controller, capture, sharing, env, macAi = macAi, clock = { now })
 
     suspend fun start() {
         controller.start()

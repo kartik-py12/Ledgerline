@@ -13,13 +13,19 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import app.ledgerline.android.system.AndroidPlatform
+import app.ledgerline.android.system.ConfirmDialogs
+import app.ledgerline.android.system.InviteText
+import app.ledgerline.android.system.PairChoice
 import app.ledgerline.android.system.GoogleIdTokens
 import app.ledgerline.android.system.HeldAnswerNotifier
 import app.ledgerline.android.system.Onboarding
 import app.ledgerline.android.system.PaymentNotifier
 import app.ledgerline.android.watch.WatchPresence
+import app.ledgerline.capture.core.GmailSwitch
 import app.ledgerline.capture.gmail.GmailSyncWorker
 import app.ledgerline.hub.PairResult
+import app.ledgerline.hub.PairReview
+import app.ledgerline.hub.PairingGate
 import app.ledgerline.sync.PaymentNotificationContract
 import app.ledgerline.ui.components.Tab
 import app.ledgerline.ui.data.Permission
@@ -32,8 +38,8 @@ import app.ledgerline.ui.LedgerlineApp as LedgerlineUi
 /**
  * Hosts the shared phone UI (:ui [LedgerlineUi]) over the app's repository and [AndroidPlatform],
  * forwards system back to the [Navigator], and handles:
- *  - `wristline://pair?...` from the Mac's QR (scanned with the camera app): pairs with the hub;
- *  - `ledgerline://invite/<token>` from a sharing invite: signs in to sharing with the invite;
+ *  - `wristline://pair?...` from the Mac's QR (scanned with the camera app): after the owner confirms the Mac's id, pairs with the hub;
+ *  - `ledgerline://invite/<token>` from a sharing invite: after the owner confirms, signs in to sharing with the invite;
  *  - taps on the new-payment notification and its Split / Not mine actions: opens that payment.
  * CI-only file (androidx.activity, Compose host).
  */
@@ -76,6 +82,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         graph.hub.hold("foreground", true)
+        graph.writer.retryOpen() // the ledger may have failed to open (Keystore locked); try again
         lifecycleScope.launch {
             graph.controller.refresh()
             graph.env.watchReachable = WatchPresence.reachable(this@MainActivity)
@@ -116,7 +123,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Gmail capture isn't configured in this build.", Toast.LENGTH_LONG).show()
             return
         }
-        graph.settings.gmailEnabled = true
+        GmailSwitch.connect(app.captureStore) // the switch the Gmail worker and boot receiver read
         lifecycleScope.launch {
             val pi = runCatching { app.gmailAuth.consentIntent() }.getOrNull()
             if (pi != null) gmailConsent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
@@ -131,8 +138,19 @@ class MainActivity : ComponentActivity() {
         when {
             data != null && data.scheme == "wristline" && data.host == "pair" -> pairMac(data.toString())
             data != null && data.scheme == "ledgerline" && data.host == "invite" -> {
-                pendingInvite = data.lastPathSegment
-                signInToSharing()
+                // Review finding 5: an invite link never joins on its own; the owner confirms first.
+                val code = InviteText.code(data.lastPathSegment) ?: return
+                lifecycleScope.launch {
+                    val preview = graph.sharing?.let { s -> runCatching { s.previewInvite(code) }.getOrNull() }
+                    if (preview != null && !preview.valid) {
+                        Toast.makeText(this@MainActivity, InviteText.INVALID, Toast.LENGTH_LONG).show()
+                    } else {
+                        ConfirmDialogs.invite(this@MainActivity, preview) {
+                            pendingInvite = code
+                            signInToSharing()
+                        }
+                    }
+                }
             }
             action == HeldAnswerNotifier.ACTION_ASK -> navigator.openOverlay()
             action in setOf(PaymentNotifier.ACTION_OPEN, PaymentNotificationContract.ACTION_SPLIT, PaymentNotificationContract.ACTION_NOT_MINE) -> {
@@ -144,14 +162,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * A pairing link never pairs on its own (review finding 5): [PairingGate] refuses addresses outside
+     * the home network (unless the relay is on) and the owner confirms the Mac's id, "Replace <Mac>?"
+     * when one is paired. Mac AI is never turned back on by a link, only by the owner's choice here.
+     */
     private fun pairMac(link: String) {
+        val review = PairingGate.review(link, graph.hub.pairedMac, graph.settings.relayAllowed, graph.settings.macAiOff, System.currentTimeMillis())
+        when (review) {
+            is PairReview.Refused -> Toast.makeText(this, review.reason, Toast.LENGTH_LONG).show()
+            is PairReview.Confirm -> ConfirmDialogs.pair(this, review) { choice -> doPair(link, choice) }
+        }
+    }
+
+    private fun doPair(link: String, choice: PairChoice) {
         Toast.makeText(this, "Pairing with your Mac…", Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             when (val r = graph.hub.pairWithQr(link)) {
                 is PairResult.Paired -> {
-                    graph.settings.macAiOff = false
+                    if (choice == PairChoice.PAIR_AND_TURN_ON_AI) graph.settings.macAiOff = false
                     Toast.makeText(this@MainActivity, "Paired with ${r.macName}", Toast.LENGTH_SHORT).show()
-                    graph.controller.syncNow()
+                    if (!graph.settings.macAiOff) graph.controller.syncNow()
                 }
                 is PairResult.Failed -> Toast.makeText(this@MainActivity, r.reason, Toast.LENGTH_LONG).show()
             }

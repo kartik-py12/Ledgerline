@@ -2,6 +2,7 @@ package app.ledgerline.capture.gmail
 
 import app.ledgerline.capture.core.CaptureStore
 import app.ledgerline.capture.core.EvidenceSink
+import app.ledgerline.capture.core.GmailSwitch
 import app.ledgerline.capture.core.GmailTokenProvider
 import app.ledgerline.core.Source
 import app.ledgerline.parse.email.EmailParser
@@ -15,7 +16,8 @@ import java.io.IOException
 
 /** How a sync run ended; the worker maps it to a WorkManager Result. */
 sealed interface SyncOutcome {
-    data class Done(val fetched: Int, val evidence: Int) : SyncOutcome
+    /** [remaining]: ids listed but left in the backlog for the next run (over the per-run fetch cap). */
+    data class Done(val fetched: Int, val evidence: Int, val remaining: Int = 0) : SyncOutcome
     /** Not signed in, Gmail turned off, empty allowlist, or still in failure backoff. */
     data class Skipped(val why: String) : SyncOutcome
     /** Network or server trouble: try again later. */
@@ -27,6 +29,15 @@ sealed interface SyncOutcome {
 /**
  * One Gmail sync pass: plan (full search or history), list new ids, fetch, parse, hand Evidence
  * to the sink, save the bookkeeping. Pure Kotlin over [GmailApi], so it is tested with a fake.
+ *
+ * Gmail is not stopped by the capture pause, on purpose (review item 22): the pause is "don't read
+ * my screen or notifications for a while"; Gmail reads only bank alert mail from the allowlisted
+ * senders the owner connected, through its own switch ([GmailSwitch]).
+ *
+ * Nothing listed is dropped (review finding 14): ids over [maxFetchPerRun] go to the store's backlog
+ * and are fetched first next run, and a history list longer than [maxPages] keeps the ids it read
+ * and also searches the days since the last good run, because the historyId can't be advanced
+ * past pages that were never read.
  */
 class GmailSyncRunner(
     private val api: GmailApi,
@@ -64,33 +75,42 @@ class GmailSyncRunner(
         return try {
             var state = state0
             var plan = GmailSyncPlanner.plan(state, now, cfg)
-            var ids: List<String> = emptyList()
+            // Oldest first. Ids from the search are already sender-filtered; the rest get a metadata check.
+            val listed = ArrayList<String>()
+            val searched = HashSet<String>()
             var newHistoryId: String? = null
-            var incremental = false
             if (plan is SyncPlan.Incremental) {
                 val pages = historyPages(plan.startHistoryId, ::call)
-                if (pages == null) {
+                if (pages == null || pages.truncated) {
+                    pages?.let { listed += it.ids }
+                    // Too old (404) or longer than the page cap: search the days since the last good run.
                     state = GmailSyncPlanner.afterHistoryExpired(state)
                     plan = GmailSyncPlanner.plan(state, now, cfg)
                 } else {
-                    ids = pages.first; newHistoryId = pages.second; incremental = true
+                    listed += pages.ids; newHistoryId = pages.historyId
                 }
             }
             when (plan) {
                 SyncPlan.Disabled -> return SyncOutcome.Skipped("no senders")
                 is SyncPlan.Full -> {
-                    ids = listPages(plan.query, ::call)
+                    // Search answers newest first, so a cut search keeps the newest; the backlog and
+                    // the next run's history pick up the rest.
+                    val found = listPages(plan.query, ::call).reversed()
+                    searched += found
+                    listed += found
                     val profile = call { api.getProfile(it) }
                     checkOk(profile)
                     newHistoryId = GmailPayload.decodeHistoryId(profile.body)
                 }
                 is SyncPlan.Incremental -> Unit
             }
-            val fresh = GmailSyncPlanner.newIds(state, ids.reversed()).take(maxFetchPerRun)
+            val all = GmailSyncPlanner.newIds(state, store.gmailBacklog() + listed)
+            val fresh = all.take(maxFetchPerRun)
+            val later = all.drop(maxFetchPerRun).take(MAX_BACKLOG)
             var evidence = 0
             val handled = ArrayList<String>()
             for (id in fresh) {
-                if (incremental) {
+                if (id !in searched) {
                     val meta = call { api.getMessage(it, id, metadataOnly = true) }
                     if (meta.code == 404) { handled += id; continue }
                     checkOk(meta)
@@ -111,10 +131,13 @@ class GmailSyncRunner(
                 }
                 handled += id
             }
+            store.saveGmailBacklog(later)
             store.saveGmailSync(GmailSyncPlanner.afterSuccess(state, handled, newHistoryId, now))
-            SyncOutcome.Done(fresh.size, evidence)
+            GmailSwitch.authOk(store)
+            SyncOutcome.Done(fresh.size, evidence, remaining = later.size)
         } catch (e: AuthException) {
             store.saveGmailSync(GmailSyncPlanner.afterFailure(store.gmailSync()))
+            GmailSwitch.authNeeded(store)
             SyncOutcome.AuthNeeded
         } catch (e: IOException) {
             store.saveGmailSync(GmailSyncPlanner.afterFailure(store.gmailSync()))
@@ -122,8 +145,10 @@ class GmailSyncRunner(
         }
     }
 
-    /** Ids from users.history.list, or null when Gmail says the historyId is too old (404). */
-    private suspend fun historyPages(start: String, call: suspend (suspend (String) -> GmailResponse) -> GmailResponse): Pair<List<String>, String?>? {
+    private class HistoryList(val ids: List<String>, val historyId: String?, val truncated: Boolean)
+
+    /** Ids from users.history.list (oldest first), or null when Gmail says the historyId is too old (404). */
+    private suspend fun historyPages(start: String, call: suspend (suspend (String) -> GmailResponse) -> GmailResponse): HistoryList? {
         val ids = ArrayList<String>()
         var page: String? = null
         var hid: String? = null
@@ -134,9 +159,9 @@ class GmailSyncRunner(
             val h = GmailPayload.decodeHistory(r.body)
             ids += h.addedIds
             hid = GmailSyncPlanner.maxHistoryId(hid, h.historyId)
-            page = h.nextPageToken ?: return ids.distinct() to hid
+            page = h.nextPageToken ?: return HistoryList(ids.distinct(), hid, truncated = false)
         }
-        return ids.distinct() to hid
+        return HistoryList(ids.distinct(), hid, truncated = true)
     }
 
     private suspend fun listPages(query: String, call: suspend (suspend (String) -> GmailResponse) -> GmailResponse): List<String> {
@@ -153,6 +178,11 @@ class GmailSyncRunner(
     }
 
     private class AuthException : Exception()
+
+    private companion object {
+        /** Ids kept for later runs at most (about ten runs' worth at the default cap). */
+        const val MAX_BACKLOG = 2_000
+    }
 
     private fun checkOk(r: GmailResponse) {
         when {

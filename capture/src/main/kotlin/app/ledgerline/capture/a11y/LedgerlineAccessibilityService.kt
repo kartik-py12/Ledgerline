@@ -23,7 +23,7 @@ import app.ledgerline.capture.core.NodeSource
 class LedgerlineAccessibilityService : AccessibilityService() {
     private lateinit var thread: HandlerThread
     private lateinit var worker: Handler
-    private lateinit var processor: CaptureProcessor
+    @Volatile private var processor: CaptureProcessor? = null
     private val pendingPackage = java.util.concurrent.atomic.AtomicReference<String?>(null)
     private val captureRunnable = Runnable { captureNow() }
 
@@ -31,30 +31,41 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         thread = HandlerThread("ledgerline-a11y").also { it.start() }
         worker = Handler(thread.looper)
-        processor = CaptureRuntime.processor(this)
-        // Narrow the event stream to the packages the rules know. The XML lists the bundled set;
-        // a rule override in filesDir/capture-rules can add a package, and only this app writes there.
-        serviceInfo = serviceInfo?.apply { packageNames = processor.screenPackages.toTypedArray() }
+        // Rules (JSON) load on the worker thread, not the main thread (review finding 18).
+        val main = Handler(mainLooper)
+        worker.post {
+            val p = CaptureRuntime.processor(this)
+            processor = p
+            // Narrow the event stream to the packages the rules know. The XML lists the bundled set;
+            // a rule override in filesDir/capture-rules can add a package, and only this app writes there.
+            main.post { serviceInfo = serviceInfo?.apply { packageNames = p.screenPackages.toTypedArray() } }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && e.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
         val pkg = e.packageName?.toString() ?: return
-        if (!::processor.isInitialized || !processor.wantsScreen(pkg, System.currentTimeMillis())) return
+        val p = processor ?: return
+        if (!p.wantsScreen(pkg, System.currentTimeMillis())) return
         pendingPackage.set(pkg)
         worker.removeCallbacks(captureRunnable)
         worker.postDelayed(captureRunnable, DEBOUNCE_MS)
     }
 
     private fun captureNow() {
-        val pkg = pendingPackage.getAndSet(null) ?: return
+        val p = processor ?: return
+        val pkg = pendingPackage.get() ?: return
+        val now = System.currentTimeMillis()
+        // Evaluated this package moments ago: read the latest window a little later instead (never dropped).
+        val wait = p.screenDelay(pkg, now)
+        if (wait > 0) { worker.removeCallbacks(captureRunnable); worker.postDelayed(captureRunnable, wait); return }
+        pendingPackage.compareAndSet(pkg, null)
         val root = rootInActiveWindow ?: return
         if (root.packageName?.toString() != pkg) return
-        val now = System.currentTimeMillis()
-        if (!processor.wantsScreen(pkg, now)) return
+        if (!p.wantsScreen(pkg, now)) return
         val tree = NodeFlattener.flatten(root, AndroidNodes)
-        processor.onScreen(pkg, tree, now)
+        p.onScreen(pkg, tree, now)
     }
 
     override fun onInterrupt() {
@@ -62,6 +73,7 @@ class LedgerlineAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        processor?.flushHealth()
         if (::thread.isInitialized) thread.quitSafely()
         super.onDestroy()
     }

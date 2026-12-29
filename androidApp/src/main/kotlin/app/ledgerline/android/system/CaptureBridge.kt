@@ -18,4 +18,5 @@ class CaptureBridge(private val context: Context) : CaptureControl {
     override fun resume() = CaptureRuntime.resume(context)
     override fun setQuiet(app: String, quiet: Boolean) = CaptureRuntime.setQuiet(context, app, quiet)
     override fun onChange(listener: () -> Unit) = store.addListener(listener)
+    override fun refreshTile() = CaptureRuntime.refreshTile(context)
 }

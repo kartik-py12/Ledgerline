@@ -14,6 +14,10 @@ interface CaptureStore {
     fun gmailSync(): GmailSyncState
     fun saveGmailSync(s: GmailSyncState)
 
+    /** Gmail ids listed but not fetched yet (over a run's fetch cap), oldest first; fetched before anything new. */
+    fun gmailBacklog(): List<String>
+    fun saveGmailBacklog(ids: List<String>)
+
     /** Last Gmail attempt (success or failure), for the failure backoff. */
     fun gmailLastAttemptAt(): Long?
     fun setGmailLastAttemptAt(at: Long)
@@ -35,6 +39,7 @@ class MemoryCaptureStore(
 ) : CaptureStore {
     private val listeners = mutableListOf<() -> Unit>()
     private var lastAttempt: Long? = null
+    private var backlog: List<String> = emptyList()
     private fun fire() = listeners.toList().forEach { it() }
 
     override fun state() = s
@@ -43,6 +48,8 @@ class MemoryCaptureStore(
     @Synchronized override fun updateHealth(f: (HealthState) -> HealthState) { h = f(h) }
     override fun gmailSync() = g
     override fun saveGmailSync(s: GmailSyncState) { g = s }
+    override fun gmailBacklog() = backlog
+    override fun saveGmailBacklog(ids: List<String>) { backlog = ids }
     override fun gmailLastAttemptAt() = lastAttempt
     override fun setGmailLastAttemptAt(at: Long) { lastAttempt = at }
     override fun screenRuleOverrides() = overrides

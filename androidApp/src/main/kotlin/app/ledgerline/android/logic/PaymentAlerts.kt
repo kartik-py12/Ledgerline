@@ -61,7 +61,7 @@ class PaymentAlerts(private val recentMs: Long = 30 * 60_000L) {
             val account = accounts.firstOrNull { it.id == t.accountId }?.let { WatchMapper.shortName(it) }
             Alert(
                 txnId = t.id,
-                title = PaymentNotificationContract.title(t.amountPaise, t.counterparty?.let { ReplicaMapper.merchantName(it) }),
+                title = PaymentNotificationContract.title(t.amountPaise, Payees.scrub(t.counterparty)),
                 text = PaymentNotificationContract.text(account, leftTodayPaise),
                 vibration = PaymentNotificationContract.vibration(leftTodayPaise),
                 choices = PaymentNotificationContract.categoryChoices(categories, listOfNotNull(t.categoryId)),
