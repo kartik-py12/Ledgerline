@@ -4,7 +4,7 @@
 //
 // Classic setup: com.android.library + kotlin("multiplatform") androidTarget(), with AGP 9's
 // android.builtInKotlin=false / android.newDsl=false opt-outs (gradle.properties). Compose
-// Multiplatform 1.6.11 (pinned, see gradle/libs.versions.toml) supports resources only this way.
+// Multiplatform 1.6.11 (pinned, see gradle/libs.versions.toml) supports androidTarget() only this way.
 //
 // The applying module sets ext.ledgerlineNamespace, then applies "com.android.library" and this file
 // BEFORE its kotlin { } block (so the androidMain source set exists there).
@@ -18,16 +18,25 @@ android {
     defaultConfig {
         minSdk = v("android-minSdk")
     }
+    if (project.ext.has("ledgerlineAndroidResDir")) {
+        // A plain directory (not a Provider): AGP 9 refuses Providers in the SourceSet API.
+        sourceSets.main.res.srcDirs += project.ext.ledgerlineAndroidResDir
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
 
+// Script plugins don't see the Kotlin plugin's classes by name, so load JvmTarget through the
+// kotlin extension's own class loader.
+def jvmTargetClass = project.extensions.getByName("kotlin").getClass().classLoader
+        .loadClass("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
+
 kotlin {
     androidTarget {
         compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            jvmTarget.set(jvmTargetClass.JVM_17)
         }
     }
 }
