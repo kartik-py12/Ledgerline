@@ -14,14 +14,17 @@ val androidJar: String = extra["ledgerline.localAndroidJar"] as String
 val checkedDirs = listOf("capture/src/main/kotlin", "capture/src/main/java")
     .map { rootProject.layout.projectDirectory.dir(it).asFile }
 
-fun usesGoogleMavenOnly(text: String): Boolean =
-    Regex("""^import\s+(androidx\.|com\.google\.)""", RegexOption.MULTILINE).containsMatchIn(text)
+// An object (not a script-level function) so task actions stay configuration-cache friendly.
+object GoogleOnlyImports {
+    private val pattern = Regex("""^import\s+(androidx\.|com\.google\.)""", RegexOption.MULTILINE)
+    fun foundIn(file: java.io.File): Boolean = pattern.containsMatchIn(file.readText())
+}
 
 sourceSets {
     main {
         kotlin {
             checkedDirs.forEach { srcDir(it) }
-            exclude { element -> !element.isDirectory && usesGoogleMavenOnly(element.file.readText()) }
+            exclude { element -> !element.isDirectory && GoogleOnlyImports.foundIn(element.file) }
         }
     }
 }
@@ -53,7 +56,7 @@ tasks.register("skippedFiles") {
     doLast {
         val skipped = dirs.filter { it.isDirectory }.flatMap { d ->
             d.walkTopDown().filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
-                .filter { usesGoogleMavenOnly(it.readText()) }.toList()
+                .filter { GoogleOnlyImports.foundIn(it) }.toList()
         }
         if (skipped.isEmpty()) println("androidCheck: every capture/ source file is compile-checked.")
         else skipped.forEach { println("androidCheck: skipped (Google Maven only deps) ${it.path}") }

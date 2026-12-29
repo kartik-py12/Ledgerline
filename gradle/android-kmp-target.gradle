@@ -24,10 +24,15 @@ android {
     }
 }
 
+// Script plugins don't see the Kotlin plugin's classes by name, so load JvmTarget through the
+// kotlin extension's own class loader.
+def jvmTargetClass = project.extensions.getByName("kotlin").getClass().classLoader
+        .loadClass("org.jetbrains.kotlin.gradle.dsl.JvmTarget")
+
 kotlin {
     androidTarget {
         compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            jvmTarget.set(jvmTargetClass.JVM_17)
         }
     }
 }
