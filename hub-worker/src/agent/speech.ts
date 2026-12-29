@@ -3,6 +3,7 @@
  * and parsing of currency amounts so the validator can check them against tool results.
  */
 import { sentenceCount, wordCount } from "../util/text.js";
+import { foldText } from "./numbers.js";
 
 export const SPEECH_MAX_WORDS = 35;
 export const SPEECH_MAX_SENTENCES = 2;
@@ -72,7 +73,8 @@ export function trimSpeech(s: string): string {
  * Currency amounts written in text, in paise: "₹30k", "₹ 29,900", "Rs. 420", "INR 1.2 lakh",
  * "30,000 rupees". Plain numbers without a currency marker are ignored (counts, dates, days).
  */
-export function parseAmounts(s: string): number[] {
+export function parseAmounts(text: string): number[] {
+  const s = foldText(text);
   const out: number[] = [];
   const mult = (unit: string | undefined): number => {
     const u = (unit ?? "").toLowerCase();
@@ -90,7 +92,8 @@ export function parseAmounts(s: string): number[] {
 }
 
 /** Every plain number in a text, read as rupees (for web results: "₹29,900", "29900", "29,990.00"). */
-export function rupeeNumbersInText(s: string): number[] {
+export function rupeeNumbersInText(text: string): number[] {
+  const s = foldText(text);
   const out = new Set<number>(parseAmounts(s));
   for (const m of s.matchAll(/\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?/g)) {
     const v = Number(m[0].replace(/,/g, ""));
@@ -106,6 +109,24 @@ export function isRoundingOf(spokenPaise: number, verified: Iterable<number>, to
     const a = Math.abs(v);
     if (a === 0) continue;
     if (Math.abs(Math.abs(spokenPaise) - a) <= Math.max(a * tolerance, 100)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when `spokenPaise` is `truePaise` exactly or rounded to a whole decimal unit (₹1, ₹10,
+ * ₹100, …) no coarser than a tenth of the value: ₹30k for ₹29,900, ₹42.5k for ₹42,480, ₹2.5 lakh
+ * for ₹2.49 lakh, ₹417 for ₹416.67. That covers every form rupeesForSpeech produces and the
+ * other ways people round, with at most 5% error, and nothing else (review B2: the old 6% band
+ * accepted ₹95k for ₹90k).
+ */
+export function isSpokenRounding(spokenPaise: number, truePaise: number): boolean {
+  if (spokenPaise === truePaise) return true;
+  const s = Math.abs(spokenPaise);
+  const v = Math.abs(truePaise);
+  if (v === 0) return false;
+  for (let unit = 100; unit <= Math.max(100, v / 10); unit *= 10) {
+    if (Math.round(v / unit) * unit === s) return true;
   }
   return false;
 }

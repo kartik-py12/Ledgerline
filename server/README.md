@@ -35,7 +35,7 @@ npm run openapi               # regenerates openapi.json (a test fails if it is 
 
 Self-hosting: `cp .env.example .env`, fill it in, `docker compose up -d`. The container applies migrations,
 then serves on port 3000 (bound to 127.0.0.1 in the compose file; put a TLS reverse proxy in front and set
-`TRUST_PROXY=true`).
+`TRUST_PROXY=loopback, uniquelocal`; the server refuses to start in production without a `TRUST_PROXY` value).
 
 ## Environment
 
@@ -55,7 +55,7 @@ then serves on port 3000 (bound to 127.0.0.1 in the compose file; put a TLS reve
 | `INVITE_BASE_URL` | `ledgerline://invite/` | Invite links are this plus the token. |
 | `FCM_SERVICE_ACCOUNT_PATH` | unset | Path to a Firebase service-account JSON (never commit it). Unset = push disabled. |
 | `LOG_LEVEL` | `info` | pino level; `silent` in tests. Authorization headers and invite tokens are redacted. |
-| `TRUST_PROXY` | `false` | Set `true` behind a reverse proxy. |
+| `TRUST_PROXY` | `false`; **required** when `NODE_ENV=production` | Which proxies may set `X-Forwarded-For`: a comma list of addresses/CIDRs or `loopback`/`linklocal`/`uniquelocal`, a hop count, `true` (any; only if the port is reachable solely through the proxy) or `false` (direct clients). Rate limits are in memory, per server process. |
 | `MIGRATIONS_DIR` | `./migrations` | Override only if you move the SQL files. |
 
 ## API

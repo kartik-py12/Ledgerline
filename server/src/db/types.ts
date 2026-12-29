@@ -50,6 +50,8 @@ export interface GroupsTable {
   updatedAt: Ts;
   deletedAt: Date | null;
   deletedBy: string | null;
+  /** The group's change counter; bumped under the group row lock (migration 0003). */
+  changeSeq: Defaulted<number>;
 }
 
 export interface GroupMembersTable {
@@ -89,6 +91,8 @@ export interface ExpensesTable {
   expenseDate: string;
   splitType: SplitTypeDb;
   version: Defaulted<number>;
+  /** The group counter value of this row's last change. Required on every write. */
+  changeSeq: number;
   requestHash: string;
   createdBy: string;
   updatedBy: string;
@@ -133,6 +137,8 @@ export interface SettlementsTable {
   note: string | null;
   settledOn: string;
   version: Defaulted<number>;
+  /** The group counter value of this row's last change. Required on every write. */
+  changeSeq: number;
   requestHash: string;
   createdBy: string;
   createdAt: Ts;
@@ -168,6 +174,8 @@ export interface DeviceTokensTable {
   userId: string;
   token: string;
   platform: 'android' | 'wear' | 'ios' | 'web';
+  /** The session (refresh-token family) that registered it; null on rows from before 0004. */
+  sessionId: string | null;
   createdAt: Ts;
   lastSeenAt: Ts;
 }

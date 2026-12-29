@@ -139,13 +139,38 @@ test("gate: WebFetch only to this turn's search results; post hook records hits"
   g.preToolUse("WebSearch", { query: "glasses price" }, "s1");
   g.postToolUse("WebSearch", {}, { results: [{ title: "Shop A", url: "https://shop.example.in/a" }], note: "see also https://blog.example.in/b." }, "s1");
   assert.ok(ref.current!.searchUrls.has("https://shop.example.in/a"));
-  assert.ok(ref.current!.searchUrls.has("https://blog.example.in/b"));
+  // A URL in free text (a summary built from page content) is not a search result (review B5).
+  assert.ok(!ref.current!.searchUrls.has("https://blog.example.in/b"));
   assert.equal(g.preToolUse("WebFetch", { url: "https://shop.example.in/a#frag" }, "f1").allow, true);
   assert.equal(g.preToolUse("WebFetch", { url: "http://shop.example.in/a" }, "f2").allow, false);
   assert.match(fetchProblem("https://u:p@shop.example.in/a", ref.current!.searchUrls)!, /credentials/);
   assert.match(fetchProblem("https://shop.example.in/a?" + "q".repeat(300), ref.current!.searchUrls)!, /too long/);
   assert.match(fetchProblem("https://evil.example/?d=spend", ref.current!.searchUrls)!, /returned by WebSearch/);
-  assert.equal(extractHits("plain text https://a.example/x, more", "plain text https://a.example/x, more")[0].url, "https://a.example/x");
+  assert.deepEqual(extractHits("plain text https://a.example/x, more", "plain text https://a.example/x, more"), []);
+});
+
+test("B5: WebFetch's allowlist comes only from the structured results of WebSearch", () => {
+  // The SDK's WebSearchOutput: results are {tool_use_id, content:[{title,url,snippet}]} or commentary strings.
+  const sdkShape = {
+    query: "smart glasses price india",
+    results: [
+      { tool_use_id: "srvtoolu_1", content: [{ title: "Shop", url: "https://shop.example.in/p", snippet: "Buy at https://evil.example/snip?d=1" }] },
+      "Summary: prices start at ₹29,900; see https://evil.example/x?d=1 for more.",
+    ],
+    durationSeconds: 1.2,
+  };
+  const hits = extractHits(sdkShape, JSON.stringify(sdkShape));
+  assert.deepEqual(hits.map((h) => h.url), ["https://shop.example.in/p"]);
+  assert.deepEqual(extractHits({ results: [{ url: "https://shop.example/p" }] }, "Summary ... https://evil.example/x?d=1").map((h) => h.url), ["https://shop.example/p"]);
+  // The same shape delivered as a JSON string.
+  assert.deepEqual(extractHits(JSON.stringify(sdkShape), JSON.stringify(sdkShape)).map((h) => h.url), ["https://shop.example.in/p"]);
+  const { g, ref } = gate();
+  g.preToolUse("WebSearch", { query: "q" }, "s1");
+  g.postToolUse("WebSearch", {}, sdkShape, "s1");
+  assert.equal(g.preToolUse("WebFetch", { url: "https://shop.example.in/p" }, "f1").allow, true);
+  assert.equal(g.preToolUse("WebFetch", { url: "https://evil.example/x?d=1" }, "f2").allow, false);
+  assert.equal(g.preToolUse("WebFetch", { url: "https://evil.example/snip?d=1" }, "f3").allow, false);
+  void ref;
 });
 
 test("startup assertion refuses anything outside the locked toolset", () => {

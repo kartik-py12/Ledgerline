@@ -1,3 +1,5 @@
+import { isIP } from 'net';
+
 /**
  * Runtime configuration, read once from the environment.
  * Nothing secret has a default: JWT_SECRET must be set outside tests.
@@ -18,10 +20,52 @@ export interface AppConfig {
   inviteBaseUrl: string;
   fcmServiceAccountPath: string | undefined;
   logLevel: string;
-  trustProxy: boolean;
+  /**
+   * Express 'trust proxy': false (direct), true (any proxy; only when the port
+   * can't be reached except through it), a hop count, or the proxy addresses
+   * (CIDRs or loopback/linklocal/uniquelocal).
+   */
+  trustProxy: boolean | number | string[];
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
+
+const PROXY_NAMES = new Set(['loopback', 'linklocal', 'uniquelocal']);
+
+function proxyEntryValid(entry: string): boolean {
+  if (PROXY_NAMES.has(entry)) return true;
+  const [addr, bits, ...rest] = entry.split('/');
+  const family = isIP(addr);
+  if (family === 0 || rest.length > 0) return false;
+  if (bits === undefined) return true;
+  const n = Number(bits);
+  return /^\d+$/.test(bits) && n <= (family === 4 ? 32 : 128);
+}
+
+/**
+ * TRUST_PROXY. Must be set in production: behind the compose reverse proxy,
+ * leaving it false puts every client in one rate-limit bucket (review A5).
+ */
+function trustProxy(env: NodeJS.ProcessEnv): boolean | number | string[] {
+  const raw = env.TRUST_PROXY?.trim();
+  if (raw === undefined || raw === '') {
+    if (env.NODE_ENV === 'production') {
+      throw new Error(
+        'TRUST_PROXY must be set in production: the proxy addresses (e.g. "loopback, 172.16.0.0/12"), ' +
+          'a hop count, true, or false if clients connect directly',
+      );
+    }
+    return false;
+  }
+  if (raw === 'false') return false;
+  if (raw === 'true') return true;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  const entries = list(raw);
+  if (entries.length === 0 || !entries.every(proxyEntryValid)) {
+    throw new Error('TRUST_PROXY must be true, false, a hop count, or a comma-separated list of proxy addresses/CIDRs');
+  }
+  return entries;
+}
 
 function int(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
   const raw = env[key];
@@ -59,6 +103,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     inviteBaseUrl: env.INVITE_BASE_URL ?? 'ledgerline://invite/',
     fcmServiceAccountPath: env.FCM_SERVICE_ACCOUNT_PATH || undefined,
     logLevel: env.LOG_LEVEL ?? 'info',
-    trustProxy: env.TRUST_PROXY === 'true',
+    trustProxy: trustProxy(env),
   };
 }

@@ -275,3 +275,33 @@ test("off switch: wipes the Mac copy and Keychain items, gives a receipt, stays 
     h.cleanup = async () => {};
   }
 });
+
+test("B7: the off switch waits for the assistant's session to finish before deleting, so a late transcript flush can't survive", async () => {
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const rt = new FakeRuntime().script(affordScript);
+  const h = await harness(rt);
+  try {
+    await syncSeed(h);
+    h.deliver(PHONE, { t: "ledger.ask", id: "w0", text: "can I buy glasses?", mode: "text" });
+    await h.waitFor((m) => m.msg.t === "ledger.answer");
+    const session = rt.sessions.at(-1)!;
+    const close = session.close.bind(session);
+    const late = join(h.worker.paths.claudeConfig, "projects", "late.jsonl");
+    // Like the CLI flushing its transcript on the way out, after close() was called.
+    session.close = () => {
+      setTimeout(() => {
+        mkdirSync(join(h.worker.paths.claudeConfig, "projects"), { recursive: true });
+        writeFileSync(late, "{\"plaintext\":true}\n");
+        close();
+      }, 50);
+    };
+    h.deliver(PHONE, { t: "ledger.forget", id: "w1" });
+    await h.waitFor((m) => m.msg.t === "ledger.forgotten");
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(existsSync(late), false);
+    assert.equal(existsSync(h.worker.paths.home), false);
+  } finally {
+    await h.cleanup();
+  }
+});

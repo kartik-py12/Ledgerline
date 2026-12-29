@@ -12,6 +12,18 @@ import { GroupsService } from '../groups/groups.service';
 import { requireMember } from '../groups/group-access';
 import { CreateInviteDto, InviteAcceptedView, InviteCreatedView, InvitePreviewView } from './invites.dto';
 
+/** True while the invite's creator is an active member of the group. */
+async function inviterStillMember(db: Kysely<DB>, groupId: string, userId: string): Promise<boolean> {
+  const row = await db
+    .selectFrom('groupMembers')
+    .select(['id'])
+    .where('groupId', '=', groupId)
+    .where('userId', '=', userId)
+    .where('leftAt', 'is', null)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
 /**
  * Invite links. The token is random (256 bits), returned once, stored only
  * as a hash. A group invite may point at a placeholder member, which the
@@ -96,11 +108,15 @@ export class InvitesService {
         'g.deletedAt as groupDeletedAt',
         'm.displayName as placeholderName',
         'm.userId as placeholderUserId',
+        'i.groupId',
+        'i.createdBy',
       ])
       .where('i.tokenHash', '=', sha256(token))
       .executeTakeFirst();
     if (!inv) throw notFound('invite');
+    const inviterIn = inv.kind !== 'group' || (await inviterStillMember(this.db, inv.groupId as string, inv.createdBy));
     const valid =
+      inviterIn &&
       !inv.revokedAt &&
       inv.expiresAt.getTime() > Date.now() &&
       inv.useCount < inv.maxUses &&
@@ -149,6 +165,10 @@ export class InvitesService {
     }
 
     const groupId = inv.groupId as string;
+    // A group link speaks for the member who made it. Once they have left or
+    // been removed it opens nothing, so a removed member can't walk back in on
+    // a link they kept (review A1). Same 404 as a revoked link.
+    if (!(await inviterStillMember(trx, groupId, inv.createdBy))) throw notFound('invite');
     const existing = await trx
       .selectFrom('groupMembers')
       .select(['id'])

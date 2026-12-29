@@ -32,7 +32,7 @@ export class DevicesController {
   @HttpCode(204)
   @ApiNoContentResponse({ description: 'Registers this device for push (shared-expense events only).' })
   register(@CurrentUser() u: AuthUser, @Body() dto: RegisterDeviceDto): Promise<void> {
-    return this.notifications.registerDevice(u.userId, dto.token, dto.platform);
+    return this.notifications.registerDevice(u, dto.token, dto.platform);
   }
 
   @Delete()

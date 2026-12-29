@@ -4,12 +4,13 @@ import { Database, KYSELY } from '../db/database';
 import type { DB, SettlementsTable } from '../db/types';
 import { requestHash } from '../common/crypto';
 import { todayIst } from '../common/dates';
-import { conflict, idempotencyConflict, notFound, unprocessable, versionConflict } from '../common/errors';
+import { badRequest, conflict, idempotencyConflict, notFound, unprocessable, versionConflict } from '../common/errors';
 import { isUniqueViolation } from '../common/db-errors';
 import { ActivityService } from '../activity/activity.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireMember } from '../groups/group-access';
 import { GroupsService } from '../groups/groups.service';
+import { assertLeftMembersUntouched, settlementEffect } from '../groups/left-members';
 import { loadGroupLedger, netBalances, pairwise, simplified } from '../groups/ledger';
 import { buildUpiLink, formatRupees } from '../domain/upi';
 import {
@@ -48,6 +49,7 @@ export class SettlementsService {
       note: s.note,
       date: s.settledOn,
       version: s.version,
+      changeSeq: Number(s.changeSeq),
       createdBy: s.createdBy,
       createdAt: s.createdAt.toISOString(),
       updatedAt: s.updatedAt.toISOString(),
@@ -74,7 +76,7 @@ export class SettlementsService {
     let names: { from: string; to: string; toUserId: string | null; fromUserId: string | null } | undefined;
     try {
       await this.db.transaction().execute(async (trx) => {
-        await requireMember(trx, groupId, userId, { shareGroup: true });
+        await requireMember(trx, groupId, userId, { lockGroup: true });
         const members = await trx
           .selectFrom('groupMembers')
           .select(['id', 'displayName', 'userId', 'leftAt'])
@@ -91,10 +93,12 @@ export class SettlementsService {
         const from = byId.get(dto.fromMemberId)!;
         const to = byId.get(dto.toMemberId)!;
         names = { from: from.displayName, to: to.displayName, toUserId: to.userId, fromUserId: from.userId };
+        const changeSeq = await this.groups.touch(trx, groupId);
         const row = await trx
           .insertInto('settlements')
           .values({
             id: dto.id,
+            changeSeq,
             groupId,
             fromMemberId: dto.fromMemberId,
             toMemberId: dto.toMemberId,
@@ -107,7 +111,6 @@ export class SettlementsService {
           })
           .returningAll()
           .executeTakeFirstOrThrow();
-        await this.groups.touch(trx, groupId);
         await this.activity.record(trx, {
           groupId,
           actorId: userId,
@@ -159,6 +162,21 @@ export class SettlementsService {
 
   async list(userId: string, groupId: string, q: ListSettlementsQuery): Promise<SettlementView[]> {
     await requireMember(this.db, groupId, userId);
+    if (q.changedAfter !== undefined) {
+      if (q.offset !== undefined || ('updatedSince' in q && q.updatedSince !== undefined)) {
+        throw badRequest('bad_cursor', 'changedAfter is a keyset cursor; it does not combine with offset or updatedSince');
+      }
+      // Sync: keyset on the commit-ordered change counter, deletes included (review A3).
+      const rows = await this.db
+        .selectFrom('settlements')
+        .selectAll()
+        .where('groupId', '=', groupId)
+        .where('changeSeq', '>', q.changedAfter)
+        .orderBy('changeSeq')
+        .limit(q.limit ?? 50)
+        .execute();
+      return rows.map(SettlementsService.toView);
+    }
     let query = this.db.selectFrom('settlements').selectAll().where('groupId', '=', groupId);
     if (q.includeDeleted !== 'true') query = query.where('deletedAt', 'is', null);
     const rows = await query
@@ -173,13 +191,21 @@ export class SettlementsService {
 
   async update(userId: string, groupId: string, id: string, dto: UpdateSettlementDto): Promise<SettlementView> {
     await this.db.transaction().execute(async (trx) => {
-      await requireMember(trx, groupId, userId, { shareGroup: true });
+      await requireMember(trx, groupId, userId, { lockGroup: true });
       const row = await this.lockLive(trx, groupId, id);
       const before = SettlementsService.toView(row);
       if (row.version !== dto.version) throw versionConflict('settlement', row.version, before);
+      await assertLeftMembersUntouched(
+        trx,
+        groupId,
+        settlementEffect(before),
+        settlementEffect({ ...before, amountPaise: dto.amountPaise ?? before.amountPaise }),
+      );
+      const changeSeq = await this.groups.touch(trx, groupId);
       const after = await trx
         .updateTable('settlements')
         .set({
+          changeSeq,
           amountPaise: dto.amountPaise ?? row.amountPaise,
           method: dto.method ?? row.method,
           note: dto.note === undefined ? row.note : (dto.note?.trim() ?? null),
@@ -190,7 +216,6 @@ export class SettlementsService {
         .where('id', '=', id)
         .returningAll()
         .executeTakeFirstOrThrow();
-      await this.groups.touch(trx, groupId);
       await this.activity.record(trx, {
         groupId,
         actorId: userId,
@@ -206,7 +231,7 @@ export class SettlementsService {
   /** Soft delete; idempotent. */
   async remove(userId: string, groupId: string, id: string, version?: number): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
-      await requireMember(trx, groupId, userId, { shareGroup: true });
+      await requireMember(trx, groupId, userId, { lockGroup: true });
       const row = await trx
         .selectFrom('settlements')
         .selectAll()
@@ -218,12 +243,13 @@ export class SettlementsService {
       if (row.deletedAt) return;
       const before = SettlementsService.toView(row);
       if (version !== undefined && version !== row.version) throw versionConflict('settlement', row.version, before);
+      await assertLeftMembersUntouched(trx, groupId, settlementEffect(before), new Map());
+      const changeSeq = await this.groups.touch(trx, groupId);
       await trx
         .updateTable('settlements')
-        .set({ deletedAt: new Date(), deletedBy: userId, version: row.version + 1, updatedAt: new Date() })
+        .set({ deletedAt: new Date(), deletedBy: userId, version: row.version + 1, updatedAt: new Date(), changeSeq })
         .where('id', '=', id)
         .execute();
-      await this.groups.touch(trx, groupId);
       await this.activity.record(trx, {
         groupId,
         actorId: userId,

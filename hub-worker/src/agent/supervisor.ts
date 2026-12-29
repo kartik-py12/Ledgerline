@@ -141,6 +141,12 @@ export class Supervisor {
   private avgMs = 6000;
   /** Sessions whose init passed the tool assertion. */
   private verified = new WeakSet<AgentSession>();
+  /**
+   * The SDK's total_cost_usd is cumulative per query(), i.e. per session object, and starts at 0
+   * for a resumed session. This is the last value seen per session, so each result adds only
+   * what that session spent since (review B3).
+   */
+  private sessionCost = new WeakMap<AgentSession, number>();
   private stopped = false;
   readonly required: string[];
 
@@ -282,7 +288,11 @@ export class Supervisor {
       this.running.cancelled = true;
       await this.running.session.interrupt().catch(() => {});
     }
+    // Wait (bounded) for the main session's event stream to end: the CLI may still flush its
+    // transcript after close(), and the off switch must delete after that, not before (review B7).
+    const pump = this.main?.pump;
     this.closeMain();
+    if (pump) await withTimeout(pump.catch(() => {}), SHUTDOWN_WAIT_MS);
     await this.d.state.flush();
   }
 
@@ -442,7 +452,7 @@ export class Supervisor {
     if (e) await this.recordUsage(run, e);
     let failure = run.failure;
     if (!failure && run.cancelled) failure = { code: "cancelled" };
-    if (!failure && e?.isError) failure = this.classifyError(e);
+    if (!failure && e?.isError) failure = this.classifyError(e, run.isMain);
     if (!failure && !e) failure = { code: "agent_restarting" };
     if (!failure && !run.turn.answer) failure = { code: "no_answer" };
     const tools = run.turn.toolsUsed.slice(0, 20);
@@ -474,7 +484,7 @@ export class Supervisor {
     else if (run.item.requesters.length) this.d.hooks.answer(run.item.requesters, outcome);
   }
 
-  private classifyError(e: Extract<AgentEvent, { type: "result" }>): { code: FailCode; detail?: { until?: number; message?: string } } {
+  private classifyError(e: Extract<AgentEvent, { type: "result" }>, isMain: boolean): { code: FailCode; detail?: { until?: number; message?: string } } {
     const texts = [e.text, ...e.errors];
     if (texts.some(isUsageLimitText)) {
       const until = this.d.state.get().limitedUntil ?? this.d.clock.now() + DEFAULT_LIMIT_MS;
@@ -491,9 +501,13 @@ export class Supervisor {
       return { code: "auth_needed" };
     }
     if (e.subtype === "error_max_budget_usd") {
+      // A job session hit its own small cap: that job fails, the assistant carries on.
+      if (!isMain) return { code: "budget_paused" };
       const until = this.nextLocalMidnight(this.d.clock.now());
       void this.d.state.update((s) => {
         s.budgetPausedUntil = until;
+        // The SDK enforced the epoch's remaining budget: the epoch is spent, so it rotates.
+        s.epoch.costUsd = Math.max(s.epoch.costUsd, this.d.cfg.caps.maxBudgetUsdPerEpoch);
       });
       return { code: "budget_paused", detail: { until } };
     }
@@ -508,16 +522,24 @@ export class Supervisor {
       u.inputTokens += e.inputTokens;
       u.outputTokens += e.outputTokens;
       if (run.isMain) {
-        const delta = Math.max(0, e.costUsd - s.epoch.costUsd);
+        const seen = this.sessionCost.get(run.session) ?? 0;
+        const delta = Math.max(0, e.costUsd - seen);
+        this.sessionCost.set(run.session, Math.max(seen, e.costUsd));
         u.costUsd += delta;
-        s.epoch.costUsd = Math.max(s.epoch.costUsd, e.costUsd);
+        s.epoch.costUsd += delta;
         s.epoch.lastContextTokens = e.contextTokens;
         if (e.sessionId) s.epoch.sessionId = e.sessionId;
       } else {
         u.costUsd += e.costUsd;
       }
-      if (run.isMain && s.epoch.costUsd >= this.d.cfg.caps.maxBudgetUsdPerEpoch) s.budgetPausedUntil = this.nextLocalMidnight(this.d.clock.now());
+      // The epoch's budget is spent: pause until local midnight; maybeRotate then ends the epoch,
+      // so the next day starts a fresh, seeded session with a full budget (review B4).
+      if (run.isMain && this.budgetSpent(s.epoch.costUsd)) s.budgetPausedUntil = this.nextLocalMidnight(this.d.clock.now());
     });
+  }
+
+  private budgetSpent(epochCostUsd: number): boolean {
+    return epochCostUsd >= this.d.cfg.caps.maxBudgetUsdPerEpoch - 1e-9;
   }
 
   // ---------- event pump ----------
@@ -647,6 +669,7 @@ export class Supervisor {
     if (ep.lastContextTokens >= this.d.cfg.epochContextTokens) return "context";
     if (ep.compacted) return "compacted";
     if (ep.model && ep.model !== this.d.cfg.model) return "model";
+    if (ep.sessionId && this.budgetSpent(ep.costUsd)) return "budget";
     return null;
   }
 
@@ -708,6 +731,9 @@ export class Supervisor {
         });
         await this.d.log.append({ ts: now, kind: "epoch", code: "start", text: `epoch ${epoch} started` });
       }
+      // A resumed session's SDK cost counter starts at 0, so it may spend only what the epoch has
+      // left, not the whole cap again (review B3).
+      const left = this.d.cfg.caps.maxBudgetUsdPerEpoch - this.d.state.get().epoch.costUsd;
       const session = this.d.runtime.open({
         ...this.baseSpec("main"),
         systemPrompt,
@@ -715,8 +741,9 @@ export class Supervisor {
         persist: true,
         model: this.d.cfg.model,
         effort: this.d.cfg.askEffort,
-        maxBudgetUsd: this.d.cfg.caps.maxBudgetUsdPerEpoch,
+        maxBudgetUsd: Math.max(0.01, Math.round(left * 1e4) / 1e4),
       });
+      this.sessionCost.set(session, 0);
       const holder = { session, asserted: false, pump: Promise.resolve() };
       this.main = holder;
       holder.pump = this.consume(session, true);
@@ -743,6 +770,9 @@ function argSummary(input: unknown): string {
   const pick = ["query", "url", "period", "groupBy", "amountPaise", "kind", "category"].filter((k) => k in o).map((k) => `${k}=${typeof o[k] === "object" ? "custom" : String(o[k])}`);
   return cleanLine(pick.join(" "), 80);
 }
+
+/** How long shutdown waits for the assistant's session to end before going on. */
+const SHUTDOWN_WAIT_MS = 5_000;
 
 async function withTimeout(p: Promise<void>, ms: number): Promise<void> {
   let t: NodeJS.Timeout | undefined;

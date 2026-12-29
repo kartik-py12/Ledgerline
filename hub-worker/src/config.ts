@@ -3,7 +3,7 @@
  * everything lives under one directory so the off switch can delete it in one go.
  */
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { EffortLevel } from "./agent/runtime.js";
 
 export interface Caps {
@@ -24,8 +24,10 @@ export interface Caps {
 }
 
 export interface WorkerConfig {
-  /** ~/.wristline/apps/ledgerline */
+  /** The hub's private app folder: WRISTLINE_APP_DATA, normally ~/.claude-watch/apps/ledgerline. */
   home: string;
+  /** Folders earlier builds used; the off switch deletes them too. */
+  legacyHomes?: string[];
   /** Marker kept *outside* home after the off switch, so a restart stays off. */
   offMarker: string;
   zone: string;
@@ -64,10 +66,25 @@ export const DEFAULT_CAPS: Caps = {
   maxQueue: 5,
 };
 
+/**
+ * Where the worker keeps everything (review B6). The hub passes WRISTLINE_APP_DATA, a folder under
+ * its always-private root (Wristline never shows sessions whose config lives there), so the money
+ * assistant's Claude session can't surface on the watch even if discovery changes. Without it, the
+ * same root is used directly. LEDGERLINE_HOME overrides both (tests, custom setups).
+ */
+function dataHome(env: NodeJS.ProcessEnv): { home: string; legacyHomes: string[] } {
+  if (env.LEDGERLINE_HOME) return { home: env.LEDGERLINE_HOME, legacyHomes: [] };
+  const legacyHomes = [join(homedir(), ".wristline", "apps", "ledgerline")];
+  const hub = env.WRISTLINE_APP_DATA;
+  if (hub && isAbsolute(hub)) return { home: hub, legacyHomes };
+  return { home: join(homedir(), ".claude-watch", "apps", "ledgerline"), legacyHomes };
+}
+
 export function defaultConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
-  const base = env.LEDGERLINE_HOME || join(homedir(), ".wristline", "apps", "ledgerline");
+  const { home: base, legacyHomes } = dataHome(env);
   return {
     home: base,
+    legacyHomes,
     offMarker: `${base}.off`,
     zone: env.LEDGERLINE_ZONE || "Asia/Kolkata",
     model: env.LEDGERLINE_MODEL || "opus",

@@ -1,14 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Kysely } from 'kysely';
+import { Kysely, Selectable } from 'kysely';
 import { Database, KYSELY } from '../db/database';
-import type { DB } from '../db/types';
+import type { DB, ExpensesTable } from '../db/types';
 import { requestHash } from '../common/crypto';
-import { idempotencyConflict, notFound, unprocessable, versionConflict } from '../common/errors';
+import { badRequest, idempotencyConflict, notFound, unprocessable, versionConflict } from '../common/errors';
 import { isUniqueViolation } from '../common/db-errors';
 import { ActivityService } from '../activity/activity.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireMember } from '../groups/group-access';
 import { GroupsService } from '../groups/groups.service';
+import { assertLeftMembersUntouched, expenseEffect } from '../groups/left-members';
 import { computeSplit, PayerInput, SplitError, SplitShare, SplitType, validatePayers } from '../domain/split';
 import { formatRupees } from '../domain/upi';
 import {
@@ -57,7 +58,7 @@ export class ExpensesService {
     let me: { displayName: string } | undefined;
     try {
       await this.db.transaction().execute(async (trx) => {
-        me = await requireMember(trx, groupId, userId, { shareGroup: true });
+        me = await requireMember(trx, groupId, userId, { lockGroup: true });
         const shares = await this.planShares(
           trx,
           groupId,
@@ -69,10 +70,12 @@ export class ExpensesService {
           },
           new Set(),
         );
+        const changeSeq = await this.groups.touch(trx, groupId);
         await trx
           .insertInto('expenses')
           .values({
             id: dto.id,
+            changeSeq,
             groupId,
             totalPaise: dto.totalPaise,
             description: dto.description.trim(),
@@ -86,7 +89,6 @@ export class ExpensesService {
           .execute();
         await this.insertShares(trx, dto.id, dto.shares, shares);
         await this.insertPayers(trx, dto.id, ExpensesService.resolvePayers(dto.totalPaise, dto.payerMemberId, dto.payers));
-        await this.groups.touch(trx, groupId);
         await this.activity.record(trx, {
           groupId,
           actorId: userId,
@@ -229,6 +231,7 @@ export class ExpensesService {
       expenseDate: string;
       splitType: string;
       version: number;
+      changeSeq: number;
       createdBy: string;
       createdAt: Date;
       updatedAt: Date;
@@ -253,6 +256,7 @@ export class ExpensesService {
         sharePaise: Number(s.sharePaise),
       })),
       version: e.version,
+      changeSeq: Number(e.changeSeq),
       createdBy: e.createdBy,
       createdAt: e.createdAt.toISOString(),
       updatedAt: e.updatedAt.toISOString(),
@@ -262,6 +266,21 @@ export class ExpensesService {
 
   async list(userId: string, groupId: string, q: ListExpensesQuery): Promise<ExpenseView[]> {
     await requireMember(this.db, groupId, userId);
+    if (q.changedAfter !== undefined) {
+      if (q.offset !== undefined || ('updatedSince' in q && q.updatedSince !== undefined)) {
+        throw badRequest('bad_cursor', 'changedAfter is a keyset cursor; it does not combine with offset or updatedSince');
+      }
+      // Sync: keyset on the commit-ordered change counter, deletes included (review A3).
+      const rows = await this.db
+        .selectFrom('expenses')
+        .selectAll()
+        .where('groupId', '=', groupId)
+        .where('changeSeq', '>', q.changedAfter)
+        .orderBy('changeSeq')
+        .limit(q.limit ?? 50)
+        .execute();
+      return this.viewsOf(rows);
+    }
     let query = this.db.selectFrom('expenses').selectAll().where('groupId', '=', groupId);
     if (q.updatedSince) {
       query = query.where('updatedAt', '>', new Date(q.updatedSince));
@@ -275,6 +294,10 @@ export class ExpensesService {
       .limit(q.limit ?? 50)
       .offset(q.offset ?? 0)
       .execute();
+    return this.viewsOf(rows);
+  }
+
+  private async viewsOf(rows: Selectable<ExpensesTable>[]): Promise<ExpenseView[]> {
     if (rows.length === 0) return [];
     const shares = await this.db
       .selectFrom('expenseShares')
@@ -309,7 +332,7 @@ export class ExpensesService {
     let me: { displayName: string } | undefined;
     let description = '';
     await this.db.transaction().execute(async (trx) => {
-      me = await requireMember(trx, groupId, userId, { shareGroup: true });
+      me = await requireMember(trx, groupId, userId, { lockGroup: true });
       const row = await trx
         .selectFrom('expenses')
         .selectAll()
@@ -345,10 +368,13 @@ export class ExpensesService {
       };
       const referenced = new Set([...before.payers.map((p) => p.memberId), ...before.shares.map((s) => s.memberId)]);
       const shares = await this.planShares(trx, groupId, plan, referenced);
+      await assertLeftMembersUntouched(trx, groupId, expenseEffect(before), expenseEffect({ payers: plan.payers, shares }));
       description = dto.description?.trim() ?? row.description;
+      const changeSeq = await this.groups.touch(trx, groupId);
       await trx
         .updateTable('expenses')
         .set({
+          changeSeq,
           totalPaise: plan.totalPaise,
           splitType: plan.splitType,
           description,
@@ -364,7 +390,6 @@ export class ExpensesService {
       await this.insertShares(trx, expenseId, plan.inputs, shares);
       await trx.deleteFrom('expensePayers').where('expenseId', '=', expenseId).execute();
       await this.insertPayers(trx, expenseId, plan.payers);
-      await this.groups.touch(trx, groupId);
       const after = (await this.viewOf(trx, expenseId)) as ExpenseView;
       await this.activity.record(trx, {
         groupId,
@@ -389,7 +414,7 @@ export class ExpensesService {
     let description = '';
     let actorName = '';
     await this.db.transaction().execute(async (trx) => {
-      const me = await requireMember(trx, groupId, userId, { shareGroup: true });
+      const me = await requireMember(trx, groupId, userId, { lockGroup: true });
       actorName = me.displayName;
       const row = await trx
         .selectFrom('expenses')
@@ -404,12 +429,13 @@ export class ExpensesService {
         throw versionConflict('expense', row.version, await this.viewOf(trx, expenseId));
       }
       const before = await this.viewOf(trx, expenseId);
+      await assertLeftMembersUntouched(trx, groupId, expenseEffect(before), new Map());
+      const changeSeq = await this.groups.touch(trx, groupId);
       await trx
         .updateTable('expenses')
-        .set({ deletedAt: new Date(), deletedBy: userId, version: row.version + 1, updatedAt: new Date(), updatedBy: userId })
+        .set({ deletedAt: new Date(), deletedBy: userId, version: row.version + 1, updatedAt: new Date(), updatedBy: userId, changeSeq })
         .where('id', '=', expenseId)
         .execute();
-      await this.groups.touch(trx, groupId);
       await this.activity.record(trx, {
         groupId,
         actorId: userId,
@@ -432,7 +458,7 @@ export class ExpensesService {
 
   async restore(userId: string, groupId: string, expenseId: string): Promise<ExpenseView> {
     await this.db.transaction().execute(async (trx) => {
-      await requireMember(trx, groupId, userId, { shareGroup: true });
+      await requireMember(trx, groupId, userId, { lockGroup: true });
       const row = await trx
         .selectFrom('expenses')
         .selectAll()
@@ -442,12 +468,13 @@ export class ExpensesService {
         .executeTakeFirst();
       if (!row) throw notFound('expense');
       if (!row.deletedAt) return;
+      await assertLeftMembersUntouched(trx, groupId, new Map(), expenseEffect(await this.viewOf(trx, expenseId)));
+      const changeSeq = await this.groups.touch(trx, groupId);
       await trx
         .updateTable('expenses')
-        .set({ deletedAt: null, deletedBy: null, version: row.version + 1, updatedAt: new Date(), updatedBy: userId })
+        .set({ deletedAt: null, deletedBy: null, version: row.version + 1, updatedAt: new Date(), updatedBy: userId, changeSeq })
         .where('id', '=', expenseId)
         .execute();
-      await this.groups.touch(trx, groupId);
       await this.activity.record(trx, {
         groupId,
         actorId: userId,
