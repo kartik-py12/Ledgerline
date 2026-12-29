@@ -133,8 +133,11 @@ object GoalsModel {
      * [detail]: "₹33,655 of ₹90,000" in whole rupees (saved rounded down, so progress never reads more
      * than it is); [dateLine]: "by 1 May" on its own line; [percentText] goes inside the mini arc.
      */
-    data class GoalLine(val id: String, val name: String, val monogram: String, val percent: Int, val fraction: Float, val detail: String, val dateLine: String?) {
+    data class GoalLine(val id: String, val name: String, val monogram: String, val percent: Int, val fraction: Float, val savedText: String, val targetText: String, val dateLine: String?) {
         val percentText: String get() = "$percent%"
+        val detail: String get() = "$savedText of $targetText"
+        /** [detail] that, when it has to wrap, breaks only before "of" ("₹33,655" / "of ₹90,000"). */
+        val detailWrapping: String get() = "$savedText of\u00A0$targetText"
     }
     /** [stamp]: the lane word set as a stamp ("BUY NOW"), lime for Buy now. */
     data class WishLine(val id: String, val name: String, val price: Long, val priceText: String, val lane: WatchLane, val laneText: String, val note: String) {
@@ -145,8 +148,7 @@ object GoalsModel {
 
     fun goal(g: GoalDto, fmt: WatchFormat): GoalLine {
         val pct = g.percent.coerceIn(0, 100)
-        val detail = "${fmt.floorRupees(g.saved)} of ${fmt.whole(g.target)}"
-        return GoalLine(g.id, g.name, RecentModel.monogram(g.name), pct, pct / 100f, detail, fmt.shortDateIso(g.targetDate)?.let { "by $it" })
+        return GoalLine(g.id, g.name, RecentModel.monogram(g.name), pct, pct / 100f, fmt.floorRupees(g.saved), fmt.whole(g.target), fmt.shortDateIso(g.targetDate)?.let { "by $it" })
     }
 
     fun wishes(dto: GoalsDto?, fmt: WatchFormat = WatchFormat.IST): List<WishLine> = orderedWishes(dto?.wishes.orEmpty()).map { w -> wish(w, fmt) }

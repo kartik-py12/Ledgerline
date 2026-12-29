@@ -206,7 +206,7 @@ fun QuickAddFace(
             Spacer(Modifier.width(8.dp))
             NudgeButton(true, onClick = onPlus)
         }
-        T(note ?: "Turn the bezel", WatchType.numS(), maxLines = 1)
+        T(note ?: "Turn the bezel", WatchType.label(), maxLines = 1)
         VSpace(6.dp)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             picks.forEach { p -> SmallChip(p.label, selected = p == selected, onClick = { onPick(p) }) }
@@ -246,7 +246,7 @@ fun GoalItem(g: GoalsModel.GoalLine, modifier: Modifier = Modifier, onClick: (()
     Row(
         modifier.fillMaxWidth().background(WatchColors.Night2, RoundedCornerShape(26.dp))
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
-            .padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
             .semantics { contentDescription = "${g.name}, ${g.percent} percent, ${g.detail}" + (g.dateLine?.let { ", $it" } ?: "") },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -254,7 +254,7 @@ fun GoalItem(g: GoalsModel.GoalLine, modifier: Modifier = Modifier, onClick: (()
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             T(g.name, WatchType.body(), maxLines = 2)
-            T(g.detail, WatchType.numS(), maxLines = 1)
+            T(g.detailWrapping, WatchType.numS(), maxLines = 2)
             g.dateLine?.let { T(it, WatchType.label(), maxLines = 1) }
         }
     }
@@ -400,12 +400,10 @@ fun AskFace(
                     SmallChip("Ask when it's back", selected = true, onClick = onAskLater)
                     VSpace(6.dp)
                 }
-                if (state.offersLocal && (onTodayRoom != null || onGoals != null)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        onTodayRoom?.let { SmallChip("Today's room", onClick = it) }
-                        onGoals?.let { SmallChip("Goals", onClick = it) }
-                    }
-                    VSpace(6.dp)
+                if (state.offersLocal) {
+                    // Stacked: side by side they don't fit the round screen without wrapping a word.
+                    onTodayRoom?.let { SmallChip("Today's room", onClick = it); VSpace(6.dp) }
+                    onGoals?.let { SmallChip("Goals", onClick = it); VSpace(6.dp) }
                 }
                 if (state.canRetry) SmallChip("Try again", onClick = onAgain)
             }

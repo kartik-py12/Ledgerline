@@ -186,7 +186,7 @@ object WatchPreviewCatalog {
         },
         WatchPreview("watch-08-quickadd-preview", "Quick add (bezel)") {
             val picks = QuickAddModel.picks(d.recent)
-            QuickAddFace(fmt.hero(30_00), picks, picks.first(), QuickAddModel.accountLabel(d.today.accounts.firstOrNull()), "Turn the bezel · ₹1 steps", onSay = {})
+            QuickAddFace(fmt.hero(30_00), picks, picks.first(), QuickAddModel.accountLabel(d.today.accounts.firstOrNull()), "Turn the bezel, ₹1 a click", onSay = {})
         },
         WatchPreview("watch-09-quickadd-offline-preview", "Quick add saved offline") {
             QuickAddDoneFace(
@@ -258,7 +258,7 @@ object WatchPreviewCatalog {
             }
         },
         WatchPreview("watch-22-tile-preview", "Tile: Ledgerline today") { TilePreview() },
-        WatchPreview("watch-23-complication-preview", "Complications on a watch face") { ComplicationPreview() },
+        WatchPreview("watch-23-complication-preview", "Complications on a watch face: RANGED_VALUE (left) and SHORT_TEXT (right)") { ComplicationPreview() },
     )
 
     /** A Compose mirror of the ProtoLayout tile (the real tile is drawn by the system from LedgerTileService). */
