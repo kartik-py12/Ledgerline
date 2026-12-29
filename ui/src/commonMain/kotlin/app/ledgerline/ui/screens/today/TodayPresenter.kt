@@ -1,5 +1,9 @@
 package app.ledgerline.ui.screens.today
 
+import app.ledgerline.ui.screens.forms.FormActions
+import app.ledgerline.ui.screens.forms.FormHost
+import app.ledgerline.ui.screens.forms.FormState
+
 import app.ledgerline.core.CategoryKind
 import app.ledgerline.core.Direction
 import app.ledgerline.core.MoneyFormat
@@ -41,7 +45,7 @@ sealed interface TodayUiState {
     data class Error(val message: String) : TodayUiState
 
     /** Set up, but no income known and no payments: ask for the income date. */
-    data class Empty(val header: TodayHeader) : TodayUiState
+    data class Empty(val header: TodayHeader, val form: FormState? = null, val toast: String? = null) : TodayUiState
 
     data class Content(
         val header: TodayHeader,
@@ -75,7 +79,7 @@ sealed interface TodayUiState {
     ) : TodayUiState
 }
 
-interface TodayActions {
+interface TodayActions : FormActions {
     fun openSheet(sheet: TodaySheet) {}
     fun setAsideNow() {}
     fun resumeCapture() {}
@@ -98,6 +102,11 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
     private var arrival: Arrival? = null
     private var sheet = TodaySheet.None
     private var toast: String? = null
+    val forms = FormHost(repo, ::refresh) { toast = it }
+    override fun addIncome() = forms.openIncome()
+    override fun editForm(f: FormState) = forms.editForm(f)
+    override fun saveForm() = forms.saveForm()
+    override fun closeForm() = forms.closeForm()
 
     override fun errorState(e: Throwable) = TodayUiState.Error(e.message ?: "Couldn't open your ledger")
 
@@ -116,7 +125,7 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
             degradedSource = Chips.degraded(capture)?.let(Chips::sourceName),
         )
         val all = repo.transactions()
-        if (all.isEmpty() && repo.inputs().incomes.isEmpty()) return TodayUiState.Empty(header)
+        if (all.isEmpty() && repo.inputs().incomes.isEmpty()) return TodayUiState.Empty(header, forms.state, toast)
 
         val dayStart = repo.model.days.startOf(date)
         val todays = all.filter { it.occurredAt >= dayStart && it.occurredAt < repo.model.days.endOf(date) }.sortedByDescending { it.occurredAt }

@@ -399,8 +399,12 @@ class FakeRepository(
                 add(InsightNumber("Free cash now", today().freeCashNowPaise.coerceAtLeast(0)))
                 daily?.let(::add)
             }
-            val verdict = when (a.lane) { Lane.BUY_NOW -> "BUY NOW"; Lane.PLAN -> "PLAN FOR IT"; Lane.SOMEDAY -> "SOMEDAY" }
-            return AskOutcome.Answer(question, speech, a.reason, nums, true, clock, web, verdict, daily ?: nums.first(),
+            // The card's words come from the same AffordCopy as Goals, so both quote one plan against Today's number.
+            val plans = wishPlans()
+            val ahead = plans.firstOrNull { it.answer.lane == Lane.PLAN && it.wish.name != name }
+            val t0 = today()
+            val display = app.ledgerline.ui.state.AffordCopy.reason(a, t0.safeToSpendTodayPaise, t0.date, if (a.lane == Lane.SOMEDAY) canIAfford(name, price) else a, ahead?.answer, ahead?.wish?.name)
+            return AskOutcome.Answer(question, speech, display, nums, true, clock, web, app.ledgerline.ui.state.AffordCopy.verdict(a.lane), daily ?: nums.first(),
                 WishRef(name, price, wish != null, a.dailySetAsidePaise, a.readyBy?.toString()))
         }
         onStage(AskStage.WRITING); delay(stageDelayMillis)

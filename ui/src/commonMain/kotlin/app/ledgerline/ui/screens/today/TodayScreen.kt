@@ -1,5 +1,7 @@
 package app.ledgerline.ui.screens.today
 
+import app.ledgerline.ui.screens.forms.FormSheet
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -309,6 +311,7 @@ private fun TodayLoading() {
 @Composable
 private fun TodayEmpty(s: TodayUiState.Empty, actions: TodayActions) {
     val t = Ledger.type
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
         HeaderBlock(s.header, actions)
         Spacer(Modifier.height(40.dp))
@@ -328,5 +331,7 @@ private fun TodayEmpty(s: TodayUiState.Empty, actions: TodayActions) {
         Spacer(Modifier.height(4.dp))
         EmptyState("Nothing yet today.", "Payments you make in Slice, SBI or any UPI app show up here within seconds.")
         Spacer(Modifier.height(32.dp))
+    }
+    FormSheet(s.form, actions)
     }
 }

@@ -514,7 +514,7 @@ fun FactRow(label: String, value: String, modifier: Modifier = Modifier, mono: B
         ) {
             Text(label, style = Ledger.type.label, modifier = Modifier.widthIn(min = 96.dp))
             Spacer(Modifier.width(12.dp))
-            Text(value, style = (if (mono) Ledger.type.numS.copy(fontSize = 15.sp) else Ledger.type.body).copy(color = valueColor), textAlign = TextAlign.End, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(value, style = (if (mono) Ledger.type.numS.copy(fontSize = 15.sp) else Ledger.type.body).copy(color = valueColor), textAlign = TextAlign.End, modifier = Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
         }
         Rule()

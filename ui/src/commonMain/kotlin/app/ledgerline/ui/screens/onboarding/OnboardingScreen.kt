@@ -26,6 +26,20 @@ import app.ledgerline.ui.components.ButtonKind
 import app.ledgerline.ui.components.HighlightText
 import app.ledgerline.ui.components.LButton
 import app.ledgerline.ui.components.TextAction
+import app.ledgerline.ui.components.HighlightNumber
+import app.ledgerline.ui.components.Tape
+import app.ledgerline.ui.Fmt
+import app.ledgerline.ui.data.LedgerRepository
+import app.ledgerline.ui.screens.forms.FormActions
+import app.ledgerline.ui.screens.forms.FormHost
+import app.ledgerline.ui.screens.forms.FormRules
+import app.ledgerline.ui.screens.forms.FormSheet
+import app.ledgerline.ui.screens.forms.FormState
+import app.ledgerline.ui.screens.forms.IncomeFields
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import app.ledgerline.ui.data.Permission
 import app.ledgerline.ui.theme.Ledger
 import app.ledgerline.ui.theme.Space
@@ -33,66 +47,124 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class OnboardingStep(val progress: Int) { Welcome(1), Income(2), Accessibility(3), Notifications(4), Battery(5), Gmail(6), Pair(6), Done(6) }
+/** First-run steps. [progress] lights that many of the [SEGMENTS] bar segments; Done keeps the bar full. */
+enum class OnboardingStep(val progress: Int) { Welcome(1), Income(2), Accounts(3), Accessibility(4), Notifications(5), Battery(6), Gmail(7), Pair(8), Done(8) }
+
+const val SEGMENTS = 8
 
 enum class PairPhase { Waiting, Paired }
+
+/** An account as the Accounts step lists it. */
+data class SetupAccount(val id: String, val name: String, val line: String)
 
 data class OnboardingUiState(
     val step: OnboardingStep,
     val granted: Set<Permission> = emptySet(),
     /** The owner came back from system settings without turning it on. */
     val denied: Boolean = false,
-    val incomeAmount: String = "25,000",
-    val incomeDay: String = "1",
+    /** The Income step's fields (the same form as Settings › Income). */
+    val income: FormState.Income? = null,
+    val accounts: List<SetupAccount> = emptyList(),
+    /** The account sheet on the Accounts step. */
+    val form: FormState? = null,
     val pairCode: String = "482 913",
     val pair: PairPhase = PairPhase.Waiting,
     val macName: String = "Kartik's MacBook Air",
 )
 
-interface OnboardingActions {
+interface OnboardingActions : FormActions {
     fun next() {}
     fun skip() {}
     fun openSystemSettings(p: Permission) {}
     fun continueAnyway() {}
-    fun editIncome(amount: String, day: String) {}
+    fun editIncome(f: FormState.Income) {}
+    fun addAccount() {}
+    fun editAccount(id: String) {}
+    fun copy(text: String) {}
 }
 
 /**
- * First-run flow. The Android app calls [onPermissionResult] when the owner returns from the system
- * settings screen; granted steps auto-advance after 600 ms (the host waits, then calls [next]).
+ * First-run flow. Income and Accounts write the owner's money facts through [repo] (the same forms as
+ * Settings and Accounts), so a real install has a number on Today when setup ends. The Android app calls
+ * [onPermissionResult] when the owner returns from system settings; granted steps auto-advance after
+ * 600 ms (the host waits, then calls [next]).
  */
-class OnboardingPresenter(start: OnboardingStep = OnboardingStep.Welcome, private val openSettings: (Permission) -> Unit = {}) : OnboardingActions {
+class OnboardingPresenter(
+    start: OnboardingStep = OnboardingStep.Welcome,
+    private val openSettings: (Permission) -> Unit = {},
+    private val repo: LedgerRepository? = null,
+) : OnboardingActions {
+    private var step = start
+    private var granted = emptySet<Permission>()
+    private var denied = false
+    private var pair = PairPhase.Waiting
+    private var macName = "Kartik's MacBook Air"
+    private val incomeHost: FormHost? = repo?.let { FormHost(it, ::publish) }
+    private val accountHost: FormHost? = repo?.let { FormHost(it, ::publish) }
     private val _state = MutableStateFlow(OnboardingUiState(start))
     val state: StateFlow<OnboardingUiState> = _state.asStateFlow()
 
-    override fun next() {
-        val s = _state.value
-        val nextStep = OnboardingStep.entries.getOrNull(s.step.ordinal + 1) ?: OnboardingStep.Done
-        _state.value = s.copy(step = nextStep, denied = false)
+    init { enter(start) }
+
+    private fun publish() {
+        val r = repo
+        _state.value = OnboardingUiState(
+            step, granted, denied,
+            income = incomeHost?.state as? FormState.Income,
+            accounts = r?.accounts().orEmpty().filterNot { it.archived }.map { a ->
+                val bal = r?.balances()?.get(a.id) ?: 0L
+                SetupAccount(a.id, a.name, listOfNotNull(FormRules.kindLabel(a.kind.name.lowercase()), a.last4?.let { "XX$it" }, if (a.spendable) Fmt.whole(bal) else "${Fmt.whole(-bal)} due").joinToString(" · "))
+            },
+            form = accountHost?.state,
+            pair = pair, macName = macName,
+        )
     }
 
-    override fun skip() { _state.value = _state.value.copy(step = OnboardingStep.Done, denied = false) }
+    private fun enter(s: OnboardingStep) {
+        step = s
+        denied = false
+        if (s == OnboardingStep.Income) incomeHost?.openIncome()
+        publish()
+    }
+
+    override fun next() {
+        if (step == OnboardingStep.Income && incomeHost != null) {
+            // "Add" saves the income; a field error keeps the step open with the message under the field.
+            incomeHost.saveForm()
+            if (incomeHost.state != null) { publish(); return }
+        }
+        enter(OnboardingStep.entries.getOrNull(step.ordinal + 1) ?: OnboardingStep.Done)
+    }
+
+    override fun skip() { enter(OnboardingStep.Done) }
     override fun continueAnyway() = next()
     override fun openSystemSettings(p: Permission) = openSettings(p)
-    override fun editIncome(amount: String, day: String) { _state.value = _state.value.copy(incomeAmount = amount, incomeDay = day) }
+    override fun editIncome(f: FormState.Income) { incomeHost?.editForm(f) }
+    override fun addAccount() { accountHost?.openAccount() }
+    override fun editAccount(id: String) { accountHost?.openAccount(id) }
+    override fun editForm(f: FormState) { accountHost?.editForm(f) }
+    override fun saveForm() { accountHost?.saveForm() }
+    override fun deleteForm() { accountHost?.deleteForm() }
+    override fun closeForm() { accountHost?.closeForm() }
 
-    fun onPermissionResult(p: Permission, granted: Boolean) {
-        val s = _state.value
-        _state.value = if (granted) s.copy(granted = s.granted + p, denied = false) else s.copy(granted = s.granted - p, denied = true)
+    fun onPermissionResult(p: Permission, ok: Boolean) {
+        if (ok) { granted = granted + p; denied = false } else { granted = granted - p; denied = true }
+        publish()
     }
 
-    fun onPaired(macName: String) { _state.value = _state.value.copy(pair = PairPhase.Paired, macName = macName) }
+    fun onPaired(name: String) { pair = PairPhase.Paired; macName = name; publish() }
 }
 
 @Composable
 fun OnboardingScreen(s: OnboardingUiState, actions: OnboardingActions) {
     val c = Ledger.colors
     val t = Ledger.type
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(horizontal = Space.margin)) {
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                repeat(6) { i -> Box(Modifier.weight(1f).height(4.dp).background(if (i < s.step.progress) c.ink else c.rule)) }
+                repeat(SEGMENTS) { i -> Box(Modifier.weight(1f).height(4.dp).background(if (i < s.step.progress) c.ink else c.rule)) }
             }
             Spacer(Modifier.width(14.dp))
             if (s.step != OnboardingStep.Done) TextAction("Skip", actions::skip, color = c.ink2) else Spacer(Modifier.width(40.dp))
@@ -106,18 +178,34 @@ fun OnboardingScreen(s: OnboardingUiState, actions: OnboardingActions) {
                     Text("Know what's safe to spend, every day.", style = t.display.copy(fontSize = t.display.fontSize * 1.1f, lineHeight = t.display.lineHeight * 1.1f))
                     Spacer(Modifier.height(16.dp))
                     Text("Ledgerline reads your payments on this phone and works out today's number. Nothing leaves the phone unless you connect your Mac.", style = t.body.copy(color = c.ink2))
+                    Spacer(Modifier.height(36.dp))
+                    MiniToday()
                 }
                 OnboardingStep.Income -> {
                     Text("When does money come in?", style = t.display)
                     Spacer(Modifier.height(12.dp))
                     Text("Your stipend or salary. I plan each day's room until the next one lands.", style = t.body.copy(color = c.ink2))
-                    Spacer(Modifier.height(24.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        InputBox("₹", s.incomeAmount, { actions.editIncome(it, s.incomeDay) }, Modifier.weight(1.4f))
-                        InputBox("on the", s.incomeDay, { actions.editIncome(s.incomeAmount, it) }, Modifier.weight(1f))
+                    Spacer(Modifier.height(18.dp))
+                    val f = s.income
+                    if (f != null) Column(Modifier.bleed()) { IncomeFields(f, object : FormActions { override fun editForm(f: FormState) { if (f is FormState.Income) actions.editIncome(f) } }) }
+                    else Text("Add it later in Settings › Income.", style = t.label)
+                }
+                OnboardingStep.Accounts -> {
+                    Text("Where does your money sit?", style = t.display)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Add the accounts you pay from, with today's balance. The last 4 digits help me match bank messages.", style = t.body.copy(color = c.ink2))
+                    Spacer(Modifier.height(18.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.rule))
+                    s.accounts.forEach { a ->
+                        Row(Modifier.fillMaxWidth().clickable { actions.editAccount(a.id) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).background(c.lime)); Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) { Text(a.name, style = t.subtitle); Text(a.line, style = t.label) }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(c.rule))
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text("₹${s.incomeAmount} on the ${s.incomeDay}${suffix(s.incomeDay)} of each month", style = t.label)
+                    Spacer(Modifier.height(12.dp))
+                    LButton(if (s.accounts.isEmpty()) "Add an account" else "Add another", actions::addAccount, kind = ButtonKind.Outline, compact = true)
+                    if (s.accounts.isEmpty()) { Spacer(Modifier.height(10.dp)); Text("Slice, a bank account, a wallet, cash: each one you add makes today's number truer.", style = t.label) }
                 }
                 OnboardingStep.Accessibility -> PermissionStep(
                     s, Permission.ACCESSIBILITY, "Let me read payment screens",
@@ -137,14 +225,21 @@ fun OnboardingScreen(s: OnboardingUiState, actions: OnboardingActions) {
                 OnboardingStep.Gmail -> {
                     Text("Catch up from bank emails", style = t.display)
                     Spacer(Modifier.height(12.dp))
-                    Text("Optional. I read only bank and card alert emails (read-only), to fill gaps and match payments by UTR.", style = t.body.copy(color = c.ink2))
+                    Text("Optional. I read only bank and card alert emails, read only, to fill gaps and match payments by UTR.", style = t.body.copy(color = c.ink2))
                 }
                 OnboardingStep.Pair -> {
                     Text("Pair with your Mac", style = t.display)
                     Spacer(Modifier.height(12.dp))
-                    Text("Optional. Your Mac runs the assistant for spoken answers and written insights. On the Mac run wristline pair and type this code:", style = t.body.copy(color = c.ink2))
-                    Spacer(Modifier.height(24.dp))
-                    Text(s.pairCode, style = t.numL.copy(fontSize = t.numL.fontSize * 1.4f))
+                    Text("Optional. Your Mac runs the assistant for spoken answers and written insights. On the Mac run:", style = t.body.copy(color = c.ink2))
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.paper2).padding(start = 14.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("wristline pair", style = t.numS.copy(color = c.ink), modifier = Modifier.weight(1f).padding(vertical = 14.dp))
+                        TextAction("Copy", { actions.copy("wristline pair") })
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("Then type this code on the Mac:", style = t.body.copy(color = c.ink2))
+                    Spacer(Modifier.height(8.dp))
+                    Text(s.pairCode, style = t.numL.copy(fontSize = t.numL.fontSize * 1.4f, lineHeight = t.numL.lineHeight * 1.4f))
                     Spacer(Modifier.height(16.dp))
                     if (s.pair == PairPhase.Paired) Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(10.dp).background(c.lime)); Spacer(Modifier.width(10.dp)); Text("Paired with ${s.macName}", style = t.body)
@@ -167,7 +262,8 @@ fun OnboardingScreen(s: OnboardingUiState, actions: OnboardingActions) {
         }
         when (s.step) {
             OnboardingStep.Welcome -> LButton("Start", actions::next, Modifier.fillMaxWidth())
-            OnboardingStep.Income -> LButton("Add", actions::next, Modifier.fillMaxWidth())
+            OnboardingStep.Income -> LButton(if (s.income != null) "Add income" else "Next", actions::next, Modifier.fillMaxWidth())
+            OnboardingStep.Accounts -> LButton(if (s.accounts.isEmpty()) "Not now" else "Continue", actions::next, Modifier.fillMaxWidth(), kind = if (s.accounts.isEmpty()) ButtonKind.Outline else ButtonKind.Primary)
             OnboardingStep.Gmail -> { LButton("Connect Gmail", actions::next, Modifier.fillMaxWidth()); Spacer(Modifier.height(8.dp)); LButton("Not now", actions::next, Modifier.fillMaxWidth(), kind = ButtonKind.Outline) }
             OnboardingStep.Pair -> LButton(if (s.pair == PairPhase.Paired) "Continue" else "Not now", actions::next, Modifier.fillMaxWidth(), kind = if (s.pair == PairPhase.Paired) ButtonKind.Primary else ButtonKind.Outline)
             OnboardingStep.Done -> LButton("Go to Today", actions::next, Modifier.fillMaxWidth())
@@ -183,18 +279,29 @@ fun OnboardingScreen(s: OnboardingUiState, actions: OnboardingActions) {
         }
         Spacer(Modifier.height(20.dp))
     }
+    FormSheet(s.form, actions)
+    }
 }
 
-private fun suffix(d: String) = when (d.toIntOrNull()) { 1, 21, 31 -> "st"; 2, 22 -> "nd"; 3, 23 -> "rd"; else -> "th" }
+/** Lets shared form fields (which carry the 20dp margin themselves) span the step's padded column. */
+private fun Modifier.bleed(): Modifier = this.layout { m, c ->
+    val pad = Space.margin.roundToPx()
+    val p = m.measure(c.copy(minWidth = 0, maxWidth = c.maxWidth + 2 * pad))
+    layout(c.maxWidth, p.height) { p.place(-pad, 0) }
+}
 
+/** A still, small Today: the payoff, shown on the welcome step (not interactive). */
 @Composable
-private fun InputBox(prefix: String, value: String, onChange: (String) -> Unit, modifier: Modifier) {
+private fun MiniToday() {
     val c = Ledger.colors
     val t = Ledger.type
-    Row(modifier.height(56.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, c.rule2, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(prefix, style = t.label)
-        Spacer(Modifier.width(8.dp))
-        BasicTextField(value, onChange, textStyle = t.num, singleLine = true, cursorBrush = SolidColor(c.ink), modifier = Modifier.weight(1f))
+    Column(Modifier.fillMaxWidth().border(1.dp, c.rule, RoundedCornerShape(12.dp)).padding(18.dp).semantics(mergeDescendants = true) { contentDescription = "Example: safe to spend today, 484 rupees 59 paise" }) {
+        Text("SAFE TO SPEND TODAY", style = t.caps)
+        Spacer(Modifier.height(8.dp))
+        HighlightNumber(484_59, t.display)
+        Spacer(Modifier.height(12.dp))
+        Tape(194_00, 484_59, 50_00, planLabel = "₹484.59")
+        Row { Text("Spent ", style = t.label); Text("₹194", style = t.numS.copy(color = c.ink)); Spacer(Modifier.weight(1f)); Text("₹290.59", style = t.numS.copy(color = c.ink)); Text(" left", style = t.label) }
     }
 }
 

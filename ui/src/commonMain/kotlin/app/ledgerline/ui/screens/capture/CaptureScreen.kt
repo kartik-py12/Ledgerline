@@ -123,7 +123,7 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
             val required = s.key in Chips.required
             when {
                 !s.permissionGranted && required -> SourceRow(name, "Off: Android turned it off after an update", "Off", DotStyle.Tangerine, "Fix")
-                !s.permissionGranted -> SourceRow(name, "Not connected", "", DotStyle.Hollow, "Set up")
+                !s.permissionGranted -> SourceRow(name, "Not connected", "", DotStyle.Hollow, if (s.key == "GMAIL") "Set up" else null)
                 !capturing -> SourceRow(name, detail, "Paused", DotStyle.Hollow, null)
                 s.stale -> SourceRow(name, "Nothing seen ${Fmt.ago(s.lastSeenAt, now)}", "Quiet", DotStyle.TangerineRing, "Check")
                 else -> SourceRow(name, detail, "On", DotStyle.Credit, null)
@@ -172,6 +172,7 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
     override fun resume() { repo.resumeCapture(); toast = "Capture is on again"; refresh() }
     override fun removeQuiet(pkg: String) { repo.setQuiet(pkg, false); toast = "${appLabel(pkg)} is read again"; refresh() }
     override fun addQuietApp() { quietSheet = true; refresh() }
+    fun clearToast() { toast = null; refresh() }
     override fun closeQuietSheet() { quietSheet = false; refresh() }
     override fun makeQuiet(pkg: String) {
         repo.setQuiet(pkg, true); quietSheet = false
