@@ -174,7 +174,7 @@ class TextTemplateEngine(templates: List<TextTemplate>, private val smsPackages:
             val account = AccountHint.normalise(g("account"), listOfNotNull(m.sender, m.subject, scope).joinToString(" "), t.accountDefault)
             val occurredAt = (g("time")?.let { IstTime.find(it, m.receivedAt) } ?: if (t.multi) null else IstTime.find(body, m.receivedAt))
                 ?: m.receivedAt
-            val status = if (FAILED_WORDS.containsMatchIn(scope)) TxnStatus.FAILED else TxnStatus.CONFIRMED
+            val status = t.status?.let { TxnStatus.valueOf(it) } ?: if (FAILED_WORDS.containsMatchIn(scope)) TxnStatus.FAILED else TxnStatus.CONFIRMED
             val source = if (channel == TextChannel.EMAIL) Source.GMAIL else Source.NOTIFICATION
             val sourceRef = if (line >= 0) "${m.ref}#$line" else m.ref
             val evidence = Evidence(

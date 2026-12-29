@@ -24,7 +24,8 @@ class NotificationFixtureSelfTest {
     @Test fun phonePe() = check("app.phonepe")
     @Test fun paytm() = check("app.paytm")
     @Test fun genericSms() = check("sms.generic")
-    @Test fun allTemplatesCovered() = assertEquals(10, engine.templates.size)
+    @Test fun upiReversal() = check("sms.upi.reversal")
+    @Test fun allTemplatesCovered() = assertEquals(11, engine.templates.size)
     @Test fun everyTemplateHasANegative() {
         val withNeg = engine.templates.filter { t -> t.fixtures.any { it.expect.outcome == "NO_MATCH" } }.map { it.id }
         assertEquals(engine.templates.map { it.id }, withNeg)

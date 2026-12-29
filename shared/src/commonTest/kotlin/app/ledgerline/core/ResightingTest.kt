@@ -163,3 +163,23 @@ class ResightingTest {
         assertEquals(1, ref.size)
     }
 }
+
+/** Review finding 11 (second half): a reversal notice is parsed as REVERSED and takes the payment out of totals. */
+class ReversalTest {
+    @Test
+    fun aUpiReversalSmsReversesTheOriginalDebit() {
+        val p = NotificationParser()
+        val sms = "com.samsung.android.messaging"
+        val t0 = IstTime.parseIso("2026-12-28T10:45")!!
+        fun parse(body: String, at: Long) = (p.parse(NotificationText(sms, "AD-SBIUPI", body, postedAt = at, whenMillis = at)) as TextResult.Matched).items.single().evidence
+        val debit = parse("Dear UPI user A/C X1234 debited by 250.0 on date 28Dec26 trf to CHAI WALA Refno 412345678933. If not u? call your bank. -SBI", t0)
+        val back = parse("Rs.250.00 reversed to your A/c XX1234 for failed UPI txn Ref No 412345678933 on 28Dec26. -SBI", t0 + 2 * HOUR)
+        assertEquals(TxnStatus.REVERSED, back.status)
+        assertEquals(Direction.DEBIT, back.direction)
+        val l = Ledger()
+        l.ingest(debit); l.ingest(back)
+        val t = l.transactions().single()
+        assertEquals(TxnStatus.REVERSED, t.status)
+        assertFalse(t.countsInTotals)
+    }
+}
