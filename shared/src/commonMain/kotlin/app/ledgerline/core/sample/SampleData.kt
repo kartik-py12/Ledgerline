@@ -145,7 +145,10 @@ object SampleData {
                 repeat(count) {
                     val shop = pick(r)
                     val rupees = (shop.min + r.nextInt(shop.max - shop.min + 1)).toLong()
-                    payment(d, minute / 60, minute % 60, rupees, shop.name, shop.vpa, if (r.nextBoolean()) SBI else SLICE)
+                    // Same draws in the same order as the defaults; today's bank emails have all arrived by "now"
+                    // (no statement line can exist yet, so today's payments show their third sighting by mail).
+                    payment(d, minute / 60, minute % 60, rupees, shop.name, shop.vpa, if (r.nextBoolean()) SBI else SLICE,
+                        screen = r.nextInt(5) != 0, email = r.nextInt(3) == 0 || d == TODAY, statement = r.nextInt(4) == 0)
                     minute += 60 + r.nextInt(150)
                     if (d == TODAY) minute = minOf(minute, 18 * 60 + 40)
                 }
