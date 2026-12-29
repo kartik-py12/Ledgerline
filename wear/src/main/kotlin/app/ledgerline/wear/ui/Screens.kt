@@ -181,7 +181,7 @@ fun AffordScreen(store: WatchStore, wish: WishDto, onBack: () -> Unit) {
 // ================================================================================================
 
 @Composable
-fun AskScreen(store: WatchStore, speaker: Speaker) {
+fun AskScreen(store: WatchStore, speaker: Speaker, onTodayRoom: () -> Unit = {}, onGoals: () -> Unit = {}) {
     val view = LocalView.current
     val today by store.today.collectAsState()
     val settings by store.settings.collectAsState()
@@ -218,7 +218,10 @@ fun AskScreen(store: WatchStore, speaker: Speaker) {
         val a = answered ?: return@LaunchedEffect
         if (settings.speakAnswers) a.speech?.let(speaker::speak) else Haptics.confirm(view, settings.haptics)
     }
-    LaunchedEffect((state as? AskState.Failed)?.message) { if (state is AskState.Failed) Haptics.reject(view, settings.haptics) }
+    LaunchedEffect((state as? AskState.Failed)?.message) { if ((state as? AskState.Failed)?.alert == true) Haptics.reject(view, settings.haptics) }
+    // The watch gave up on its own (timeout): tell the phone, so the Mac stops working on it.
+    val abandoned = (state as? AskState.Failed)?.abandonedRequestId
+    LaunchedEffect(abandoned) { abandoned?.let { store.cancelAsk(it) } }
     DisposableEffect(Unit) {
         onDispose {
             speaker.stop()
@@ -244,6 +247,8 @@ fun AskScreen(store: WatchStore, speaker: Speaker) {
                 },
                 onAgain = { state = AskMachine.reduce(state, AskEvent.Reset) },
                 onAskLater = lastQuestion?.let { q -> { send(q, later = true) } },
+                onTodayRoom = onTodayRoom,
+                onGoals = onGoals,
             )
         }
     }

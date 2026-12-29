@@ -121,8 +121,8 @@ class QuickAddQueueTest {
         assertEquals("t1", q.items[0].txnId)
         assertTrue(q.due(NOW + 99_000).isEmpty())
         assertEquals(30_00, q.pendingSpentPaise, "still drains the ring until a newer Today arrives")
-        assertEquals(1, q.onToday(NOW + 20_000).items.size, "older Today doesn't include it")
-        assertTrue(q.onToday(NOW + 22_000).items.isEmpty())
+        assertEquals(1, q.onToday(app.ledgerline.sync.TodayDto(asOf = NOW + 20_000)).items.size, "older Today doesn't include it")
+        assertTrue(q.onToday(app.ledgerline.sync.TodayDto(asOf = NOW + 22_000)).items.isEmpty())
         assertTrue(q.expire(NOW + 21_000 + QuickAddQueue.CONFIRMED_TTL_MS + 1).items.isEmpty())
     }
 

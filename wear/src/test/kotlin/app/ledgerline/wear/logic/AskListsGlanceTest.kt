@@ -69,8 +69,8 @@ class AskMachineTest {
         assertEquals(AskFailure.PHONE_ERROR, (AskMachine.reduce(s, AskEvent.Tick(NOW + 16_000)) as AskState.Failed).reason)
         var w = AskMachine.reduce(s, AskEvent.Sent("q1", true, NOW))
         w = AskMachine.reduce(w, AskEvent.Reply(AskReply(requestId = "q1", status = AskStatus.PROGRESS), NOW + 40_000))
-        assertIs<AskState.Waiting>(AskMachine.reduce(w, AskEvent.Tick(NOW + 80_000)), "progress resets the silence timer")
-        assertEquals(AskFailure.TIMEOUT, (AskMachine.reduce(w, AskEvent.Tick(NOW + 86_000)) as AskState.Failed).reason)
+        assertIs<AskState.Waiting>(AskMachine.reduce(w, AskEvent.Tick(NOW + 86_000)), "the phone's own deadline hasn't passed")
+        assertEquals(AskFailure.TIMEOUT, (AskMachine.reduce(w, AskEvent.Tick(NOW + AskMachine.ANSWER_DEADLINE_MS + 1)) as AskState.Failed).reason)
         val unknown = AskMachine.reduce(w, AskEvent.Reply(AskReply(requestId = "q1", status = AskStatus.UNKNOWN), NOW + 85_000))
         assertIs<AskState.Waiting>(AskMachine.reduce(unknown, AskEvent.Tick(NOW + 100_000)), "an unknown status still counts as a sign of life")
     }

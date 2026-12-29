@@ -115,7 +115,7 @@ class WatchStore(
                 if ((_today.value?.asOf ?: 0) > dto.asOf) return
                 store.write(path, bytes)
                 _today.value = dto
-                updateQueue { it.onToday(dto.asOf).expire(clock()) }
+                updateQueue { it.onToday(dto).expire(clock()) }
                 glance.refresh()
             }
             WatchPaths.RECENT -> WatchCodec.decodeOrNull(RecentDto.serializer(), bytes)?.let { if ((_recent.value?.asOf ?: 0) <= it.asOf) { store.write(path, bytes); _recent.value = it } }

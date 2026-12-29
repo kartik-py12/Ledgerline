@@ -33,6 +33,11 @@ object WatchMapper {
     /** Largest quick add the phone accepts (₹1,00,000): a typo guard, not a budget. */
     const val QUICK_ADD_MAX_PAISE: Long = 1_00_000_00
 
+    /** [reflectedQuickAdds] lists watch quick adds seen this recently (well past the watch's 6 h confirmed TTL). */
+    const val QUICK_ADD_ACK_WINDOW_MS: Long = 24 * 60 * 60 * 1000L
+    /** ...and at most this many (the watch queue holds at most 50 items). */
+    const val QUICK_ADD_ACK_MAX: Int = 50
+
     // ---- today -------------------------------------------------------------------------------
 
     fun capture(state: CaptureState, now: Long): CaptureDto = when (val m = state.effectiveMode(now)) {
@@ -49,6 +54,8 @@ object WatchMapper {
         needsReview: Int = 0,
         accounts: List<Account> = emptyList(),
         defaultAccountId: String? = null,
+        /** [reflectedQuickAdds] of the ledger this [view] was computed from. Null only for an older caller. */
+        reflectedQuickAdds: List<String>? = null,
     ): TodayDto = TodayDto(
         date = view.date.toString(),
         safeToSpend = view.safeToSpendTodayPaise,
@@ -65,7 +72,23 @@ object WatchMapper {
         needsReview = needsReview,
         accounts = accountChoices(accounts, defaultAccountId),
         asOf = now,
+        reflectedQuickAdds = reflectedQuickAdds,
     )
+
+    /**
+     * Client ids of the watch quick adds the ledger already holds, for [TodayDto.reflectedQuickAdds]:
+     * watch evidence ([isWatchEvidence]) the phone saw within [QUICK_ADD_ACK_WINDOW_MS] of [now], newest
+     * first, at most [QUICK_ADD_ACK_MAX]. Evidence is in the ledger the moment it is ingested, whether it
+     * created a transaction or merged into one, so every id here is already counted in the totals.
+     */
+    fun reflectedQuickAdds(evidence: Iterable<Evidence>, now: Long): List<String> =
+        evidence.asSequence()
+            .filter { isWatchEvidence(it) && now - it.seenAt <= QUICK_ADD_ACK_WINDOW_MS }
+            .sortedWith(compareByDescending<Evidence> { it.seenAt }.thenBy { it.sourceRef })
+            .map { it.sourceRef.removePrefix(QUICK_ADD_REF_PREFIX) }
+            .distinct()
+            .take(QUICK_ADD_ACK_MAX)
+            .toList()
 
     /** Live accounts for Quick add, the default first, at most 4 (one tap cycles through them). */
     fun accountChoices(accounts: List<Account>, defaultAccountId: String? = null): List<AccountChoiceDto> =
@@ -94,13 +117,24 @@ object WatchMapper {
         TxnStatus.REVERSED -> WatchTxnStatus.REVERSED
     }
 
-    fun txn(t: Transaction, categories: List<Category> = Categories.defaults, accounts: List<Account> = emptyList()): TxnDto {
+    /**
+     * One Recent row. The payee goes through [PayeeScrub] (no UPI ids, account or reference numbers on
+     * the watch or in its cache). [idOf] maps the ledger id to the id the watch sees: the phone passes
+     * an opaque (HMAC) id, since ledger ids are derived from source references, and must map the
+     * `QuickAddReply.txnId` with the same function.
+     */
+    fun txn(
+        t: Transaction,
+        categories: List<Category> = Categories.defaults,
+        accounts: List<Account> = emptyList(),
+        idOf: (String) -> String = { it },
+    ): TxnDto {
         val cat = categories.firstOrNull { it.id == t.categoryId }
         return TxnDto(
-            id = t.id,
+            id = idOf(t.id),
             direction = direction(t.direction),
             amount = t.amountPaise,
-            counterparty = t.counterparty?.take(40),
+            counterparty = PayeeScrub.payee(t.counterparty),
             category = t.categoryId,
             categoryName = cat?.name,
             emoji = cat?.emoji,
@@ -120,11 +154,12 @@ object WatchMapper {
         accounts: List<Account> = emptyList(),
         watchTxnIds: Set<String> = emptySet(),
         limit: Int = WatchPaths.RECENT_MAX_ITEMS,
+        idOf: (String) -> String = { it },
     ): RecentDto {
         val rows = transactions
             .sortedWith(compareByDescending<Transaction> { it.occurredAt }.thenBy { it.id })
             .take(limit)
-            .map { t -> txn(t, categories, accounts).let { if (t.id in watchTxnIds) it.copy(fromWatch = true) else it } }
+            .map { t -> txn(t, categories, accounts, idOf).let { if (t.id in watchTxnIds) it.copy(fromWatch = true) else it } }
         return RecentDto(items = rows, asOf = now)
     }
 

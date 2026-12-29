@@ -321,6 +321,9 @@ fun AskFace(
     onMic: () -> Unit = {},
     onAgain: () -> Unit = {},
     onAskLater: (() -> Unit)? = null,
+    /** Answers without the Mac, offered when it is resting (null hides them). */
+    onTodayRoom: (() -> Unit)? = null,
+    onGoals: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         T("ASK", WatchType.caps())
@@ -368,13 +371,21 @@ fun AskFace(
             }
             is AskState.Failed -> {
                 state.question?.let { T("“$it”", WatchType.label().copy(textAlign = TextAlign.Center), maxLines = 2); VSpace(6.dp) }
-                T(state.message, WatchType.body(WatchColors.Tangerine).copy(textAlign = TextAlign.Center), maxLines = 3)
+                // Tangerine only for real problems; a resting Mac is just a fact (design.md §1.2).
+                T(state.message, WatchType.body(if (state.alert) WatchColors.Tangerine else WatchColors.Paper2).copy(textAlign = TextAlign.Center), maxLines = 3)
                 VSpace(8.dp)
                 if (state.canAskLater && onAskLater != null) {
                     SmallChip("Ask when it's back", selected = true, onClick = onAskLater)
                     VSpace(6.dp)
                 }
-                SmallChip("Try again", onClick = onAgain)
+                if (state.offersLocal && (onTodayRoom != null || onGoals != null)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        onTodayRoom?.let { SmallChip("Today's room", onClick = it) }
+                        onGoals?.let { SmallChip("Goals", onClick = it) }
+                    }
+                    VSpace(6.dp)
+                }
+                if (state.canRetry) SmallChip("Try again", onClick = onAgain)
             }
         }
     }

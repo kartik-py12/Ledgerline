@@ -128,7 +128,9 @@ fun WearApp(store: WatchStore, speaker: Speaker, deepLink: String?, onDeepLinkHa
         composable(Routes.GOALS) { GoalsScreen(store, onWishes = { nav.navigate(Routes.WISHES) }) }
         composable(Routes.WISHES) { WishesScreen(store, onAskMore = { nav.navigate(Routes.ASK) }) { wish = it; nav.navigate(Routes.AFFORD) } }
         composable(Routes.AFFORD) { wish?.let { AffordScreen(store, it) { nav.popBackStack() } } }
-        composable(Routes.ASK) { AskScreen(store, speaker) }
+        composable(Routes.ASK) {
+            AskScreen(store, speaker, onTodayRoom = { nav.popBackStack(Routes.TODAY, inclusive = false) }, onGoals = { nav.navigate(Routes.GOALS) })
+        }
         composable(Routes.CAPTURE) { CaptureScreen(store) }
         composable(Routes.INSIGHTS) { InsightsScreen(store, speaker) }
         composable(Routes.SETTINGS) { SettingsScreen(store, onFlush = { scope.launch { store.flush() } }) }
