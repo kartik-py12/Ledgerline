@@ -288,7 +288,11 @@ export class Supervisor {
       this.running.cancelled = true;
       await this.running.session.interrupt().catch(() => {});
     }
+    // Wait (bounded) for the main session's event stream to end: the CLI may still flush its
+    // transcript after close(), and the off switch must delete after that, not before (review B7).
+    const pump = this.main?.pump;
     this.closeMain();
+    if (pump) await withTimeout(pump.catch(() => {}), SHUTDOWN_WAIT_MS);
     await this.d.state.flush();
   }
 
@@ -766,6 +770,9 @@ function argSummary(input: unknown): string {
   const pick = ["query", "url", "period", "groupBy", "amountPaise", "kind", "category"].filter((k) => k in o).map((k) => `${k}=${typeof o[k] === "object" ? "custom" : String(o[k])}`);
   return cleanLine(pick.join(" "), 80);
 }
+
+/** How long shutdown waits for the assistant's session to end before going on. */
+const SHUTDOWN_WAIT_MS = 5_000;
 
 async function withTimeout(p: Promise<void>, ms: number): Promise<void> {
   let t: NodeJS.Timeout | undefined;

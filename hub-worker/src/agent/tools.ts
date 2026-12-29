@@ -320,12 +320,13 @@ export function buildTools(d: ToolDeps): ToolDef[] {
     {
       name: "propose",
       description:
-        "Suggest a change the owner can accept with a tap on the phone: goal_contribution {goalId, amountPaise}, wish_bucket {wishId, lane}, budget {category, monthlyPaise}, tag_fix {txnId, category}. Nothing changes until they accept. Amounts must come from a tool result of this question. Returns a proposal id to list in respond.proposals.",
+        "Suggest a change the owner can accept with a tap on the phone: goal_contribution {goalId, amountPaise}, wish_bucket {wishId, lane}, budget {category, monthlyPaise}, tag_fix {txnId, category}. Nothing changes until they accept. An amount must be a figure from a ledger tool result of this question: pass that result's resultId as source. Returns a proposal id to list in respond.proposals.",
       shape: {
         kind: z.enum(["goal_contribution", "wish_bucket", "budget", "tag_fix"]),
         payload: z.record(z.string(), z.unknown()),
         title: z.string().min(1).max(60),
         why: z.string().max(140).optional(),
+        source: z.string().max(64).optional().describe("resultId of the ledger tool result (this question) that contains the amount"),
       },
       handler: async (a) => {
         const t = turn();
@@ -337,8 +338,16 @@ export function buildTools(d: ToolDeps): ToolDef[] {
         if (a.kind === "goal_contribution" && !d.replica.has("goal", String(payload.goalId))) return err("unknown goalId");
         if (a.kind === "wish_bucket" && !d.replica.has("wish", String(payload.wishId))) return err("unknown wishId");
         if (a.kind === "tag_fix" && !d.replica.has("transaction", String(payload.txnId))) return err("unknown txnId");
+        // The amount must be in the specific ledger result it cites, not merely somewhere in the
+        // turn (web pages, timestamps and counts are all numbers too) (review B7).
         const amount = (payload.amountPaise ?? payload.monthlyPaise) as number | undefined;
-        if (amount !== undefined && !t.allValues().has(amount)) return err("amount must be a value returned by a tool in this question");
+        if (amount !== undefined) {
+          if (!a.source) return err("amount must be a value returned by a tool in this question: pass the resultId that contains it as source");
+          const res = t.results.get(a.source);
+          if (!res) return err(`amount must be a value returned by a tool in this question: source ${a.source} is not a tool result from this question`);
+          if (res.origin !== "ledger") return err("amount must come from a ledger result, not a web page");
+          if (!res.values.has(amount)) return err(`amount must be a value returned by a tool in this question: ${amount} is not in result ${a.source}`);
+        }
         const prop: Proposal = {
           id: newId("prop"),
           kind: a.kind,

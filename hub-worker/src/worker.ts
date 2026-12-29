@@ -576,6 +576,10 @@ export class LedgerlineWorker {
   async wipe(by: string): Promise<WipeReceipt> {
     await this.close();
     let { files, bytes } = await wipeDir(this.paths.home);
+    // Belt and braces: anything a child process wrote while the first pass ran goes too.
+    const again = await wipeDir(this.paths.home);
+    files += again.files;
+    bytes += again.bytes;
     for (const old of this.d.cfg.legacyHomes ?? []) {
       if (old === this.paths.home) continue;
       const r = await wipeDir(old);
