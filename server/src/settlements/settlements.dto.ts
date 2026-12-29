@@ -110,6 +110,19 @@ export class ListSettlementsQuery {
   @IsOptional()
   @IsIn(['true', 'false'])
   includeDeleted?: 'true' | 'false';
+
+  @ApiPropertyOptional({
+    description:
+      'Sync cursor: only rows whose changeSeq is greater than this, oldest change first, deleted rows included. ' +
+      'Start at 0 and keep the largest changeSeq you have seen. changeSeq values are handed out in commit order ' +
+      'per group, so this never skips a change. Not combinable with offset or updatedSince.',
+    minimum: 0,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  changedAfter?: number;
 }
 
 export class SettlementView {
@@ -122,6 +135,7 @@ export class SettlementView {
   @ApiProperty({ nullable: true, type: String }) note: string | null;
   @ApiProperty() date: string;
   @ApiProperty() version: number;
+  @ApiProperty({ description: 'Sync cursor value of this row\'s last change (see changedAfter).' }) changeSeq: number;
   @ApiProperty() createdBy: string;
   @ApiProperty() createdAt: string;
   @ApiProperty() updatedAt: string;

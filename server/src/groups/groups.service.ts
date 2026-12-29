@@ -443,8 +443,20 @@ export class GroupsService {
     };
   }
 
-  /** Bumps updated_at so group lists sort by recent activity. */
-  async touch(trx: Kysely<DB>, groupId: string): Promise<void> {
-    await trx.updateTable('groups').set({ updatedAt: new Date() }).where('id', '=', groupId).execute();
+  /**
+   * Bumps updated_at (group lists sort by recent activity) and the group's
+   * change counter, returning the new counter value. Callers that write an
+   * expense or settlement stamp it with that value (sync cursor, review A3).
+   * The UPDATE holds the group row lock to commit, so values are handed out
+   * in commit order per group.
+   */
+  async touch(trx: Kysely<DB>, groupId: string): Promise<number> {
+    const row = await trx
+      .updateTable('groups')
+      .set((eb) => ({ updatedAt: new Date(), changeSeq: eb('changeSeq', '+', 1) }))
+      .where('id', '=', groupId)
+      .returning(['changeSeq'])
+      .executeTakeFirstOrThrow();
+    return Number(row.changeSeq);
   }
 }

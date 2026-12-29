@@ -194,10 +194,28 @@ export class ListExpensesQuery {
   @IsIn(['true', 'false'])
   includeDeleted?: 'true' | 'false';
 
-  @ApiPropertyOptional({ description: 'Only expenses changed after this ISO time (includes deleted ones), for sync.' })
+  @ApiPropertyOptional({
+    description:
+      'Deprecated: use changedAfter. Only expenses changed after this ISO time (includes deleted ones). ' +
+      'A time cursor can skip changes that commit late or share a timestamp.',
+    deprecated: true,
+  })
   @IsOptional()
   @IsISO8601()
   updatedSince?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Sync cursor: only rows whose changeSeq is greater than this, oldest change first, deleted rows included. ' +
+      'Start at 0 and keep the largest changeSeq you have seen. changeSeq values are handed out in commit order ' +
+      'per group, so this never skips a change. Not combinable with offset or updatedSince.',
+    minimum: 0,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  changedAfter?: number;
 }
 
 export class CreateCommentDto {
@@ -236,6 +254,7 @@ export class ExpenseView {
   @ApiProperty({ enum: SPLIT_TYPES }) splitType: string;
   @ApiProperty({ type: [ShareView] }) shares: ShareView[];
   @ApiProperty() version: number;
+  @ApiProperty({ description: 'Sync cursor value of this row\'s last change (see changedAfter).' }) changeSeq: number;
   @ApiProperty() createdBy: string;
   @ApiProperty() createdAt: string;
   @ApiProperty() updatedAt: string;
