@@ -60,11 +60,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: android-actions/setup-android@v3
-      - name: Install SDK packages
+      # The runner image ships the Android SDK with its licences already in place; AGP fetches any
+      # missing platform itself, the same way Wristline's CI builds its watch app.
+      - name: Show the preinstalled Android SDK
         run: |
-          COMPILE_SDK=$(sed -n 's/^android-compileSdk *= *"\([0-9]*\)".*/\1/p' gradle/libs.versions.toml)
-          sdkmanager --install "platforms;android-${COMPILE_SDK}" "build-tools;36.0.0" "platform-tools"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" || true
       - uses: gradle/actions/setup-gradle@v4
       # Optional build switches come from repository variables (never secrets in the APK by accident:
       # both are public identifiers). Empty = the feature is off in the app.
