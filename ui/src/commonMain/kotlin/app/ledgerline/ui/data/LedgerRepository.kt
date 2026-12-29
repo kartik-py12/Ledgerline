@@ -16,6 +16,16 @@ import app.ledgerline.core.split.GroupSummary
 import app.ledgerline.core.split.Settlement
 import app.ledgerline.core.split.SplitGroup
 import app.ledgerline.parse.health.HealthReport
+import app.ledgerline.core.goals.Wish
+import app.ledgerline.core.money.Bill
+import app.ledgerline.core.money.Income
+import app.ledgerline.core.store.AccountDraft
+import app.ledgerline.core.store.BillDraft
+import app.ledgerline.core.store.GoalDraft
+import app.ledgerline.core.store.IncomeDraft
+import app.ledgerline.core.store.Problem
+import app.ledgerline.core.store.SaveResult
+import app.ledgerline.core.store.WishDraft
 import kotlinx.coroutines.flow.StateFlow
 
 /** One shared group with everything its screens need. */
@@ -139,44 +149,55 @@ interface LedgerRepository {
     }
 
     // ---- Money facts the owner enters (first-run setup and the management forms) ----
-    // The Android app implements these over its LedgerBook; FakeRepository implements them for previews
-    // and tests. Defaults throw so an app that hasn't wired one yet fails loudly instead of silently
-    // dropping what the owner typed. Amounts are paise; dates are ISO yyyy-mm-dd in the owner's zone;
-    // schedule is "monthly" | "weekly" | "biweekly" (anchored on nextDateIso).
+    // Core's validated LedgerBook writes. Each returns what was saved or, as SaveResult.Invalid, the
+    // problems by draft field so a form can show them under the right field; nothing is written then.
+    // Suspend: the Android app runs them on its single ledger writer. Defaults fail loudly (an app that
+    // hasn't wired one must not silently drop what the owner typed).
 
-    /** kind: "bank" | "wallet" | "cash" | "card" (lowercase AccountKind). Cards are not spendable. */
-    fun addAccount(name: String, kind: String, openingPaise: Long, last4: String?): Unit = throw NotImplementedError("app")
-    fun updateAccount(id: String, name: String, kind: String, openingPaise: Long, last4: String?): Unit = throw NotImplementedError("app")
-    /** Archives the account: its past payments stay, it drops out of balances and pickers. */
-    fun deleteAccount(id: String): Unit = throw NotImplementedError("app")
+    /** For a card, [AccountDraft.balancePaise] is what is owed now, as a positive amount. */
+    suspend fun addAccount(d: AccountDraft): SaveResult<Account> = notWired()
+    /** A changed balance means "this is the balance now"; earlier payments stop moving it. */
+    suspend fun updateAccount(id: String, d: AccountDraft): SaveResult<Account> = notWired()
+    /** Removes the account; one that payments still name is archived (its history stays). */
+    suspend fun deleteAccount(id: String): SaveResult<Unit> = notWired()
 
     /** Sets the main income (replaces the one before it). */
-    fun setIncome(amountPaise: Long, schedule: String, nextDateIso: String): Unit = throw NotImplementedError("app")
+    suspend fun setIncome(d: IncomeDraft): SaveResult<Income> = notWired()
 
-    fun addBill(name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?): Unit = throw NotImplementedError("app")
-    fun updateBill(id: String, name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?): Unit = throw NotImplementedError("app")
-    fun removeBill(id: String): Unit = throw NotImplementedError("app")
+    suspend fun addBill(d: BillDraft): SaveResult<Bill> = notWired()
+    suspend fun updateBill(id: String, d: BillDraft): SaveResult<Bill> = notWired()
+    suspend fun removeBill(id: String): SaveResult<Unit> = notWired()
 
-    fun addGoal(name: String, targetPaise: Long, dateIso: String?, reason: String?): Unit = throw NotImplementedError("app")
+    suspend fun addGoal(d: GoalDraft): SaveResult<Goal> = notWired()
     /** Keeps what is already saved. */
-    fun updateGoal(id: String, name: String, targetPaise: Long, dateIso: String?, reason: String?): Unit = throw NotImplementedError("app")
+    suspend fun updateGoal(id: String, d: GoalDraft): SaveResult<Goal> = notWired()
 
-    /** wantLevel 1..5. */
-    fun addWish(name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?): Unit = throw NotImplementedError("app")
-    fun updateWish(id: String, name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?): Unit = throw NotImplementedError("app")
-    /** Takes the wish out of planning (kept in history). */
-    fun markWishBought(id: String): Unit = throw NotImplementedError("app")
+    suspend fun addWish(d: WishDraft): SaveResult<Wish> = notWired()
+    suspend fun updateWish(id: String, d: WishDraft): SaveResult<Wish> = notWired()
+    /** Takes the wish out of planning (kept in history); [txnId] is the payment that bought it, when known. */
+    suspend fun markWishBought(id: String, txnId: String? = null): SaveResult<Wish> = notWired()
 
     /** Undoes [separate]: the evidence may match its payment again. No-op until the app wires it. */
     fun unseparate(evidenceId: String) {}
 
     /**
-     * Undo for a quick add: removes the manual payment [txnId] the owner just added. Not part of the
-     * money-facts list above; the Ask sheet offers Undo only where [quickAddUndoable] says the app wired it.
+     * Undo for a quick add: takes back the manual payment [txnId] the owner just added
+     * (LedgerBook.removeManual). The Ask sheet offers Undo only where [quickAddUndoable] says the app wired it.
      */
     val quickAddUndoable: Boolean get() = false
-    fun removeQuickAdd(txnId: String) {}
+    suspend fun removeQuickAdd(txnId: String): SaveResult<Unit> = notWired()
+
+    /** Whether the ledger opened (the app's writer state); previews are always READY. */
+    fun dataState(): DataState = DataState.READY
+    /** Try opening the ledger again after [DataState.CANT_OPEN] or [DataState.KEY_UNREADABLE]. */
+    fun retryOpenData() {}
+
+    /** Turns Mac AI back on after it was turned off (the Mac gets a fresh copy on the next sync). */
+    fun turnOnMacAi() { setHubState(HubStatus(HubState.CONNECTED_LAN)) }
 
     /** Asks the assistant; [onStage] reports progress while the Mac works. */
     suspend fun ask(question: String, onStage: (AskStage) -> Unit): AskOutcome
 }
+
+/** What a repository answers for a write it hasn't wired: refused with a reason, never dropped. */
+fun notWired(): SaveResult<Nothing> = SaveResult.Invalid(listOf(Problem("form", "This can't be saved in this build yet.")))

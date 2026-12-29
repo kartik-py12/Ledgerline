@@ -1,5 +1,10 @@
 package app.ledgerline.ui.screens.goals
 
+import app.ledgerline.core.store.GoalDraft
+import app.ledgerline.core.store.SaveResult
+import app.ledgerline.core.store.WishDraft as CoreWishDraft
+import kotlinx.coroutines.launch
+
 import app.ledgerline.ui.screens.forms.FormActions
 import app.ledgerline.ui.screens.forms.FormHost
 import app.ledgerline.ui.screens.forms.FormState
@@ -90,7 +95,7 @@ class GoalsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
     private var sheetGoalId: String? = null
     private var toast: String? = null
     private var hidden = setOf<String>()
-    val forms = FormHost(repo, ::refresh) { toast = it }
+    val forms = FormHost(repo, scope, ::refresh) { toast = it }
 
     override fun errorState(e: Throwable) = GoalsUiState.Error(e.message ?: "Couldn't load goals")
 
@@ -142,18 +147,25 @@ class GoalsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
     /** "Start setting aside": a goal for the wish with the plan's date; the wish is linked to it. */
     override fun startPlan(wishId: String) {
         val p = repo.wishPlans().firstOrNull { it.wish.id == wishId } ?: return
-        val before = repo.goals().map { it.id }.toSet()
-        repo.addGoal(p.wish.name, p.wish.pricePaise, p.answer.readyBy?.toString(), null)
-        val goal = repo.goals().firstOrNull { it.id !in before }
-        if (goal != null) repo.updateWish(p.wish.id, p.wish.name, p.wish.pricePaise, p.wish.wantLevel, goal.id, p.wish.link)
-        toast = "Started: ${p.answer.dailySetAsidePaise?.let { "${Fmt.whole(it)} a day for " } ?: ""}${p.wish.name.lowercase()}"
-        refresh()
+        scope.launch {
+            val goal = repo.addGoal(GoalDraft(p.wish.name, p.wish.pricePaise, p.answer.readyBy, FormHost.nextPriority(repo)))
+            toast = when (goal) {
+                is SaveResult.Ok -> {
+                    repo.updateWish(p.wish.id, CoreWishDraft(p.wish.name, p.wish.pricePaise, p.wish.wantLevel, p.wish.link, goal.value.id))
+                    "Started: ${p.answer.dailySetAsidePaise?.let { "${Fmt.whole(it)} a day for " } ?: ""}${p.wish.name.lowercase()}"
+                }
+                is SaveResult.Invalid -> goal.message
+            }
+            refresh()
+        }
     }
 
     override fun markBought(wishId: String) {
         val name = repo.wishPlans().firstOrNull { it.wish.id == wishId }?.wish?.name ?: return
-        repo.markWishBought(wishId)
-        toast = "Marked $name bought"; refresh()
+        scope.launch {
+            toast = when (val r = repo.markWishBought(wishId)) { is SaveResult.Ok -> "Marked $name bought"; is SaveResult.Invalid -> r.message }
+            refresh()
+        }
     }
 
     override fun notNow(wishId: String) { hidden = hidden + wishId; toast = "Hidden until you open Goals again"; refresh() }

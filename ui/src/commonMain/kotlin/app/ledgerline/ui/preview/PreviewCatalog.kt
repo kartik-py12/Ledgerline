@@ -64,6 +64,8 @@ import app.ledgerline.ui.screens.ask.AskUiState
 import app.ledgerline.ui.screens.settings.SettingsActions
 import app.ledgerline.ui.screens.settings.SettingsPresenter
 import app.ledgerline.ui.screens.settings.SettingsScreen
+import app.ledgerline.ui.screens.data.DataProblemScreen
+import app.ledgerline.ui.data.DataState
 import app.ledgerline.ui.screens.onboarding.OnboardingActions
 import app.ledgerline.ui.screens.onboarding.OnboardingPresenter
 import app.ledgerline.ui.screens.onboarding.OnboardingScreen
@@ -98,7 +100,7 @@ data class PreviewScreen(
 )
 
 /** When the assistant is back after its usage limit: one value for every phone screen (and the watch's 9:30 PM). */
-internal val RESUME_AT: Long = SampleData.days.at(SampleData.TODAY, 21, 30)
+internal val RESUME_AT: Long = SampleData.AI_RESUMES_AT
 
 /** A scope for presenters that previews refresh by hand (nothing is launched on it). */
 internal val PreviewScope = CoroutineScope(Dispatchers.Unconfined)
@@ -121,6 +123,13 @@ internal fun todayState(r: FakeRepository, setup: (TodayPresenter) -> Unit = {})
 internal fun chaiAt(minuteAfterNow: Int, rupees: Long, name: String = "Chai Point Corner", vpa: String = "chai.corner@okaxis"): Evidence {
     val at = SampleData.NOW + minuteAfterNow * 60_000L
     return Evidence("preview-$name-$at", Source.ACCESSIBILITY, "a11y:slice:preview:$at", Direction.DEBIT, rupees * 100, "INR", "slice", name.uppercase(), vpa, null, at, at, app = "slice", parserVersion = "preview")
+}
+
+/** A UPI payment the bank still shows as pending 30 hours on (old enough to ask "Did this go through?"). */
+internal fun pendingRide(): Evidence {
+    val at = SampleData.NOW - 30 * 3_600_000L
+    return Evidence("preview-pending-$at", Source.NOTIFICATION, "notif:sbi:preview-pending:$at", Direction.DEBIT, 186_00, "INR", "XX5678", "RAPIDO BIKE", "rapido.sample@ybl", null, at, at,
+        TxnStatus.PENDING, "sbi", parserVersion = "preview")
 }
 
 object PreviewCatalog {
@@ -156,6 +165,7 @@ object PreviewCatalog {
             val r = repo()
             todayState(r) { p -> r.setNow(SampleData.NOW + 60_000); r.simulateIncoming(chaiAt(1, 350, "Swiggy", "swiggy.sample@ybl")); p.refresh() }
         },
+        todayEntry("today-pending-check") { val r = repo(); r.simulateIncoming(pendingRide()); todayState(r) },
         todayEntry("today-paused") { val r = repo(); r.pauseCapture(60 * 60_000L); todayState(r) },
         todayEntry("today-degraded") {
             val r = repo(); r.setPermissions(Permission.entries.map { PermissionStatus(it, it != Permission.NOTIFICATIONS) }); todayState(r)
@@ -210,6 +220,11 @@ object PreviewCatalog {
         detailEntry("detail-goal-sheet", "Campus Canteen", setup = { it.openSheet(DetailSheet.AddToGoal) }),
         detailEntry("detail-split-sheet", "Spice Route", setup = { it.openSheet(DetailSheet.Split) }),
         detailEntry("detail-separate-sheet", "Stationery", setup = { p -> (p.state.value as TxnDetailUiState.Content).evidence.last().let { p.askSeparate(it.evidenceId) } }),
+        PreviewScreen("detail-pending-check") {
+            val r = repo().also { it.simulateIncoming(pendingRide()) }
+            val s = TxnDetailPresenter(r, PreviewScope, txn(r, "Rapido")).also { it.refresh() }.state.value
+            Phone(null, toast = (s as? TxnDetailUiState.Content)?.toast) { TxnDetailScreen(s, NoDetail) }
+        },
         PreviewScreen("detail-loading") { Phone(null) { TxnDetailScreen(TxnDetailUiState.Loading, NoDetail) } },
     )
 
@@ -418,6 +433,18 @@ object PreviewCatalog {
     private fun settings(): List<PreviewScreen> = listOf(
         PreviewScreen("settings-content") { val s = SettingsPresenter(repo(), PreviewScope).also { it.refresh() }.state.value; Phone(null) { SettingsScreen(s, NoSettings) } },
         PreviewScreen("settings-turn-off-mac") { val s = SettingsPresenter(repo(), PreviewScope).also { it.refresh(); it.open("turnoff") }.state.value; Phone(null) { SettingsScreen(s, NoSettings) } },
+        PreviewScreen("settings-forget-pending") {
+            val r = repo().also { it.setHubState(HubStatus(HubState.OFF, forgetPending = true)) }
+            val s = SettingsPresenter(r, PreviewScope).also { it.refresh() }.state.value
+            Phone(null) { SettingsScreen(s, NoSettings) }
+        },
+        PreviewScreen("settings-forget-pending-sheet") {
+            val r = repo().also { it.setHubState(HubStatus(HubState.OFF, forgetPending = true)) }
+            val s = SettingsPresenter(r, PreviewScope).also { it.refresh() }.state.value.copy(sheet = app.ledgerline.ui.screens.settings.SettingsSheet.Receipt)
+            Phone(null) { SettingsScreen(s, NoSettings) }
+        },
+        PreviewScreen("data-cant-open") { Phone(null) { DataProblemScreen(DataState.CANT_OPEN) {} } },
+        PreviewScreen("data-key-unreadable") { Phone(null) { DataProblemScreen(DataState.KEY_UNREADABLE) {} } },
         PreviewScreen("settings-receipt") { val s = SettingsPresenter(repo(), PreviewScope).also { it.refresh(); it.confirmTurnOff() }.state.value; Phone(null) { SettingsScreen(s, NoSettings) } },
     )
 

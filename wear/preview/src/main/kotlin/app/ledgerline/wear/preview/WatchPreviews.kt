@@ -102,7 +102,7 @@ object PreviewData {
     val goals = WatchMapper.goals(book.store.goals(), book.wishlistPlan(now), month.today, now)
     val afford: AffordReply = book.wishlistPlan(now).firstOrNull { it.answer.lane == app.ledgerline.core.goals.Lane.PLAN }
         ?.let { WatchMapper.afford(it.answer, "r1", now) }
-        ?: WatchMapper.afford(book.canIAfford("Smart glasses", 44_300_00, now), "r1", now)
+        ?: WatchMapper.afford(book.canIAfford("Smart glasses", SampleData.PRICE_CHECK_PAISE, now), "r1", now)
     val categoryNames = Categories.defaults.associate { it.id to it.name }
 
     fun todayUi(dto: TodayDto = today, reachable: Boolean = true, pending: Long = 0, pendingCount: Int = 0, at: Long = now) =
@@ -119,8 +119,8 @@ object PreviewData {
         WatchMapper.today(b.today(at), month.captureState, at, today.macState, accounts = b.store.accounts(), defaultAccountId = SampleData.SLICE)
     }
 
-    /** When the Mac's AI resumes: the phone's Ask sheet fixture (ui PreviewCatalog.hub: tomorrow 4:30 PM). */
-    val hubResumeAt: Long = SampleData.days.at(SampleData.TODAY.plusDays(1), 16, 30)
+    /** When the Mac's AI resumes: the one sample value the phone's chip and Ask sheet also show. */
+    val hubResumeAt: Long = SampleData.AI_RESUMES_AT
 
     /** Yesterday as the ledger has it (the phone's timeline reads the same book). */
     val yesterday = book.today(SampleData.days.at(SampleData.TODAY.plusDays(-1), 23, 59))

@@ -26,15 +26,17 @@ import app.ledgerline.core.split.Settlement
 import app.ledgerline.core.split.SplitGroup
 import app.ledgerline.core.split.SplitMember
 import app.ledgerline.core.split.Splits
-import app.ledgerline.core.store.InMemoryLedgerStore
+import app.ledgerline.core.store.AccountDraft
+import app.ledgerline.core.store.BillDraft
+import app.ledgerline.core.store.GoalDraft
+import app.ledgerline.core.store.IncomeDraft
 import app.ledgerline.core.store.LedgerBook
+import app.ledgerline.core.store.SaveResult
+import app.ledgerline.core.store.WishDraft
 import app.ledgerline.core.goals.Wish
 import app.ledgerline.core.money.Bill
 import app.ledgerline.core.money.Income
-import app.ledgerline.core.money.Schedule
 import app.ledgerline.ui.Fmt
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.isoDayNumber
 import app.ledgerline.core.time.plusDays
 import app.ledgerline.parse.health.HealthState
 import app.ledgerline.parse.health.RuleStats
@@ -45,8 +47,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * A [LedgerRepository] on the synthetic month ([SampleData.month]): a real [LedgerBook] (matcher,
- * money model, planner) under fake hub, insight and capture-health data. Used by previews,
+ * A [LedgerRepository] on the synthetic month ([SampleData.month], the same book the watch previews
+ * read: card, price check and all): a real [LedgerBook] (matcher, money model, planner) under fake hub,
+ * insight and capture-health data. Used by previews,
  * screenshots and tests. Every name, VPA and number here is made up.
  */
 class FakeRepository(
@@ -65,11 +68,13 @@ class FakeRepository(
      * The Mac's price check for a wish (the same record feeds the wishlist price, Ask and the Insights
      * card), so every screen shows one price. Null on the empty ledger.
      */
-    val priceCheck: PriceCheck? = if (empty) null else PriceCheck("wish_glasses", 41_600_00, 44_300_00, sample.now - 3 * 60 * MIN)
+    val priceCheck: PriceCheck? = if (empty) null else PriceCheck(SampleData.PRICE_CHECK_WISH, SampleData.PRICE_CHECK_PAISE, SampleData.PRICE_BEFORE_PAISE, SampleData.PRICE_CHECK_AT)
 
-    private var book: LedgerBook = if (empty) emptyBook() else seededMonth().book()
+    private val book: LedgerBook = if (empty) emptyBook() else sample.book()
     override val model: MoneyModel get() = book.model
 
+    /** The capture switch as the capture module would hold it on a phone (not part of the ledger). */
+    private var captureState: CaptureState = if (empty) CaptureState() else sample.captureState
     private var hubStatus = hub ?: HubStatus(HubState.CONNECTED_LAN, lastInsightAt = sample.now - 50 * MIN)
     private var appSettings = AppSettings()
     private var manualSeq = 0
@@ -83,17 +88,6 @@ class FakeRepository(
         val s = sample.copy(accounts = emptyList(), evidence = emptyList(), edits = emptyList(), contributions = emptyList(), goals = emptyList(), wishes = emptyList(), incomes = emptyList(), bills = emptyList())
         return s.book()
     }
-
-    /**
-     * The sample month as the phone knows it at [SampleMonth.now]: no evidence from the future (a bank
-     * statement line dated tomorrow can't have been seen yet), the credit card as a real account, and
-     * the wishlist price updated by the Mac's price check.
-     */
-    private fun seededMonth(): SampleMonth = sample.copy(
-        evidence = sample.evidence.filter { it.seenAt <= sample.now },
-        accounts = sample.accounts + Account("acc_card", "SBI Card", AccountKind.CARD, "9012", listOf("sbi card"), openingBalancePaise = -3_240_00, spendable = false),
-        wishes = sample.wishes.map { w -> if (w.id == priceCheck?.wishId) w.copy(pricePaise = priceCheck.pricePaise) else w },
-    )
 
     private fun bump() { _version.value = _version.value + 1 }
 
@@ -151,7 +145,7 @@ class FakeRepository(
             RuleAlert(id, appOfRule(id), r.recent.count { it != 'M' }, r.recent.length)
         }
         val captured = book.ledger.transactions().count { it.occurredAt >= dayStart }
-        return CaptureStatus(book.store.captureState(), sources, alerts, report, captured)
+        return CaptureStatus(captureState, sources, alerts, report, captured)
     }
 
     /**
@@ -194,6 +188,12 @@ class FakeRepository(
     override fun hub(): HubStatus = hubStatus
     override fun setHubState(status: HubStatus) { hubStatus = status; bump() }
 
+    private var data = DataState.READY
+    /** Previews and tests: how the app's ledger writer stands (CANT_OPEN shows "Can't open your data"). */
+    fun setDataState(state: DataState) { data = state; bump() }
+    override fun dataState(): DataState = data
+    override fun retryOpenData() { data = DataState.READY; bump() }
+
     override fun insights(): List<InsightCard> {
         if (book.ledger.transactions().isEmpty() || hubStatus.state == HubState.NOT_SET_UP || hubStatus.state == HubState.OFF) return emptyList()
         val today = today()
@@ -229,103 +229,46 @@ class FakeRepository(
     override fun separate(evidenceId: String) { book.separate(evidenceId); bump() }
     override fun edit(txnId: String, changes: Map<String, String?>) { book.edit(txnId, changes, clock); bump() }
 
-    override fun addToGoal(txnId: String, goalId: String) {
-        val t = transaction(txnId) ?: return
-        book.edit(txnId, mapOf(TxnFields.GOAL to goalId), clock)
-        book.contribute(GoalContribution("contrib_txn_$txnId", goalId, t.amountPaise, clock, txnId, "From a payment"))
-        bump()
-    }
+    /** Idempotent, and a move between goals (LedgerBook.addToGoal). */
+    override fun addToGoal(txnId: String, goalId: String) { book.addToGoal(txnId, goalId, clock); bump() }
 
     override fun contribute(goalId: String, amountPaise: Long) {
         book.contribute(GoalContribution("contrib_manual_${++manualSeq}_$clock", goalId, amountPaise, clock, null, "Put aside"))
         bump()
     }
 
-    override fun pauseCapture(durationMillis: Long) { book.setCaptureState(book.store.captureState().pause(clock, durationMillis)); bump() }
-    override fun resumeCapture() { book.setCaptureState(book.store.captureState().resume()); bump() }
-    override fun setQuiet(app: String, quiet: Boolean) {
-        val s: CaptureState = book.store.captureState()
-        book.setCaptureState(if (quiet) s.quiet(app) else s.unquiet(app)); bump()
-    }
+    override fun pauseCapture(durationMillis: Long) { captureState = captureState.pause(clock, durationMillis); bump() }
+    override fun resumeCapture() { captureState = captureState.resume(); bump() }
+    override fun setQuiet(app: String, quiet: Boolean) { captureState = if (quiet) captureState.quiet(app) else captureState.unquiet(app); bump() }
 
     override fun recordSettlement(groupId: String, from: String, to: String, amountPaise: Long) {
         extraSettlements += Settlement("settle_${++settlementSeq}", groupId, from, to, amountPaise, clock)
         bump()
     }
 
-    // ---- money facts (forms) ----
+    // ---- money facts (forms): core's validated writes on the real book ----
 
-    private var seq = 0
-    private fun newId(prefix: String, name: String) = "${prefix}_${name.lowercase().filter { it.isLetterOrDigit() }.take(16)}_${++seq}"
+    override suspend fun addAccount(d: AccountDraft): SaveResult<Account> = book.addAccount(d, clock).also { bump() }
+    override suspend fun updateAccount(id: String, d: AccountDraft): SaveResult<Account> = book.updateAccount(id, d, clock).also { bump() }
+    override suspend fun deleteAccount(id: String): SaveResult<Unit> = book.deleteAccount(id).also { bump() }
 
-    override fun addAccount(name: String, kind: String, openingPaise: Long, last4: String?) {
-        val k = accountKind(kind)
-        book.upsertAccount(Account(newId("acc", name), name.trim(), k, last4, listOf(name.trim().lowercase()), openingPaise, openingAt = clock, spendable = k != AccountKind.CARD))
-        bump()
-    }
-
-    override fun updateAccount(id: String, name: String, kind: String, openingPaise: Long, last4: String?) {
-        val a = book.store.accounts().firstOrNull { it.id == id } ?: throw NoSuchElementException("no account $id")
-        val k = accountKind(kind)
-        book.upsertAccount(a.copy(name = name.trim(), kind = k, last4 = last4, openingBalancePaise = openingPaise, spendable = k != AccountKind.CARD,
-            aliases = (a.aliases + name.trim().lowercase()).distinct()))
-        bump()
-    }
-
-    override fun deleteAccount(id: String) {
-        val a = book.store.accounts().firstOrNull { it.id == id } ?: return
-        book.upsertAccount(a.copy(archived = true)); bump()
-    }
-
-    override fun setIncome(amountPaise: Long, schedule: String, nextDateIso: String) {
-        val next = LocalDate.parse(nextDateIso)
+    /** One main income: the one there (whatever its id) is replaced, any others removed. */
+    override suspend fun setIncome(d: IncomeDraft): SaveResult<Income> {
         val old = book.store.incomes()
-        val main = old.firstOrNull()
-        book.store.inTransaction {
-            old.forEach { book.store.deleteIncome(it.id) }
-            // Schedule has no "every two weeks" yet (asked of shared/core): until then a biweekly income is a
-            // run of one-off dates, a year ahead, which the money model reads the same way.
-            if (schedule == "biweekly") (0 until 26).forEach { i ->
-                book.store.upsertIncome(Income("inc_main_$i", main?.name ?: "Income", amountPaise, Schedule.Once(next.plusDays(14 * i)), main?.accountId, main?.payerName))
-            } else book.store.upsertIncome(Income("inc_main", main?.name ?: "Income", amountPaise, scheduleOf(schedule, next), main?.accountId, main?.payerName))
-        }
+        val r = book.setIncome(d, clock, id = old.firstOrNull()?.id ?: LedgerBook.MAIN_INCOME_ID)
+        if (r is SaveResult.Ok) old.drop(1).forEach { book.removeIncome(it.id) }
         bump()
+        return r
     }
 
-    override fun addBill(name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?) {
-        book.store.upsertBill(Bill(newId("bill", name), name.trim(), amountPaise, scheduleOf(schedule, LocalDate.parse(nextDateIso)), accountId)); bump()
-    }
-
-    override fun updateBill(id: String, name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?) {
-        val b = book.store.bills().firstOrNull { it.id == id } ?: throw NoSuchElementException("no bill $id")
-        book.store.upsertBill(b.copy(name = name.trim(), amountPaise = amountPaise, schedule = scheduleOf(schedule, LocalDate.parse(nextDateIso)), accountId = accountId)); bump()
-    }
-
-    override fun removeBill(id: String) { book.store.deleteBill(id); bump() }
-
-    override fun addGoal(name: String, targetPaise: Long, dateIso: String?, reason: String?) {
-        val priority = (book.store.goals().filterNot { it.archived }.maxOfOrNull { it.priority } ?: 0) + 1
-        book.store.upsertGoal(Goal(newId("goal", name), name.trim(), targetPaise, 0, dateIso?.let(LocalDate::parse), priority, reason?.trim()?.ifEmpty { null }, createdAt = clock)); bump()
-    }
-
-    override fun updateGoal(id: String, name: String, targetPaise: Long, dateIso: String?, reason: String?) {
-        val g = book.store.goals().firstOrNull { it.id == id } ?: throw NoSuchElementException("no goal $id")
-        book.store.upsertGoal(g.copy(name = name.trim(), targetPaise = targetPaise, targetDate = dateIso?.let(LocalDate::parse), reason = reason?.trim()?.ifEmpty { null })); bump()
-    }
-
-    override fun addWish(name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?) {
-        book.store.upsertWish(Wish(newId("wish", name), name.trim(), pricePaise, link, wantLevel, goalId, clock)); bump()
-    }
-
-    override fun updateWish(id: String, name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?) {
-        val w = book.store.wishes().firstOrNull { it.id == id } ?: throw NoSuchElementException("no wish $id")
-        book.store.upsertWish(w.copy(name = name.trim(), pricePaise = pricePaise, wantLevel = wantLevel, goalId = goalId, link = link)); bump()
-    }
-
-    override fun markWishBought(id: String) {
-        val w = book.store.wishes().firstOrNull { it.id == id } ?: return
-        book.store.upsertWish(w.copy(boughtTxnId = "bought_by_hand_$clock")); bump()
-    }
+    override suspend fun addBill(d: BillDraft): SaveResult<Bill> = book.addBill(d, clock).also { bump() }
+    override suspend fun updateBill(id: String, d: BillDraft): SaveResult<Bill> = book.updateBill(id, d, clock).also { bump() }
+    override suspend fun removeBill(id: String): SaveResult<Unit> = book.removeBill(id).also { bump() }
+    override suspend fun addGoal(d: GoalDraft): SaveResult<Goal> = book.addGoal(d, clock).also { bump() }
+    override suspend fun updateGoal(id: String, d: GoalDraft): SaveResult<Goal> = book.updateGoal(id, d, clock).also { bump() }
+    override suspend fun addWish(d: WishDraft): SaveResult<Wish> = book.addWish(d, clock).also { bump() }
+    override suspend fun updateWish(id: String, d: WishDraft): SaveResult<Wish> = book.updateWish(id, d).also { bump() }
+    override suspend fun markWishBought(id: String, txnId: String?): SaveResult<Wish> = book.markWishBought(id, txnId, clock).also { bump() }
 
     /** Every wish, bought ones included (the forms edit them). */
     fun wishes(): List<Wish> = book.store.wishes()
@@ -333,34 +276,7 @@ class FakeRepository(
     override fun unseparate(evidenceId: String) { book.unseparate(evidenceId); bump() }
 
     override val quickAddUndoable: Boolean get() = true
-
-    override fun removeQuickAdd(txnId: String) {
-        val manual = book.ledger.evidenceOf(txnId).filter { it.source == Source.MANUAL }.map { it.id }.toSet()
-        if (manual.isEmpty()) return
-        // LedgerBook has no evidence delete (evidence is the source of truth); a preview rebuilds the book without it.
-        val old = book.store
-        val fresh = InMemoryLedgerStore()
-        fresh.inTransaction {
-            old.accounts().forEach(fresh::upsertAccount); old.categories().forEach(fresh::upsertCategory); old.rules().forEach(fresh::upsertRule)
-            old.goals().forEach(fresh::upsertGoal); old.wishes().forEach(fresh::upsertWish); old.contributions().forEach { fresh.insertContribution(it) }
-            old.bills().forEach(fresh::upsertBill); old.incomes().forEach(fresh::upsertIncome)
-            old.evidence().filterNot { it.id in manual }.forEach { fresh.insertEvidence(it) }
-            old.edits().forEach(fresh::insertEdit); old.separated().forEach { fresh.setSeparated(it, true) }
-            fresh.setCaptureState(old.captureState()); fresh.setMoneySettings(old.moneySettings())
-        }
-        book = LedgerBook(fresh, book.config)
-        bump()
-    }
-
-    private fun accountKind(kind: String): AccountKind = AccountKind.entries.firstOrNull { it.name.equals(kind, true) } ?: throw IllegalArgumentException("unknown account kind $kind")
-
-    private fun scheduleOf(schedule: String, next: LocalDate): Schedule = when (schedule) {
-        "monthly" -> Schedule.Monthly(next.day)
-        "weekly" -> Schedule.Weekly(next.dayOfWeek.isoDayNumber)
-        "biweekly" -> Schedule.Weekly(next.dayOfWeek.isoDayNumber) // bills: no fortnightly Schedule yet; see setIncome
-        "once" -> Schedule.Once(next)
-        else -> throw IllegalArgumentException("unknown schedule $schedule")
-    }
+    override suspend fun removeQuickAdd(txnId: String): SaveResult<Unit> = book.removeManual(txnId).also { bump() }
 
     override suspend fun ask(question: String, onStage: (AskStage) -> Unit): AskOutcome {
         QuickAdd.parse(question)?.let { p ->
@@ -385,7 +301,7 @@ class FakeRepository(
             val name = wish?.wish?.name ?: "Smart glasses"
             // One price everywhere: the wishlist already carries the Mac's price check, so Ask, Goals and
             // the watch quote the same plan. Without web, the answer says it used the list price.
-            val price = wish?.wish?.pricePaise ?: priceCheck?.pricePaise ?: 44_300_00
+            val price = wish?.wish?.pricePaise ?: priceCheck?.pricePaise ?: SampleData.PRICE_CHECK_PAISE
             val a = wish?.answer ?: canIAfford(name, price)
             onStage(AskStage.WRITING); delay(stageDelayMillis)
             val speech = when (a.lane) {

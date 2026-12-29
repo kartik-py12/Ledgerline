@@ -113,6 +113,18 @@ private fun DetailContent(s: TxnDetailUiState.Content, actions: TxnDetailActions
                 Text(s.reversedNote, style = t.body.copy(color = c.ink2), modifier = Modifier.padding(horizontal = Space.margin))
             }
             Spacer(Modifier.height(24.dp))
+            if (s.pendingAsk != null) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = Space.margin).height(2.dp).background(c.rule2))
+                Column(Modifier.padding(horizontal = Space.margin, vertical = 14.dp)) {
+                    Text(s.pendingAsk, style = t.body)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LButton("It went through", { actions.answerPending(true) }, Modifier.weight(1f), compact = true)
+                        LButton("It didn't", { actions.answerPending(false) }, Modifier.weight(1f), kind = ButtonKind.Outline, compact = true)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
             if (s.reviewNote != null) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = Space.margin).height(2.dp).background(c.tangerine))
                 Column(Modifier.padding(horizontal = Space.margin, vertical = 14.dp)) {

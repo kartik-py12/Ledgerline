@@ -54,7 +54,15 @@ data class HubStatus(
     val receipt: ForgetReceipt? = null,
     /** Asks held for later (TTL 6 h). */
     val heldAsks: Int = 0,
+    /** OFF, but the Mac hasn't confirmed deleting its copy yet: the delete goes first when it is next reachable. */
+    val forgetPending: Boolean = false,
 )
+
+/**
+ * Whether the phone's encrypted ledger is open. [CANT_OPEN] / [KEY_UNREADABLE]: nothing was deleted,
+ * captured payments are kept aside, and Try again opens it once more.
+ */
+enum class DataState { READY, OPENING, CANT_OPEN, KEY_UNREADABLE }
 
 enum class InsightKind { DIGEST, TREND, ALERT, GOAL, WISH, TIP, ANSWER }
 enum class Confidence { HIGH, MEDIUM, LOW }

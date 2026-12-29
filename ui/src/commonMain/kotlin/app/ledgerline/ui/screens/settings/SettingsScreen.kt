@@ -52,7 +52,11 @@ data class SettingGroup(val title: String, val rows: List<SettingRow>)
 
 enum class SettingsSheet { None, TurnOffMac, Receipt }
 
-data class SettingsUiState(val groups: List<SettingGroup>, val sheet: SettingsSheet, val receipt: ForgetReceipt?, val macName: String, val form: FormState? = null, val toast: String? = null)
+data class SettingsUiState(
+    val groups: List<SettingGroup>, val sheet: SettingsSheet, val receipt: ForgetReceipt?, val macName: String, val form: FormState? = null, val toast: String? = null,
+    /** Mac AI is off but the Mac hasn't confirmed deleting its copy yet. */
+    val forgetPending: Boolean = false,
+)
 
 interface SettingsActions : FormActions {
     fun back() {}
@@ -66,7 +70,7 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
     Presenter<SettingsUiState>(repo, scope, SettingsUiState(emptyList(), SettingsSheet.None, null, "")), SettingsActions {
     private var sheet = SettingsSheet.None
     private var toast: String? = null
-    val forms = FormHost(repo, ::refresh) { toast = it }
+    val forms = FormHost(repo, scope, ::refresh) { toast = it }
     override fun editForm(f: FormState) = forms.editForm(f)
     override fun saveForm() = forms.saveForm()
     override fun closeForm() = forms.closeForm()
@@ -83,7 +87,7 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
             Fmt.whole(i.amountPaise) + when (val sc = i.schedule) {
                 is Schedule.Monthly -> " on the ${ordinal(sc.dayOfMonth)}"
                 is Schedule.Weekly -> " weekly"
-                is Schedule.Once -> if (inputs.incomes.size > 1) " every 2 weeks" else ""
+                is Schedule.Fortnightly -> " every 2 weeks"
                 else -> ""
             }
         } ?: "Not set"
@@ -103,12 +107,19 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
                 SettingRow("permissions", "Permissions", "${repo.permissions().count { it.granted }} of ${repo.permissions().size} on"),
             )),
             SettingGroup("Mac AI", buildList {
-                add(SettingRow("mac", "Status", Chips.hub(hub)?.text ?: if (hub.state == HubState.OFF) "Off" else "Not set up"))
+                add(SettingRow("mac", "Status", Chips.hub(hub)?.text ?: when {
+                    hub.state == HubState.OFF && hub.forgetPending -> "Off · waiting to delete the Mac's copy"
+                    hub.state == HubState.OFF -> "Off"
+                    else -> "Not set up"
+                }))
                 add(SettingRow("relay", "Relay", toggle = s.relayAllowed, chevron = false))
                 add(SettingRow("voice", "Voice", if (hub.state == HubState.DEGRADED_VOICE) "On this phone" else "Deepgram on Mac"))
                 add(SettingRow("speak", "Speak answers", toggle = s.speakAnswers, chevron = false))
-                if (macOn) add(SettingRow("turnoff", "Turn off Mac AI", danger = true, chevron = false))
-                else add(SettingRow("pair", "Pair with your Mac"))
+                when {
+                    macOn -> add(SettingRow("turnoff", "Turn off Mac AI", danger = true, chevron = false))
+                    hub.state == HubState.OFF -> add(SettingRow("turnon", "Turn on Mac AI", chevron = false))
+                    else -> add(SettingRow("pair", "Pair with your Mac"))
+                }
             }),
             SettingGroup("Watch", listOf(SettingRow("watch", "Galaxy Watch7", if (s.watchConnected) "Connected · synced ${Fmt.time(repo.now())}" else "Not connected"))),
             SettingGroup("Display", listOf(SettingRow("motion", "Reduce motion", toggle = s.reducedMotion, chevron = false), SettingRow("lock", "App lock", toggle = s.appLock, chevron = false))),
@@ -118,7 +129,7 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
                 SettingRow("about", "About and licences", "v0.1"),
             )),
         )
-        return SettingsUiState(groups, sheet, hub.receipt, hub.macName, forms.state, toast)
+        return SettingsUiState(groups, sheet, hub.receipt, hub.macName, forms.state, toast, forgetPending = hub.state == HubState.OFF && hub.forgetPending)
     }
 
     private fun ordinal(n: Int) = "$n" + when { n in 11..13 -> "th"; n % 10 == 1 -> "st"; n % 10 == 2 -> "nd"; n % 10 == 3 -> "rd"; else -> "th" }
@@ -126,6 +137,7 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
     override fun open(key: String) {
         when (key) {
             "turnoff" -> { sheet = SettingsSheet.TurnOffMac; refresh() }
+            "turnon" -> { repo.turnOnMacAi(); toast = "Mac AI is on. Your Mac gets a fresh copy on the next sync."; refresh() }
             "income" -> forms.openIncome()
         }
     }
@@ -135,7 +147,7 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
         repo.updateSettings(when (key) { "relay" -> s.copy(relayAllowed = on); "speak" -> s.copy(speakAnswers = on); "motion" -> s.copy(reducedMotion = on); "lock" -> s.copy(appLock = on); else -> s })
     }
     override fun confirmTurnOff() {
-        // The hub wipes ~/.wristline/apps/ledgerline and replies ledger.forgotten; the fake answers at once.
+        // The hub wipes Ledgerline's folder (WRISTLINE_APP_DATA) and replies ledger.forgotten; the fake answers at once.
         repo.turnOffMacAi()
         sheet = SettingsSheet.Receipt
         refresh()
@@ -187,7 +199,11 @@ private fun BoxScope.SettingsSheets(state: SettingsUiState, actions: SettingsAct
             Spacer(Modifier.height(8.dp))
             LButton("Keep it on", actions::closeSheet, Modifier.fillMaxWidth().padding(horizontal = Space.margin), kind = app.ledgerline.ui.components.ButtonKind.Outline)
         }
-        SettingsSheet.Receipt -> Sheet(actions::closeSheet, title = "Deleted from your Mac") {
+        SettingsSheet.Receipt -> if (state.receipt == null && state.forgetPending) Sheet(actions::closeSheet, title = "Waiting to delete the Mac's copy") {
+            Text("Mac AI is off: nothing more goes to ${state.macName}. Its copy is deleted the next time it's reachable, and you'll see what was deleted here.", style = t.body, modifier = Modifier.padding(horizontal = Space.margin))
+            Spacer(Modifier.height(18.dp))
+            LButton("Done", actions::closeSheet, Modifier.fillMaxWidth().padding(horizontal = Space.margin))
+        } else Sheet(actions::closeSheet, title = "Deleted from your Mac") {
             val r = state.receipt
             Row(Modifier.padding(horizontal = Space.margin), verticalAlignment = Alignment.Top) {
                 Box(Modifier.padding(top = 6.dp).size(10.dp).background(c.lime)); Spacer(Modifier.width(10.dp))

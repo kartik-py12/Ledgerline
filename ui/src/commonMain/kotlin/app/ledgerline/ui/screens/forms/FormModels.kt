@@ -3,11 +3,20 @@ package app.ledgerline.ui.screens.forms
 import app.ledgerline.core.AccountKind
 import app.ledgerline.core.MoneyFormat
 import app.ledgerline.core.money.Schedule
+import app.ledgerline.core.store.Cadence
+import app.ledgerline.core.store.SaveResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import app.ledgerline.core.time.plusDays
 import app.ledgerline.ui.Fmt
 import app.ledgerline.ui.data.LedgerRepository
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.number
+import app.ledgerline.core.store.AccountDraft as CoreAccountDraft
+import app.ledgerline.core.store.BillDraft as CoreBillDraft
+import app.ledgerline.core.store.GoalDraft as CoreGoalDraft
+import app.ledgerline.core.store.IncomeDraft as CoreIncomeDraft
+import app.ledgerline.core.store.WishDraft as CoreWishDraft
 
 /*
  * The money facts the owner types in: accounts, income, bills, goals and wishes. One set of drafts,
@@ -49,7 +58,10 @@ interface FormActions {
 object FormRules {
     val KINDS = listOf("bank", "wallet", "cash", "card")
     val SCHEDULES = listOf("monthly", "weekly", "biweekly")
-    val BILL_SCHEDULES = listOf("monthly", "weekly", "once")
+    val BILL_SCHEDULES = listOf("monthly", "biweekly", "weekly", "once")
+
+    /** Errors map key for what the ledger refused that belongs to no one field. */
+    const val FORM_ERROR = "form"
 
     fun kindLabel(k: String) = when (k) { "bank" -> "Bank"; "wallet" -> "Wallet"; "cash" -> "Cash"; "card" -> "Credit card"; else -> k }
     fun scheduleLabel(s: String) = when (s) { "monthly" -> "Monthly"; "weekly" -> "Weekly"; "biweekly" -> "Every 2 weeks"; "once" -> "Once"; else -> s }
@@ -174,7 +186,29 @@ object FormRules {
         if (parseAmount(d.says, allowNegative = true) == null) put("says", "Type the balance your bank app shows")
     }
 
-    fun scheduleOf(s: Schedule?): String = when (s) { is Schedule.Weekly -> "weekly"; is Schedule.Once -> "once"; else -> "monthly" }
+    fun scheduleOf(s: Schedule?): String = when (s) { is Schedule.Weekly -> "weekly"; is Schedule.Fortnightly -> "biweekly"; is Schedule.Once -> "once"; else -> "monthly" }
+
+    /** The form's schedule word as core's cadence ("biweekly" is core's fortnightly). */
+    fun cadenceOf(s: String): Cadence = when (s) { "weekly" -> Cadence.WEEKLY; "biweekly" -> Cadence.FORTNIGHTLY; "once" -> Cadence.ONCE; else -> Cadence.MONTHLY }
+
+    fun kindOf(s: String): AccountKind = AccountKind.entries.first { it.name.equals(s, ignoreCase = true) }
+
+    /**
+     * Where the ledger's problem for a draft field shows on the form (field key of the sheet); anything
+     * without a field of its own shows at the top ([FORM_ERROR]).
+     */
+    fun fieldOf(f: FormState, coreField: String): String = when (f) {
+        is FormState.Account -> when (coreField) { "name", "aliases" -> "name"; "kind" -> "kind"; "balancePaise" -> "opening"; "last4" -> "last4"; else -> FORM_ERROR }
+        is FormState.Income -> when (coreField) { "amountPaise" -> "amount"; "nextDate" -> "nextDate"; else -> FORM_ERROR }
+        is FormState.Bill -> when (coreField) { "name", "payeeName" -> "name"; "amountPaise" -> "amount"; "nextDueDate" -> "nextDate"; "accountId" -> "account"; else -> FORM_ERROR }
+        is FormState.Goal -> when (coreField) { "name" -> "name"; "targetPaise" -> "target"; "targetDate" -> "date"; "reason" -> "reason"; else -> FORM_ERROR }
+        is FormState.Wish -> when (coreField) { "name" -> "name"; "pricePaise" -> "price"; "wantLevel" -> "want"; "link" -> "link"; "goalId" -> "goal"; else -> FORM_ERROR }
+        is FormState.Balance -> when (coreField) { "balancePaise" -> "says"; else -> FORM_ERROR }
+    }
+
+    /** The ledger's refusal as the sheet's field errors (first problem per field). */
+    fun errorsOf(f: FormState, r: SaveResult.Invalid): Map<String, String> =
+        r.problems.groupBy { fieldOf(f, it.field) }.mapValues { (_, v) -> v.first().message }
 
     /** The next date a schedule falls on, for prefilling an edit. */
     fun nextOf(s: Schedule?, today: LocalDate): LocalDate? = s?.next(today)
@@ -183,10 +217,16 @@ object FormRules {
 }
 
 /**
- * Holds the one open form sheet of a screen and saves it. [changed] asks the host presenter to rebuild;
- * [done] gets the toast line after a save or delete.
+ * Holds the one open form sheet of a screen and saves it through the ledger's validated writes.
+ * [changed] asks the host presenter to rebuild; [done] gets the toast line after a save or delete. A
+ * save the ledger refuses keeps the sheet open with each problem under its field.
  */
-class FormHost(private val repo: LedgerRepository, private val changed: () -> Unit, private val done: (String) -> Unit = {}) : FormActions {
+class FormHost(
+    private val repo: LedgerRepository,
+    private val scope: CoroutineScope,
+    private val changed: () -> Unit,
+    private val done: (String) -> Unit = {},
+) : FormActions {
     var state: FormState? = null
         private set
 
@@ -195,18 +235,19 @@ class FormHost(private val repo: LedgerRepository, private val changed: () -> Un
 
     fun openAccount(id: String? = null, kind: String = "bank", name: String = "") {
         val a = id?.let { i -> repo.accounts().firstOrNull { it.id == i } }
+        // "Balance now" is the balance now (opening plus every payment seen since), as the ledger means it.
+        val now = a?.let { repo.balances()[it.id] ?: it.openingBalancePaise }
         state = FormState.Account(
             if (a == null) AccountDraft(kind = kind, name = name)
-            else AccountDraft(a.id, a.name, FormRules.kindOf(a.kind), FormRules.amountText(if (a.kind == AccountKind.CARD) -a.openingBalancePaise else a.openingBalancePaise), a.last4 ?: ""),
+            else AccountDraft(a.id, a.name, FormRules.kindOf(a.kind), FormRules.amountText(if (a.kind == AccountKind.CARD) -now!! else now!!), a.last4 ?: ""),
         )
         changed()
     }
 
     fun openIncome() {
         val i = repo.inputs().incomes.minByOrNull { it.schedule.next(today()) ?: today().plusDays(9999) }
-        val sched = when { i == null -> "monthly"; repo.inputs().incomes.size > 1 -> "biweekly"; else -> FormRules.scheduleOf(i.schedule) }
         state = FormState.Income(
-            IncomeDraft(i?.let { FormRules.amountText(it.amountPaise) } ?: "", sched, FormRules.dateText(i?.schedule?.next(today()))),
+            IncomeDraft(i?.let { FormRules.amountText(it.amountPaise) } ?: "", i?.let { FormRules.scheduleOf(it.schedule) } ?: "monthly", FormRules.dateText(i?.schedule?.next(today()))),
             today = today(),
         )
         changed()
@@ -257,7 +298,10 @@ class FormHost(private val repo: LedgerRepository, private val changed: () -> Un
     override fun editForm(f: FormState) { state = f.withErrors(emptyMap()); changed() }
     override fun closeForm() { state = null; changed() }
 
-    override fun saveForm() {
+    override fun saveForm() = saveForm {}
+
+    /** Saves the open sheet; [onSaved] runs once the ledger has it (not when it is refused). */
+    fun saveForm(onSaved: () -> Unit) {
         val f = state ?: return
         val today = today()
         val errors = when (f) {
@@ -269,77 +313,89 @@ class FormHost(private val repo: LedgerRepository, private val changed: () -> Un
             is FormState.Balance -> FormRules.check(f.d)
         }
         if (errors.isNotEmpty()) { state = f.withErrors(errors); changed(); return }
-        val toast = when (f) {
-            is FormState.Account -> {
-                val d = f.d
-                val raw = FormRules.parseAmount(d.opening, allowNegative = true) ?: 0L
-                // A card's opening is what you owe: typed as a positive amount, stored as a negative balance.
-                val opening = if (d.kind == "card") -kotlin.math.abs(raw) else raw
-                val last4 = d.last4.trim().ifEmpty { null }
-                if (d.id == null) { repo.addAccount(d.name.trim(), d.kind, opening, last4); "Added ${d.name.trim()}" }
-                else { repo.updateAccount(d.id, d.name.trim(), d.kind, opening, last4); "Saved ${d.name.trim()}" }
-            }
-            is FormState.Income -> {
-                val amount = FormRules.parseAmount(f.d.amount)!!
-                val next = FormRules.parseDate(f.d.nextDate, today)!!
-                repo.setIncome(amount, f.d.schedule, next.toString())
-                "Income set: ${Fmt.whole(amount)}, next on ${Fmt.shortDate(next)}"
-            }
-            is FormState.Bill -> {
-                val d = f.d
-                val amount = FormRules.parseAmount(d.amount)!!
-                val next = FormRules.parseDate(d.nextDate, today)!!.toString()
-                if (d.id == null) { repo.addBill(d.name.trim(), amount, d.schedule, next, d.accountId); "Added ${d.name.trim()}" }
-                else { repo.updateBill(d.id, d.name.trim(), amount, d.schedule, next, d.accountId); "Saved ${d.name.trim()}" }
-            }
-            is FormState.Goal -> {
-                val d = f.d
-                val target = FormRules.parseAmount(d.target)!!
-                val date = d.date.takeIf { it.isNotBlank() }?.let { FormRules.parseDate(it, today) }?.toString()
-                val reason = d.reason.trim().ifEmpty { null }
-                if (d.id == null) { repo.addGoal(d.name.trim(), target, date, reason); "Added ${d.name.trim()}" }
-                else { repo.updateGoal(d.id, d.name.trim(), target, date, reason); "Saved ${d.name.trim()}" }
-            }
-            is FormState.Wish -> {
-                val d = f.d
-                val price = FormRules.parseAmount(d.price)!!
-                val link = d.link.trim().ifEmpty { null }
-                if (d.id == null) { repo.addWish(d.name.trim(), price, d.want, d.goalId, link); "Added ${d.name.trim()} to your wishlist" }
-                else { repo.updateWish(d.id, d.name.trim(), price, d.want, d.goalId, link); "Saved ${d.name.trim()}" }
-            }
-            is FormState.Balance -> {
-                val id = f.d.accountId!!
-                val a = repo.accounts().first { it.id == id }
-                val says = FormRules.parseAmount(f.d.says, allowNegative = true)!!
-                val now = repo.balances()[id] ?: 0L
-                // Balances are opening + every payment seen, so moving the opening by the gap makes them agree.
-                repo.updateAccount(a.id, a.name, FormRules.kindOf(a.kind), a.openingBalancePaise + (says - now), a.last4)
-                "${a.name} now shows ${Fmt.money(says)}"
-            }
+        scope.launch {
+            val (result, toast) = save(f, today)
+            finish(f, result, toast)
+            if (result is SaveResult.Ok) onSaved()
         }
-        state = null
-        done(toast)
+    }
+
+    /** Writes [f] through the ledger: the result and the toast for when it saved. Text was checked by [FormRules]. */
+    private suspend fun save(f: FormState, today: LocalDate): Pair<SaveResult<*>, String> = when (f) {
+        is FormState.Account -> {
+            val d = f.d
+            // A card's figure is what you owe on it, typed and passed as a positive amount.
+            val raw = FormRules.parseAmount(d.opening, allowNegative = true) ?: 0L
+            val balance = if (d.kind == "card") kotlin.math.abs(raw) else raw
+            val old = d.id?.let { i -> repo.accounts().firstOrNull { it.id == i } }
+            val draft = CoreAccountDraft(d.name.trim(), FormRules.kindOf(d.kind), balance, d.last4.trim().ifEmpty { null }, aliases = old?.aliases ?: emptyList())
+            if (d.id == null) repo.addAccount(draft) to "Added ${d.name.trim()}" else repo.updateAccount(d.id, draft) to "Saved ${d.name.trim()}"
+        }
+        is FormState.Income -> {
+            val amount = FormRules.parseAmount(f.d.amount)!!
+            val next = FormRules.parseDate(f.d.nextDate, today)!!
+            val old = repo.inputs().incomes.firstOrNull()
+            repo.setIncome(CoreIncomeDraft(amount, FormRules.cadenceOf(f.d.schedule), next, old?.name ?: "Income", old?.accountId, old?.payerName)) to
+                "Income set: ${Fmt.whole(amount)}, next on ${Fmt.shortDate(next)}"
+        }
+        is FormState.Bill -> {
+            val d = f.d
+            val old = d.id?.let { i -> repo.inputs().bills.firstOrNull { it.id == i } }
+            val draft = CoreBillDraft(d.name.trim(), FormRules.parseAmount(d.amount)!!, FormRules.cadenceOf(d.schedule), FormRules.parseDate(d.nextDate, today)!!,
+                autopay = old?.autopay ?: false, payeeName = old?.payeeName, payeeVpa = old?.payeeVpa, accountId = d.accountId, categoryId = old?.categoryId,
+                amountTolerance = old?.amountTolerance ?: 0.1)
+            if (d.id == null) repo.addBill(draft) to "Added ${d.name.trim()}" else repo.updateBill(d.id, draft) to "Saved ${d.name.trim()}"
+        }
+        is FormState.Goal -> {
+            val d = f.d
+            val old = d.id?.let { i -> repo.goals().firstOrNull { it.id == i } }
+            val draft = CoreGoalDraft(d.name.trim(), FormRules.parseAmount(d.target)!!, d.date.takeIf { it.isNotBlank() }?.let { FormRules.parseDate(it, today) },
+                priority = old?.priority ?: nextPriority(repo), reason = d.reason.trim().ifEmpty { null }, emoji = old?.emoji)
+            if (d.id == null) repo.addGoal(draft) to "Added ${d.name.trim()}" else repo.updateGoal(d.id, draft) to "Saved ${d.name.trim()}"
+        }
+        is FormState.Wish -> {
+            val d = f.d
+            val draft = CoreWishDraft(d.name.trim(), FormRules.parseAmount(d.price)!!, d.want, d.link.trim().ifEmpty { null }, d.goalId)
+            if (d.id == null) repo.addWish(draft) to "Added ${d.name.trim()} to your wishlist" else repo.updateWish(d.id, draft) to "Saved ${d.name.trim()}"
+        }
+        is FormState.Balance -> {
+            val id = f.d.accountId!!
+            val a = repo.accounts().first { it.id == id }
+            val says = FormRules.parseAmount(f.d.says, allowNegative = true)!!
+            // The ledger reads a changed balance as "this is the balance now": no payment is added or changed.
+            repo.updateAccount(a.id, CoreAccountDraft(a.name, a.kind, says, a.last4, a.aliases, a.spendable)) to "${a.name} now shows ${Fmt.money(says)}"
+        }
+    }
+
+    private fun finish(f: FormState, r: SaveResult<*>, toast: String) {
+        when (r) {
+            is SaveResult.Ok -> { if (state === f) state = null; done(toast) }
+            is SaveResult.Invalid -> if (state === f) state = f.withErrors(FormRules.errorsOf(f, r))
+        }
         changed()
     }
 
     override fun deleteForm() {
-        val toast = when (val f = state) {
-            is FormState.Account -> f.d.id?.let { repo.deleteAccount(it); "Removed ${f.d.name.trim()}. Its past payments stay." }
-            is FormState.Bill -> f.d.id?.let { repo.removeBill(it); "Removed ${f.d.name.trim()}" }
-            else -> null
-        } ?: return
-        state = null
-        done(toast)
-        changed()
+        val f = state ?: return
+        scope.launch {
+            val (r, toast) = when (f) {
+                is FormState.Account -> f.d.id?.let { repo.deleteAccount(it) to "Removed ${f.d.name.trim()}. Its past payments stay." }
+                is FormState.Bill -> f.d.id?.let { repo.removeBill(it) to "Removed ${f.d.name.trim()}" }
+                else -> null
+            } ?: return@launch
+            finish(f, r, toast)
+        }
     }
 
     override fun markFormWishBought() {
         val f = state as? FormState.Wish ?: return
         val id = f.d.id ?: return
-        repo.markWishBought(id)
-        state = null
-        done("Marked ${f.d.name.trim()} bought")
-        changed()
+        scope.launch { finish(f, repo.markWishBought(id), "Marked ${f.d.name.trim()} bought") }
+    }
+
+    companion object {
+        /** New goals go after the ones there (priority runs 1 = most important .. 5). */
+        fun nextPriority(repo: LedgerRepository): Int = ((repo.goals().maxOfOrNull { it.priority } ?: 0) + 1).coerceIn(1, 5)
     }
 }
 

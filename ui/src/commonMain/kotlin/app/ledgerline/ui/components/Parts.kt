@@ -416,6 +416,21 @@ fun Tag(text: String, modifier: Modifier = Modifier, color: Color = Ledger.color
 enum class NoteKind { Win, Over, Info }
 
 /**
+ * "Did this go through?" for a pending payment: a neutral margin note with the two answers under it
+ * (it went through: counted; it didn't: not counted). Used on Today.
+ */
+@Composable
+fun PendingCheckNote(text: String, wentThrough: () -> Unit, didnt: () -> Unit) {
+    Column {
+        MarginNote(text, kind = NoteKind.Info, maxLines = 3)
+        Row(Modifier.fillMaxWidth().padding(start = Space.margin + 20.dp, end = Space.margin, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            TextAction("It went through", wentThrough, flushEnd = false, flushStart = true)
+            TextAction("It didn't", didnt, color = Ledger.colors.ink2, flushEnd = false)
+        }
+    }
+}
+
+/**
  * Margin note (design.md 2.14): a small filled lime square, then a line in the encouraging voice. Lime
  * is spent only on wins; [NoteKind.Over] uses a tangerine square and [NoteKind.Info] (neutral system
  * news: "Only questions to the Mac are off") a hollow rule2 square.

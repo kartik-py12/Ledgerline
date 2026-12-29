@@ -62,7 +62,7 @@ interface BillsActions : FormActions {
 /** Bills and autopay (Settings › Bills): every regular payment that is set aside before today's number. */
 class BillsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<BillsUiState>(repo, scope, BillsUiState.Loading), BillsActions {
     private var toast: String? = null
-    val forms = FormHost(repo, ::refresh) { toast = it }
+    val forms = FormHost(repo, scope, ::refresh) { toast = it }
 
     override fun errorState(e: Throwable) = BillsUiState.Content(emptyList(), 0, null, forms.state, e.message)
 
@@ -74,6 +74,7 @@ class BillsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
             val every = when (val s = b.schedule) {
                 is Schedule.Monthly -> "Monthly on the ${ordinal(s.dayOfMonth)}"
                 is Schedule.Weekly -> "Weekly"
+                is Schedule.Fortnightly -> "Every 2 weeks"
                 is Schedule.Yearly -> "Yearly"
                 is Schedule.Once -> "Once"
             }

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import app.ledgerline.ui.Fmt
 import app.ledgerline.ui.components.ButtonKind
 import app.ledgerline.ui.components.Caps
+import app.ledgerline.ui.components.PendingCheckNote
 import app.ledgerline.ui.components.EmptyLine
 import app.ledgerline.ui.components.EmptyState
 import app.ledgerline.ui.components.G
@@ -148,6 +149,10 @@ private fun TodayContent(s: TodayUiState.Content, actions: TodayActions) {
             if (s.overNote != null && s.arrival == null) {
                 Spacer(Modifier.height(14.dp))
                 MarginNote(s.overNote, kind = app.ledgerline.ui.components.NoteKind.Over)
+            }
+            s.pendingCheck?.let { pc ->
+                Spacer(Modifier.height(14.dp))
+                PendingCheckNote(pc.text, { actions.answerPending(pc.txnId, true) }, { actions.answerPending(pc.txnId, false) })
             }
             Spacer(Modifier.height(28.dp))
             // Save today row

@@ -50,6 +50,8 @@ import app.ledgerline.ui.screens.today.TodayUiState
 import app.ledgerline.ui.state.Chips
 import app.ledgerline.ui.theme.LedgerMotion
 import app.ledgerline.ui.theme.LedgerTheme
+import app.ledgerline.ui.data.DataState
+import app.ledgerline.ui.screens.data.DataProblemScreen
 
 /**
  * What only the platform can do. The Android app implements it (Intent.ACTION_VIEW on the upi:// link
@@ -134,6 +136,12 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
     val openAskListening = { ask.refresh(); navigator.openOverlay(); askActions.startListening() }
 
     LedgerTheme(LedgerMotion(reduced = reducedMotion || settings.reducedMotion)) {
+        // The writer's Failed state: nothing else can be shown or saved until the ledger opens.
+        val dataState = remember(repo.version.collectAsState().value) { repo.dataState() }
+        if (dataState == DataState.CANT_OPEN || dataState == DataState.KEY_UNREADABLE) {
+            AppFrame(tab = null) { DataProblemScreen(dataState, repo::retryOpenData) }
+            return@LedgerTheme
+        }
         val todayState by today.state.collectAsState()
         val timelineState by timeline.state.collectAsState()
         val goalsState by goals.state.collectAsState()
@@ -239,7 +247,7 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
                         }
                     })
                     Route.Onboarding -> {
-                        val p = remember { OnboardingPresenter(OnboardingStep.Welcome, platform::openSettings, repo) }
+                        val p = remember { OnboardingPresenter(OnboardingStep.Welcome, platform::openSettings, repo, scope) }
                         val s = p.state.collectAsState().value
                         OnboardingScreen(s, object : app.ledgerline.ui.screens.onboarding.OnboardingActions by p {
                             override fun next() { if (s.step == OnboardingStep.Done) navigator.replaceAll(Route.Root(Tab.Today)) else p.next() }

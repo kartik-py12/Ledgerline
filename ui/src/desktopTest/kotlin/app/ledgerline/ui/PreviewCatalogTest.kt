@@ -62,4 +62,15 @@ class PreviewCatalogTest {
         mainClock.advanceTimeBy(500)
         onNodeWithText("Simplest way to settle".uppercase()).assertExists()
     }
+
+    /** The writer's Failed state replaces the app with "Can't open your data"; Try again opens it. */
+    @Test
+    fun cantOpenDataShowsTheProblemAndTryAgainReturnsToToday() = runComposeUiTest {
+        val r = FakeRepository().also { it.setDataState(app.ledgerline.ui.data.DataState.CANT_OPEN) }
+        setContent { LedgerlineApp(r, reducedMotion = true) }
+        onNodeWithText("Can't open your data").assertExists()
+        onNodeWithText("Try again").performClick()
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("SAFE TO SPEND TODAY").assertExists()
+    }
 }

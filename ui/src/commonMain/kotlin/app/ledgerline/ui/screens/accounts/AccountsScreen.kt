@@ -82,7 +82,7 @@ interface AccountsActions : FormActions {
 class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private val mismatch: String? = null) :
     Presenter<AccountsUiState>(repo, scope, AccountsUiState.Loading), AccountsActions {
     private var toast: String? = null
-    val forms = FormHost(repo, ::refresh) { toast = it }
+    val forms = FormHost(repo, scope, ::refresh) { toast = it }
     override fun errorState(e: Throwable) = AccountsUiState.Empty(forms.state)
 
     override fun addAccount() = forms.openAccount()

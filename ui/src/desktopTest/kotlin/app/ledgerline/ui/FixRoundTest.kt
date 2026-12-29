@@ -237,6 +237,7 @@ class UndoTest {
         assertTrue((p.state.value.messages[idx] as AskMessage.Added).canUndo)
         assertEquals(before + 1, r.transactions().size)
         p.undoQuickAdd(idx)
+        advanceUntilIdle()
         assertEquals(before, r.transactions().size)
         assertTrue((p.state.value.messages[idx] as AskMessage.Added).undone)
     }
@@ -360,14 +361,15 @@ class FormsTest {
 
         p.editAccount(card.id)
         p.deleteForm()
-        assertTrue(r.accounts().first { it.id == card.id }.archived)
+        // Nothing names the new card yet, so it is deleted outright (one payments name would be archived).
+        assertTrue(r.accounts().none { it.id == card.id && !it.archived })
         assertTrue((p.state.value as AccountsUiState.Content).rows.none { it.id == card.id })
     }
 
     @Test fun incomeBillsGoalsAndWishesSaveThroughTheRepository() {
         val r = FakeRepository()
         var toast = ""
-        val h = FormHost(r, {}) { toast = it }
+        val h = FormHost(r, scope, {}) { toast = it }
         h.openIncome()
         h.editForm(FormState.Income(IncomeDraft("30,000", "monthly", "1 Jan"), today = today))
         h.saveForm()
@@ -458,5 +460,127 @@ class OnboardingSetupTest {
         assertEquals(2_036_00, r.balances()[r.accounts().single().id])
         // Today now has a number instead of the "add income" empty state.
         assertIs<TodayUiState.Content>(TodayPresenter(r, scope).also { it.refresh() }.state.value)
+    }
+}
+
+
+/** What the ledger itself refuses comes back to the form, under the field it is about. */
+class LedgerRefusalsTest {
+    private val today = SampleData.TODAY
+
+    @Test fun aDuplicateAccountNameIsRefusedUnderTheName() {
+        val r = FakeRepository()
+        val h = FormHost(r, scope, {})
+        h.openAccount()
+        h.editForm(FormState.Account(AccountDraft(name = "sbi savings", opening = "100")))
+        h.saveForm()
+        val f = h.state as FormState.Account
+        assertTrue(f.errors["name"]!!.contains("already have"), f.errors.toString())
+        assertEquals(1, r.accounts().count { it.name.equals("SBI Savings", true) }, "nothing written")
+    }
+
+    @Test fun aCardBillSaysItIsKeptAsideAutomatically() {
+        val r = FakeRepository()
+        val h = FormHost(r, scope, {})
+        h.openBill()
+        h.editForm(FormState.Bill(BillDraft(name = "SBI Card", amount = "3,240", schedule = "monthly", nextDate = "5 Jan"), today = today))
+        h.saveForm()
+        val f = h.state as FormState.Bill
+        assertTrue(f.errors["name"]!!.contains("kept aside"), f.errors.toString())
+        assertTrue(r.inputs().bills.none { it.name == "SBI Card" })
+    }
+
+    @Test fun aWalletCantBeFixedBelowZero() {
+        val r = FakeRepository()
+        val p = AccountsPresenter(r, scope).also { it.refresh() }
+        p.addAccount()
+        p.editForm(FormState.Account(AccountDraft(name = "Paytm Wallet", kind = "wallet", opening = "200")))
+        p.saveForm()
+        val wallet = r.accounts().first { it.name == "Paytm Wallet" }
+        p.fixBalance()
+        val b = (p.state.value as AccountsUiState.Content).form as FormState.Balance
+        p.editForm(b.copy(d = BalanceDraft(wallet.id, "-50")))
+        p.saveForm()
+        val f = (p.state.value as AccountsUiState.Content).form as FormState.Balance
+        assertTrue("says" in f.errors, f.errors.toString())
+        assertEquals(200_00, r.balances()[wallet.id])
+    }
+
+    @Test fun aFortnightlyIncomeIsAFortnightlySchedule() {
+        val r = FakeRepository()
+        val h = FormHost(r, scope, {})
+        h.openIncome()
+        h.editForm(FormState.Income(IncomeDraft("12,000", "biweekly", "8 Jan"), today = today))
+        h.saveForm()
+        val i = r.inputs().incomes.single()
+        assertEquals(app.ledgerline.core.money.Schedule.Fortnightly(LocalDate(2027, 1, 8)), i.schedule)
+        h.openIncome()
+        assertEquals("biweekly", (h.state as FormState.Income).d.schedule, "reopening shows what was saved")
+    }
+
+    @Test fun editingAnAccountShowsTheBalanceNowAndKeepsItWhenUnchanged() {
+        val r = FakeRepository()
+        val h = FormHost(r, scope, {})
+        val before = r.balances()[SampleData.SBI]!!
+        h.openAccount(SampleData.SBI)
+        val f = h.state as FormState.Account
+        assertEquals(FormRules.amountText(before), f.d.opening, "the field says Balance now")
+        h.editForm(f.copy(d = f.d.copy(name = "SBI Salary")))
+        h.saveForm()
+        assertEquals(before, r.balances()[SampleData.SBI], "a rename doesn't move the balance")
+    }
+}
+
+
+/** Seams closed in the final round: pending payments, the Mac's delete and turning Mac AI back on. */
+class FinalSeamsTest {
+    private fun pending(r: FakeRepository): String {
+        val at = SampleData.NOW - 30 * 3_600_000L
+        r.simulateIncoming(app.ledgerline.core.Evidence("t-pending-$at", Source.NOTIFICATION, "notif:sbi:t-pending:$at", app.ledgerline.core.Direction.DEBIT, 186_00, "INR", "XX5678",
+            "RAPIDO BIKE", "rapido.sample@ybl", null, at, at, app.ledgerline.core.TxnStatus.PENDING, "sbi", parserVersion = "test"))
+        return r.transactions().first { it.status == app.ledgerline.core.TxnStatus.PENDING && it.amountPaise == 186_00L }.id
+    }
+
+    @Test fun anOldPendingPaymentIsAskedAboutOnTodayAndAnswered() {
+        val r = FakeRepository()
+        val id = pending(r)
+        val p = TodayPresenter(r, scope).also { it.refresh() }
+        val c = p.state.value as TodayUiState.Content
+        assertEquals(id, c.pendingCheck?.txnId, "Today asks about it")
+        assertTrue(c.pendingCheck!!.text.contains("Did it go through?"))
+        p.answerPending(id, false)
+        assertEquals(app.ledgerline.core.TxnStatus.FAILED, r.transaction(id)!!.status)
+        assertEquals(null, (p.state.value as TodayUiState.Content).pendingCheck)
+    }
+
+    @Test fun theDetailAsksTooAndWentThroughConfirmsIt() {
+        val r = FakeRepository()
+        val id = pending(r)
+        val p = TxnDetailPresenter(r, scope, id).also { it.refresh() }
+        assertTrue((p.state.value as TxnDetailUiState.Content).pendingAsk!!.contains("Did this go through?"))
+        p.answerPending(true)
+        assertEquals(app.ledgerline.core.TxnStatus.CONFIRMED, r.transaction(id)!!.status)
+        assertEquals(null, (p.state.value as TxnDetailUiState.Content).pendingAsk)
+    }
+
+    @Test fun macAiOffWaitingToDeleteThenTurnedBackOn() {
+        val r = FakeRepository().also { it.setHubState(HubStatus(HubState.OFF, forgetPending = true)) }
+        val p = app.ledgerline.ui.screens.settings.SettingsPresenter(r, scope).also { it.refresh() }
+        val rows = p.state.value.groups.flatMap { it.rows }
+        assertTrue(rows.first { it.key == "mac" }.value!!.contains("waiting to delete"), rows.toString())
+        assertTrue(p.state.value.forgetPending)
+        assertTrue(rows.any { it.key == "turnon" } && rows.none { it.key == "pair" })
+        p.open("turnon")
+        assertEquals(HubState.CONNECTED_LAN, r.hub().state)
+        assertTrue(p.state.value.groups.flatMap { it.rows }.any { it.key == "turnoff" })
+    }
+
+    @Test fun quietAppsAreSetFromCapture() {
+        val r = FakeRepository()
+        val p = CapturePresenter(r, scope).also { it.refresh() }
+        p.makeQuiet("com.phonepe.app")
+        assertTrue("com.phonepe.app" in r.capture().state.quietApps)
+        p.removeQuiet("com.phonepe.app")
+        assertTrue("com.phonepe.app" !in r.capture().state.quietApps)
     }
 }

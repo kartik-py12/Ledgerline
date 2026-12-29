@@ -1,5 +1,9 @@
 package app.ledgerline.ui.screens.today
 
+import app.ledgerline.core.TxnStatus
+
+import app.ledgerline.core.TxnFields
+
 import app.ledgerline.ui.screens.forms.FormActions
 import app.ledgerline.ui.screens.forms.FormHost
 import app.ledgerline.ui.screens.forms.FormState
@@ -34,6 +38,12 @@ data class TodayHeader(
 
 /** A line of the "How we got ₹484.59" table. */
 data class HowLine(val label: String, val paise: Long, val op: String, val note: String? = null, val total: Boolean = false)
+
+/**
+ * A pending payment old enough to ask about (TodayView.pendingToCheck): "₹450 to Swiggy is still
+ * pending. Did it go through?" with two answers right on Today.
+ */
+data class PendingCheck(val txnId: String, val text: String)
 
 /** Just-arrived payment: the row gets a lime wash and the note shows under the tape for 6 s. */
 data class Arrival(val txnId: String, val note: String)
@@ -71,6 +81,8 @@ sealed interface TodayUiState {
         val nextMilestone: String? = null,
         /** The over-spend sentence (also the arrival note when a payment tips the day over). */
         val overNote: String? = null,
+        /** The newest pending payment to ask about, with how many more wait. */
+        val pendingCheck: PendingCheck? = null,
         /** "You have ₹12,680 right now", above the how-we-got table (which starts at the start of today). */
         val spendableNowPaise: Long = 0,
         val arrival: Arrival? = null,
@@ -95,6 +107,8 @@ interface TodayActions : FormActions {
     fun fixPermissions() {}
     fun addIncome() {}
     fun addPayment() {}
+    /** The owner's answer to "Did this go through?" on a pending payment. */
+    fun answerPending(txnId: String, wentThrough: Boolean) {}
 }
 
 class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<TodayUiState>(repo, scope, TodayUiState.Loading), TodayActions {
@@ -102,7 +116,7 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
     private var arrival: Arrival? = null
     private var sheet = TodaySheet.None
     private var toast: String? = null
-    val forms = FormHost(repo, ::refresh) { toast = it }
+    val forms = FormHost(repo, scope, ::refresh) { toast = it }
     override fun addIncome() = forms.openIncome()
     override fun editForm(f: FormState) = forms.editForm(f)
     override fun saveForm() = forms.saveForm()
@@ -187,6 +201,7 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
             tomorrowRoomPaise = if (today.overspent) tomorrowRoom(today) else null,
             nextMilestone = nextMilestone(today),
             overNote = if (today.overspent) overNote(today) else null,
+            pendingCheck = pendingCheck(today),
             spendableNowPaise = today.spendableBalancePaise,
             arrival = arrival,
             sheet = sheet,
@@ -231,6 +246,20 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
         val order = listOf(WinKind.GOAL_MILESTONE, WinKind.NO_SPEND_DAY, WinKind.CATEGORY_UNDER_BUDGET)
         for (k in order) for (w in t.wins.filter { it.kind == k }) out += w.message.substringBefore(" That's")
         return out.distinct().take(2)
+    }
+
+    private fun pendingCheck(t: app.ledgerline.core.money.TodayView): PendingCheck? {
+        val ids = t.pendingToCheck.filter { repo.transaction(it) != null }
+        val first = ids.firstOrNull()?.let { repo.transaction(it) } ?: return null
+        val name = RowContext(repo).row(first).title
+        val more = if (ids.size > 1) " (${ids.size - 1} more on Timeline)" else ""
+        return PendingCheck(first.id, "${Fmt.money(first.amountPaise)} to $name is still pending. Did it go through?$more")
+    }
+
+    override fun answerPending(txnId: String, wentThrough: Boolean) {
+        repo.edit(txnId, mapOf(TxnFields.STATUS to if (wentThrough) TxnStatus.CONFIRMED.name else TxnStatus.FAILED.name))
+        toast = if (wentThrough) "Counted as paid" else "Marked as not gone through. It isn't counted."
+        refresh()
     }
 
     private fun mutate(f: () -> Unit) { f(); refresh() }

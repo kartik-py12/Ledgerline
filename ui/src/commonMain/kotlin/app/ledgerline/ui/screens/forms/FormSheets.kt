@@ -61,16 +61,26 @@ fun BoxScope.FormSheet(form: FormState?, actions: FormActions) {
 }
 
 @Composable
-private fun BoxScope.FormFrame(title: String, actions: FormActions, content: @Composable ColumnScope.() -> Unit) {
+private fun BoxScope.FormFrame(title: String, actions: FormActions, errors: Map<String, String>, content: @Composable ColumnScope.() -> Unit) {
     Sheet(actions::closeForm, title = title) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { content() }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            FormError(errors)
+            content()
+        }
     }
+}
+
+/** What the ledger refused that belongs to no one field (shown at the top of the sheet). */
+@Composable
+fun FormError(errors: Map<String, String>) {
+    val e = errors[FormRules.FORM_ERROR] ?: return
+    Box(Modifier.padding(horizontal = Space.margin, vertical = 4.dp)) { FieldNote(e, null) }
 }
 
 @Composable
 private fun BoxScope.AccountSheet(f: FormState.Account, actions: FormActions) {
     val d = f.d
-    FormFrame(if (d.id == null) "Add an account" else "Edit ${d.name.ifBlank { "account" }}", actions) {
+    FormFrame(if (d.id == null) "Add an account" else "Edit ${d.name.ifBlank { "account" }}", actions, f.errors) {
         Field("Name", d.name, { actions.editForm(f.copy(d = d.copy(name = it))) }, "SBI Savings", f.errors["name"], words = true)
         Choice("Kind", FormRules.KINDS.map { it to FormRules.kindLabel(it) }, d.kind, { actions.editForm(f.copy(d = d.copy(kind = it))) }, f.errors["kind"])
         Field(if (d.kind == "card") "What you owe on it now" else "Balance now", d.opening, { actions.editForm(f.copy(d = d.copy(opening = it))) }, "0", f.errors["opening"], money = true,
@@ -83,13 +93,14 @@ private fun BoxScope.AccountSheet(f: FormState.Account, actions: FormActions) {
 
 @Composable
 private fun BoxScope.IncomeSheet(f: FormState.Income, actions: FormActions) {
-    FormFrame("Income", actions) { IncomeFields(f, actions); Actions("Save income", actions) }
+    FormFrame("Income", actions, emptyMap()) { IncomeFields(f, actions); Actions("Save income", actions) }
 }
 
 /** The income fields, also used inline on the onboarding Income step. */
 @Composable
 fun IncomeFields(f: FormState.Income, actions: FormActions) {
     val d = f.d
+    FormError(f.errors)
     Field("Amount", d.amount, { actions.editForm(f.copy(d = d.copy(amount = it))) }, "25,000", f.errors["amount"], money = true)
     Choice("How often", FormRules.SCHEDULES.map { it to FormRules.scheduleLabel(it) }, d.schedule, { actions.editForm(f.copy(d = d.copy(schedule = it))) }, f.errors["schedule"])
     DateField("Next one lands on", d.nextDate, { actions.editForm(f.copy(d = d.copy(nextDate = it))) }, "1 Jan", f.errors["nextDate"], f.today)
@@ -104,12 +115,12 @@ fun IncomeFields(f: FormState.Income, actions: FormActions) {
 @Composable
 private fun BoxScope.BillSheet(f: FormState.Bill, actions: FormActions) {
     val d = f.d
-    FormFrame(if (d.id == null) "Add a bill" else "Edit ${d.name.ifBlank { "bill" }}", actions) {
+    FormFrame(if (d.id == null) "Add a bill" else "Edit ${d.name.ifBlank { "bill" }}", actions, f.errors) {
         Field("Name", d.name, { actions.editForm(f.copy(d = d.copy(name = it))) }, "Rent", f.errors["name"], words = true)
         Field("Amount", d.amount, { actions.editForm(f.copy(d = d.copy(amount = it))) }, "499", f.errors["amount"], money = true)
         Choice("How often", FormRules.BILL_SCHEDULES.map { it to FormRules.scheduleLabel(it) }, d.schedule, { actions.editForm(f.copy(d = d.copy(schedule = it))) }, f.errors["schedule"])
         DateField("Next due", d.nextDate, { actions.editForm(f.copy(d = d.copy(nextDate = it))) }, "5 Jan", f.errors["nextDate"], f.today)
-        if (f.accounts.isNotEmpty()) Choice("Paid from (optional)", listOf<Pair<String?, String>>(null to "Any") + f.accounts, d.accountId, { actions.editForm(f.copy(d = d.copy(accountId = it))) }, null)
+        if (f.accounts.isNotEmpty()) Choice("Paid from (optional)", listOf<Pair<String?, String>>(null to "Any") + f.accounts, d.accountId, { actions.editForm(f.copy(d = d.copy(accountId = it))) }, f.errors["account"])
         Text("Bills are set aside before today's number is worked out, so paying one never eats your room.", style = Ledger.type.label, modifier = Modifier.padding(horizontal = Space.margin, vertical = 4.dp))
         Actions(if (d.id == null) "Add bill" else "Save", actions, delete = if (d.id != null) "Remove bill" else null)
     }
@@ -118,7 +129,7 @@ private fun BoxScope.BillSheet(f: FormState.Bill, actions: FormActions) {
 @Composable
 private fun BoxScope.GoalSheet(f: FormState.Goal, actions: FormActions) {
     val d = f.d
-    FormFrame(if (d.id == null) "Add a goal" else "Edit ${d.name.ifBlank { "goal" }}", actions) {
+    FormFrame(if (d.id == null) "Add a goal" else "Edit ${d.name.ifBlank { "goal" }}", actions, f.errors) {
         Field("What it's for", d.name, { actions.editForm(f.copy(d = d.copy(name = it))) }, "Goa trip", f.errors["name"], words = true)
         Field("Target", d.target, { actions.editForm(f.copy(d = d.copy(target = it))) }, "15,000", f.errors["target"], money = true,
             help = if (f.savedPaise > 0) "${Fmt.whole(f.savedPaise)} is already saved; it stays." else null)
@@ -132,11 +143,11 @@ private fun BoxScope.GoalSheet(f: FormState.Goal, actions: FormActions) {
 @Composable
 private fun BoxScope.WishSheet(f: FormState.Wish, actions: FormActions) {
     val d = f.d
-    FormFrame(if (d.id == null) "Add a wish" else "Edit ${d.name.ifBlank { "wish" }}", actions) {
+    FormFrame(if (d.id == null) "Add a wish" else "Edit ${d.name.ifBlank { "wish" }}", actions, f.errors) {
         Field("What is it", d.name, { actions.editForm(f.copy(d = d.copy(name = it))) }, "Running shoes", f.errors["name"], words = true)
         Field("Price", d.price, { actions.editForm(f.copy(d = d.copy(price = it))) }, "3,999", f.errors["price"], money = true)
         WantPicker(d.want, { actions.editForm(f.copy(d = d.copy(want = it))) }, f.errors["want"])
-        if (f.goals.isNotEmpty()) Choice("Saving for it in (optional)", listOf<Pair<String?, String>>(null to "None") + f.goals, d.goalId, { actions.editForm(f.copy(d = d.copy(goalId = it))) }, null)
+        if (f.goals.isNotEmpty()) Choice("Saving for it in (optional)", listOf<Pair<String?, String>>(null to "None") + f.goals, d.goalId, { actions.editForm(f.copy(d = d.copy(goalId = it))) }, f.errors["goal"])
         Field("Link (optional)", d.link, { actions.editForm(f.copy(d = d.copy(link = it))) }, "https://", f.errors["link"], uri = true)
         Actions(if (d.id == null) "Add to wishlist" else "Save", actions, extra = if (d.id != null) ("Mark bought" to actions::markFormWishBought) else null)
     }
@@ -147,7 +158,7 @@ private fun BoxScope.BalanceSheet(f: FormState.Balance, actions: FormActions) {
     val d = f.d
     val t = Ledger.type
     val acc = f.accounts.firstOrNull { it.first == d.accountId }
-    FormFrame("Fix a balance", actions) {
+    FormFrame("Fix a balance", actions, f.errors) {
         if (f.accounts.size > 1) Choice("Account", f.accounts.map { it.first to it.second }, d.accountId, { actions.editForm(f.copy(d = d.copy(accountId = it))) }, f.errors["account"])
         if (acc != null) Text("Ledgerline has ${acc.second} at ${Fmt.money(acc.third)}.", style = t.body, modifier = Modifier.padding(horizontal = Space.margin, vertical = 6.dp))
         Field("Your ${acc?.second?.substringBefore(' ') ?: "bank"} app says", d.says, { actions.editForm(f.copy(d = d.copy(says = it))) }, "0", f.errors["says"], money = true,

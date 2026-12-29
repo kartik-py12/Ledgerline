@@ -34,6 +34,8 @@ sealed interface TxnDetailUiState {
         val evidence: List<EvidenceLine>,
         val reviewNote: String?,
         val reversedNote: String?,
+        /** Still pending and old enough to ask: "Did this go through?" (TodayView.pendingToCheck). */
+        val pendingAsk: String? = null,
         val categories: List<CategoryOption>,
         val goals: List<GoalOption>,
         val groupName: String?,
@@ -61,6 +63,8 @@ interface TxnDetailActions {
     fun saveNote(text: String) {}
     fun toggleEdit() {}
     fun copy(text: String) {}
+    /** The owner's answer to "Did this go through?". */
+    fun answerPending(wentThrough: Boolean) {}
 }
 
 class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnId: String) :
@@ -124,6 +128,8 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
             evidence = lines,
             reviewNote = reviewNote,
             reversedNote = reversed,
+            pendingAsk = if (t.status == TxnStatus.PENDING && t.id in repo.today().pendingToCheck)
+                "Still pending since ${Fmt.time(t.occurredAt)}${if (Fmt.date(t.occurredAt) != repo.today().date) ", ${Fmt.shortDate(Fmt.date(t.occurredAt))}" else ""}. Did this go through?" else null,
             categories = repo.categories().filter { it.kind.name == (if (t.direction == Direction.DEBIT) "SPEND" else "INCOME") || it.kind.name == "TRANSFER" }
                 .map { CategoryOption(it.id, it.name, it.id == t.categoryId) },
             goals = repo.goals().map { GoalOption(it.id, it.name, it.percent, it.savedPaise, it.targetPaise) },
@@ -174,4 +180,9 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
     override fun saveSplit(groupId: String) { repo.shareToGroup(currentId, groupId); sheet = DetailSheet.None; toast = "Split saved"; refresh() }
     override fun saveNote(text: String) { repo.edit(currentId, mapOf(TxnFields.NOTE to text.ifBlank { null })); sheet = DetailSheet.None; refresh() }
     override fun toggleEdit() = mutate { editing = !editing }
+    override fun answerPending(wentThrough: Boolean) {
+        repo.edit(currentId, mapOf(TxnFields.STATUS to if (wentThrough) TxnStatus.CONFIRMED.name else TxnStatus.FAILED.name))
+        toast = if (wentThrough) "Counted as paid" else "Marked as not gone through. It isn't counted."
+        refresh()
+    }
 }

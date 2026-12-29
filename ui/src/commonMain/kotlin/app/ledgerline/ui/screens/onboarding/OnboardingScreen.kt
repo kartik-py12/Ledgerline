@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.semantics
 import app.ledgerline.ui.data.Permission
 import app.ledgerline.ui.theme.Ledger
 import app.ledgerline.ui.theme.Space
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -93,14 +95,16 @@ class OnboardingPresenter(
     start: OnboardingStep = OnboardingStep.Welcome,
     private val openSettings: (Permission) -> Unit = {},
     private val repo: LedgerRepository? = null,
+    /** Runs the ledger writes; the app passes its composition scope (previews and tests run them at once). */
+    scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined),
 ) : OnboardingActions {
     private var step = start
     private var granted = emptySet<Permission>()
     private var denied = false
     private var pair = PairPhase.Waiting
     private var macName = "Kartik's MacBook Air"
-    private val incomeHost: FormHost? = repo?.let { FormHost(it, ::publish) }
-    private val accountHost: FormHost? = repo?.let { FormHost(it, ::publish) }
+    private val incomeHost: FormHost? = repo?.let { FormHost(it, scope, ::publish) }
+    private val accountHost: FormHost? = repo?.let { FormHost(it, scope, ::publish) }
     private val _state = MutableStateFlow(OnboardingUiState(start))
     val state: StateFlow<OnboardingUiState> = _state.asStateFlow()
 
@@ -129,10 +133,16 @@ class OnboardingPresenter(
 
     override fun next() {
         if (step == OnboardingStep.Income && incomeHost != null) {
-            // "Add" saves the income; a field error keeps the step open with the message under the field.
-            incomeHost.saveForm()
-            if (incomeHost.state != null) { publish(); return }
+            // "Add" saves the income; a field error (typed or from the ledger) keeps the step open with the
+            // message under the field, and the step moves on once the ledger has it.
+            val at = step
+            incomeHost.saveForm { if (step == at) advance() }
+            return
         }
+        advance()
+    }
+
+    private fun advance() {
         enter(OnboardingStep.entries.getOrNull(step.ordinal + 1) ?: OnboardingStep.Done)
     }
 

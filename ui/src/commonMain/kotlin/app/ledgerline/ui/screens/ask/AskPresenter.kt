@@ -1,5 +1,11 @@
 package app.ledgerline.ui.screens.ask
 
+import app.ledgerline.core.store.GoalDraft
+import app.ledgerline.core.store.SaveResult
+import app.ledgerline.core.store.WishDraft
+import app.ledgerline.ui.screens.forms.FormHost
+import kotlinx.datetime.LocalDate
+
 import app.ledgerline.ui.Fmt
 import app.ledgerline.ui.data.AskOutcome
 import app.ledgerline.ui.data.AskStage
@@ -221,31 +227,44 @@ class AskPresenter(
     override fun undoQuickAdd(index: Int) {
         val m = messages.getOrNull(index) as? AskMessage.Added ?: return
         if (m.undone || !m.canUndo) return
-        repo.removeQuickAdd(m.outcome.txnId)
-        messages = messages.mapIndexed { i, x -> if (i == index) m.copy(undone = true) else x }
-        refresh()
+        scope.launch {
+            when (val r = repo.removeQuickAdd(m.outcome.txnId)) {
+                is SaveResult.Ok -> messages = messages.map { x -> if (x === m) m.copy(undone = true) else x }
+                is SaveResult.Invalid -> messages = messages + AskMessage.Note(r.message)
+            }
+            refresh()
+        }
     }
 
     override fun startSettingAside(answer: AskOutcome.Answer) {
         val w = answer.wish ?: return
-        val before = repo.goals().map { it.id }.toSet()
-        repo.addGoal(w.name, w.pricePaise, w.readyByIso, null)
-        val goal = repo.goals().firstOrNull { it.id !in before }
         // Link the wish to its new goal so the wishlist counts what's put aside.
         val wish = if (w.onList) repo.wishPlans().firstOrNull { it.wish.name.equals(w.name, true) }?.wish else null
-        if (wish != null && goal != null) repo.updateWish(wish.id, wish.name, wish.pricePaise, wish.wantLevel, goal.id, wish.link)
-        val daily = w.dailyPaise?.let { " ${Fmt.whole(it)} a day" } ?: ""
-        val by = w.readyByIso?.let { " to ${Fmt.shortDate(kotlinx.datetime.LocalDate.parse(it))}" } ?: ""
-        messages = messages + AskMessage.Note("Started a goal for the ${w.name.lowercase()}:$daily$by. It's on Goals.")
-        refresh()
+        scope.launch {
+            val goal = repo.addGoal(GoalDraft(w.name, w.pricePaise, w.readyByIso?.let(LocalDate::parse), FormHost.nextPriority(repo)))
+            messages = messages + when (goal) {
+                is SaveResult.Ok -> {
+                    if (wish != null) repo.updateWish(wish.id, WishDraft(wish.name, wish.pricePaise, wish.wantLevel, wish.link, goal.value.id))
+                    val daily = w.dailyPaise?.let { " ${Fmt.whole(it)} a day" } ?: ""
+                    val by = w.readyByIso?.let { " to ${Fmt.shortDate(LocalDate.parse(it))}" } ?: ""
+                    AskMessage.Note("Started a goal for the ${w.name.lowercase()}:$daily$by. It's on Goals.")
+                }
+                is SaveResult.Invalid -> AskMessage.Note(goal.message)
+            }
+            refresh()
+        }
     }
 
     override fun addToWishlist(answer: AskOutcome.Answer) {
         val w = answer.wish ?: return
         if (w.onList) return
-        repo.addWish(w.name, w.pricePaise, 3, null, null)
-        messages = messages + AskMessage.Note("Added the ${w.name.lowercase()} to your wishlist at ${Fmt.whole(w.pricePaise)}.")
-        refresh()
+        scope.launch {
+            messages = messages + when (val r = repo.addWish(WishDraft(w.name, w.pricePaise, 3))) {
+                is SaveResult.Ok -> AskMessage.Note("Added the ${w.name.lowercase()} to your wishlist at ${Fmt.whole(w.pricePaise)}.")
+                is SaveResult.Invalid -> AskMessage.Note(r.message)
+            }
+            refresh()
+        }
     }
 
     override fun localAnswer(kind: LocalAsk) {
