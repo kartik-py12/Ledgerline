@@ -145,6 +145,21 @@ class PlannerTest {
     }
 
     @Test
+    fun wishesOnTheSameGoalDoNotReuseTheSameSavings() {
+        // Review finding 15: 20k saved and two 20k wishes on the goal both came out "your savings already cover it".
+        val goal = Goal("g", "Gadgets", 40_000_00, 20_000_00)
+        val wishes = listOf(
+            Wish("w1", "Tablet", 20_000_00, goalId = "g", wantLevel = 5),
+            Wish("w2", "Speaker", 20_000_00, goalId = "g", wantLevel = 4),
+        )
+        val plans = Planner.planWishlist(wishes, listOf(goal), today(free = 0), pace)
+        assertEquals(Lane.BUY_NOW, plans[0].answer.lane)
+        assertEquals(0, plans[0].answer.shortfallPaise)
+        assertTrue(plans[1].answer.lane != Lane.BUY_NOW, "second wish reused the goal's savings: ${plans[1].answer}")
+        assertEquals(20_000_00, plans[1].answer.shortfallPaise)
+    }
+
+    @Test
     fun lanesAreMonotonicInPrice() {
         val r = Random(11)
         repeat(300) {

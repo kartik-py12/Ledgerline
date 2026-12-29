@@ -1,6 +1,8 @@
 package app.ledgerline.core.money
 
 import app.ledgerline.core.Account
+import app.ledgerline.core.AccountKind
+import app.ledgerline.core.TxnStatus
 import app.ledgerline.core.Category
 import app.ledgerline.core.CategoryKind
 import app.ledgerline.core.Direction
@@ -32,10 +34,20 @@ data class MoneySettings(
      * from free cash); false when contributions are real transfers out to a non-spendable account.
      */
     val goalsEarmarkedInSpendable: Boolean = true,
-    /** Days of history used for the savings pace. */
-    val paceLookbackDays: Int = 30,
+    /**
+     * Days of history used for the savings pace. Long enough to hold whole income cycles, so the pace
+     * does not jump when a salary falls in or out of the window.
+     */
+    val paceLookbackDays: Int = 90,
     /** Bills due up to this many days ago that show no payment yet still count as due. */
     val overdueGraceDays: Int = 3,
+    /**
+     * A payment still pending after this many days stops counting in balances and spending (a UPI
+     * payment that silently failed). It is listed in [TodayView.pendingToCheck] so the owner can say.
+     */
+    val pendingCountsForDays: Int = 3,
+    /** A pending payment older than this many hours is asked about ("Did this go through?"). */
+    val pendingAskAfterHours: Int = 24,
 )
 
 /** Everything the money model reads. All lists may be in any order. */
@@ -88,6 +100,10 @@ data class TodayView(
     val freeCashPaise: Long,
     val streakDays: Int,
     val wins: List<SmallWin>,
+    /** What the owner's credit cards owe at the start of today, reserved like a bill. */
+    val cardDuesPaise: Long = 0,
+    /** Pending payments old enough to ask "Did this go through?" (newest first). */
+    val pendingToCheck: List<String> = emptyList(),
 ) {
     val overspent: Boolean get() = leftTodayPaise < 0
 
@@ -110,6 +126,17 @@ class MoneyModel(zone: TimeZone = TimeZone.of(Days.DEFAULT_ZONE)) {
 
     // ---- balances ----------------------------------------------------------------------------
 
+    /**
+     * Whether [t] counts at [atMillis]: confirmed payments always, pending ones only for
+     * [MoneySettings.pendingCountsForDays] (a pending UPI payment that silently failed must not
+     * hold money forever), failed and reversed never.
+     */
+    fun countsAt(t: Transaction, inputs: MoneyInputs, atMillis: Long): Boolean = when (t.status) {
+        TxnStatus.CONFIRMED -> true
+        TxnStatus.PENDING -> atMillis - t.occurredAt < inputs.settings.pendingCountsForDays * DAY_MS
+        else -> false
+    }
+
     /** Balance per account just before [atMillis] (opening balance plus later counted movements). */
     fun balances(inputs: MoneyInputs, atMillis: Long): Map<String, Long> {
         val out = LinkedHashMap<String, Long>()
@@ -117,7 +144,7 @@ class MoneyModel(zone: TimeZone = TimeZone.of(Days.DEFAULT_ZONE)) {
         for (a in live) out[a.id] = a.openingBalancePaise
         val byId = live.associateBy { it.id }
         for (t in inputs.transactions) {
-            if (!t.countsInTotals || t.occurredAt >= atMillis) continue
+            if (t.occurredAt >= atMillis || !countsAt(t, inputs, atMillis)) continue
             val acc = byId[t.accountId ?: inputs.settings.defaultAccountId] ?: continue
             if (t.occurredAt < acc.openingAt) continue
             out[acc.id] = out.getValue(acc.id) + signed(t)
@@ -168,18 +195,26 @@ class MoneyModel(zone: TimeZone = TimeZone.of(Days.DEFAULT_ZONE)) {
 
     // ---- spending ----------------------------------------------------------------------------
 
-    /** Whether a transaction is day-to-day spending (not a transfer, saving, goal move or bill). */
-    fun isDayToDaySpend(t: Transaction, inputs: MoneyInputs, billIds: Set<String>): Boolean {
+    /**
+     * Whether a transaction is day-to-day spending (not a transfer, saving, goal move or bill).
+     * Pending payments count while they are fresh ([countsAt] at the payment's own day end).
+     */
+    fun isDayToDaySpend(t: Transaction, inputs: MoneyInputs, billIds: Set<String>, atMillis: Long = Long.MIN_VALUE): Boolean {
         if (t.direction != Direction.DEBIT || !t.countsInTotals) return false
+        if (atMillis != Long.MIN_VALUE && !countsAt(t, inputs, atMillis)) return false
         if (t.goalId != null || t.id in billIds) return false
-        val kind = inputs.categories.firstOrNull { it.id == t.categoryId }?.kind ?: CategoryKind.SPEND
-        return kind == CategoryKind.SPEND
+        return kindOf(t, inputs) == CategoryKind.SPEND
     }
 
-    fun spentOn(inputs: MoneyInputs, date: LocalDate, billIds: Set<String> = billPaymentIds(inputs)): Long {
+    /** The category kind, SPEND when uncategorised. */
+    fun kindOf(t: Transaction, inputs: MoneyInputs): CategoryKind =
+        inputs.categories.firstOrNull { it.id == t.categoryId }?.kind ?: Categories.byId(t.categoryId)?.kind ?: CategoryKind.SPEND
+
+    /** Spending on [date], as it stands at [atMillis] (a pending payment that went stale no longer counts). */
+    fun spentOn(inputs: MoneyInputs, date: LocalDate, billIds: Set<String> = billPaymentIds(inputs), atMillis: Long = days.endOf(date)): Long {
         val lo = days.startOf(date)
         val hi = days.endOf(date)
-        return inputs.transactions.filter { it.occurredAt in lo until hi && isDayToDaySpend(it, inputs, billIds) }.sumOf { it.amountPaise }
+        return inputs.transactions.filter { it.occurredAt in lo until hi && isDayToDaySpend(it, inputs, billIds, atMillis) }.sumOf { it.amountPaise }
     }
 
     /** Spend per category in [from, untilExclusive). */
@@ -187,7 +222,7 @@ class MoneyModel(zone: TimeZone = TimeZone.of(Days.DEFAULT_ZONE)) {
         val billIds = billPaymentIds(inputs)
         val lo = days.startOf(from)
         val hi = days.startOf(untilExclusive)
-        return inputs.transactions.filter { it.occurredAt in lo until hi && isDayToDaySpend(it, inputs, billIds) }
+        return inputs.transactions.filter { it.occurredAt in lo until hi && isDayToDaySpend(it, inputs, billIds, hi) }
             .groupBy { it.categoryId }.mapValues { (_, v) -> v.sumOf { it.amountPaise } }
     }
 
@@ -236,15 +271,14 @@ class MoneyModel(zone: TimeZone = TimeZone.of(Days.DEFAULT_ZONE)) {
         val bills = billsDue(inputs, date, horizon, dayStart)
         val billsPaise = bills.sumOf { it.amountPaise }
         val startBalance = spendableBalance(inputs, dayStart)
-        val earmarked = if (s.goalsEarmarkedInSpendable) {
-            inputs.goals.filterNot { it.archived }.sumOf { maxOf(0L, Goals.savedAsOf(it, inputs.contributions, dayStart)) }
-        } else 0L
+        val earmarked = earmarked(inputs, dayStart)
+        val cardDues = cardDues(inputs, dayStart)
         val breakdown = saveTarget(inputs, date)
         val save = breakdown.sumOf { it.dailyPaise }
-        val free = startBalance - earmarked - billsPaise - s.safetyBufferPaise - save * daysLeft
+        val free = startBalance - earmarked - billsPaise - cardDues - s.safetyBufferPaise - save * daysLeft
         val safe = if (free <= 0) 0 else free / daysLeft
         val billIds = billPaymentIds(inputs)
-        val spent = spentOn(inputs, date, billIds)
+        val spent = spentOn(inputs, date, billIds, now + 1)
         return TodayView(
             date = date,
             safeToSpendTodayPaise = safe,
@@ -264,25 +298,93 @@ class MoneyModel(zone: TimeZone = TimeZone.of(Days.DEFAULT_ZONE)) {
             freeCashPaise = free,
             streakDays = streak(inputs, date),
             wins = wins(inputs, now),
+            cardDuesPaise = cardDues,
+            pendingToCheck = pendingToCheck(inputs, now),
         )
     }
 
-    /** Average left over per day across recent complete days (credits minus debits, transfers excluded). */
+    /**
+     * Goal savings that still sit inside the spendable accounts (envelopes), as of [atMillis].
+     * A contribution made by a real payment out of a spendable account (an RD, a savings app) already
+     * left the balance, so earmarking it again would subtract it twice. A transfer into another
+     * spendable account (an own transfer whose other leg is spendable) is still in the balance.
+     */
+    fun earmarked(inputs: MoneyInputs, atMillis: Long): Long {
+        if (!inputs.settings.goalsEarmarkedInSpendable) return 0
+        val byId = inputs.transactions.associateBy { it.id }
+        val accounts = inputs.accounts.associateBy { it.id }
+        fun spendable(id: String?) = accounts[id ?: inputs.settings.defaultAccountId]?.let { it.spendable && !it.archived } == true
+        val credits = inputs.transactions.filter { it.direction == Direction.CREDIT && countsAt(it, inputs, atMillis) && spendable(it.accountId) }
+        fun leftTheBalance(c: GoalContribution): Boolean {
+            val t = byId[c.txnId ?: return false] ?: return false
+            if (t.occurredAt >= atMillis || !countsAt(t, inputs, atMillis)) return false
+            if (t.direction != Direction.DEBIT || !spendable(t.accountId)) return false
+            // Moved to another spendable account of the owner's: still spendable money, still an envelope.
+            val back = credits.any { it.amountPaise == t.amountPaise && it.accountId != t.accountId && kindOf(it, inputs) == CategoryKind.TRANSFER &&
+                kotlin.math.abs(it.occurredAt - t.occurredAt) <= 3 * DAY_MS }
+            return !back
+        }
+        return inputs.goals.filterNot { it.archived }.sumOf { g ->
+            val saved = Goals.savedAsOf(g, inputs.contributions, atMillis)
+            val out = inputs.contributions.filter { it.goalId == g.id && it.at < atMillis && leftTheBalance(it) }.sumOf { it.amountPaise }
+            maxOf(0L, saved - out)
+        }
+    }
+
+    /** What the credit cards owe at [atMillis]: a card's negative balance is a bill to keep money for. */
+    fun cardDues(inputs: MoneyInputs, atMillis: Long): Long {
+        val cards = inputs.accounts.filter { !it.archived && it.kind == AccountKind.CARD && !it.spendable }
+        if (cards.isEmpty()) return 0
+        val b = balances(inputs, atMillis)
+        return cards.sumOf { maxOf(0L, -(b[it.id] ?: 0L)) }
+    }
+
+    /** Pending payments older than [MoneySettings.pendingAskAfterHours], newest first. */
+    fun pendingToCheck(inputs: MoneyInputs, now: Long): List<String> {
+        val ask = inputs.settings.pendingAskAfterHours * HOUR_MS
+        return inputs.transactions.filter { it.status == TxnStatus.PENDING && now - it.occurredAt >= ask }
+            .sortedWith(compareByDescending<Transaction> { it.occurredAt }.thenBy { it.id }).map { it.id }
+    }
+
+    /**
+     * What is left over per day lately: what the owner can put toward a goal at their usual rhythm.
+     *
+     * With an expected income it is income per day minus net outflow per day, where the outflow is
+     * measured over the recent complete days (up to [MoneySettings.paceLookbackDays]) and counts no
+     * income at all. So the pace does not depend on whether a salary has just landed or is a day late:
+     * it holds steady across payday. Without an income it is the net cash flow over that window.
+     * Own transfers, goal moves and savings are neither spending nor income here: saving toward a
+     * goal never lowers the savings pace.
+     */
     fun savingsPace(inputs: MoneyInputs, now: Long): SavingsPace {
         val today = days.dateOf(now)
         val end = days.startOf(today)
-        val counted = inputs.transactions.filter { it.countsInTotals && it.occurredAt < end }
+        val counted = inputs.transactions.filter { it.occurredAt < end && countsAt(it, inputs, end) && !isMove(it, inputs) }
         val first = counted.minOfOrNull { it.occurredAt } ?: return SavingsPace(0, 0)
         val basis = minOf(inputs.settings.paceLookbackDays, days.dateOf(first).daysTo(today)).coerceAtLeast(1)
         val start = days.startOf(today.plusDays(-basis))
-        var net = 0L
-        for (t in counted) {
-            if (t.occurredAt < start) continue
-            val kind = inputs.categories.firstOrNull { it.id == t.categoryId }?.kind
-            if (kind == CategoryKind.TRANSFER) continue
-            net += signed(t)
+        val window = counted.filter { it.occurredAt >= start }
+        val incomes = inputs.incomes.filter { it.active && it.amountPaise > 0 }
+        if (incomes.isEmpty()) {
+            val net = window.sumOf { signed(it) }
+            return SavingsPace(maxOf(0L, net / basis), basis)
         }
-        return SavingsPace(maxOf(0L, net / basis), basis)
+        val incomePer30 = incomes.sumOf { (it.amountPaise * it.schedule.per30Days).toLong() }
+        val smallestIncome = incomes.minOf { it.amountPaise }
+        // Credits that look like income are already in the expected income; others (refunds, a friend
+        // paying back) reduce the outflow.
+        fun incomeLike(t: Transaction) = kindOf(t, inputs) == CategoryKind.INCOME && t.categoryId != Categories.REFUND ||
+            t.amountPaise * 2 >= smallestIncome
+        val outflow = window.sumOf { t -> if (t.direction == Direction.DEBIT) t.amountPaise else if (incomeLike(t)) 0L else -t.amountPaise }
+        val perDay = incomePer30 / 30 - outflow / basis
+        return SavingsPace(maxOf(0L, perDay), basis)
+    }
+
+    /** Own transfers, goal moves and savings: money that stays the owner's. */
+    private fun isMove(t: Transaction, inputs: MoneyInputs): Boolean {
+        if (t.goalId != null) return true
+        val k = kindOf(t, inputs)
+        return k == CategoryKind.TRANSFER || k == CategoryKind.SAVING
     }
 
     // ---- wins --------------------------------------------------------------------------------
@@ -355,6 +457,9 @@ class MoneyModel(zone: TimeZone = TimeZone.of(Days.DEFAULT_ZONE)) {
     }
 
     companion object {
+        private const val HOUR_MS: Long = 3_600_000L
+        private const val DAY_MS: Long = 24 * HOUR_MS
+
         fun signed(t: Transaction): Long = if (t.direction == Direction.CREDIT) t.amountPaise else -t.amountPaise
 
         private val MONTHS = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")

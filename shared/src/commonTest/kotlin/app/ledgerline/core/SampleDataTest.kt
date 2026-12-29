@@ -33,6 +33,13 @@ class SampleDataTest {
     }
 
     @Test
+    fun noEvidenceIsDatedAfterNow() {
+        // Review: a bank-statement line for a 20 Dec payment was dated 21 Dec 09:00, after "now" (20 Dec 19:30).
+        val late = month.evidence.filter { it.occurredAt > month.now || it.seenAt > month.now }
+        assertTrue(late.isEmpty(), "evidence after now: ${late.map { it.id }}")
+    }
+
+    @Test
     fun rebuildEqualsTheIncrementalBook() {
         val rebuilt = Ledger.rebuild(month.evidence.shuffledWith(3), book.store.accounts(), book.ledger.edits(), emptySet(), categorizer = book.rules)
         assertEquals(book.ledger.fingerprint(), rebuilt.fingerprint())

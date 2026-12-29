@@ -306,13 +306,17 @@ class MoneyModelTest {
             txn(at(11, 20), 5_000_00, cat = Categories.TRANSFER),
             txn(at(12, 9, 23), 3_000_00),
         )
-        val p = model.savingsPace(inputs(txns), at(12, 10))
+        // Without an expected income: net cash flow per day, own transfers left out.
+        val p = model.savingsPace(inputs(txns, incomes = emptyList()), at(12, 10))
         assertEquals(30, p.basisDays)
         assertEquals((30_000_00L - 12_000_00 - 3_000_00) / 30, p.perDayPaise)
-        assertEquals(0, model.savingsPace(inputs(), at(12, 10)).perDayPaise)
-        val young = model.savingsPace(inputs(listOf(txn(at(12, 6), 100_00, Direction.CREDIT))), at(12, 10))
+        assertEquals(0, model.savingsPace(inputs(incomes = emptyList()), at(12, 10)).perDayPaise)
+        val young = model.savingsPace(inputs(listOf(txn(at(12, 6), 100_00, Direction.CREDIT)), incomes = emptyList()), at(12, 10))
         assertEquals(4, young.basisDays)
         assertEquals(25_00, young.perDayPaise)
+        // With one: income per day minus outflow per day (the salary credit itself is not counted twice).
+        val withIncome = model.savingsPace(inputs(txns), at(12, 10))
+        assertEquals(stipend.amountPaise / 30 - (12_000_00L + 3_000_00) / 30, withIncome.perDayPaise)
     }
 
     @Test

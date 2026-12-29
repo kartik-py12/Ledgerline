@@ -187,6 +187,10 @@ object SeedRules {
         }
 
     val rules: List<CategoryRule> = listOf(
+        // Moving money between the owner's own accounts, paying a credit card bill or loading a wallet
+        // is not spending (the card swipes already were). Names are normalised first, so "Credit Card
+        // Payment" reads "credit card" and "CRED" pays come from cred.club VPAs.
+        kw(Categories.TRANSFER, "creditcard", "sbicard", "sbicards", "cardbill", "cred", "selftransfer", "ownaccount", "addmoney", "walletload"),
         // Specific sub-brands before their parents.
         kw(Categories.GROCERIES, "instamart", "swiggyinstamart", "amazonfresh", "jiomart", "bigbasket", "bbnow", "blinkit", "grofers", "zepto", "zeptonow", "zeptomarketplace", "dmart"),
         kw(Categories.SUBSCRIPTIONS, "netflix", "primevideo", "amazonprime", "hotstar", "jiohotstar", "spotify", "youtubepremium"),

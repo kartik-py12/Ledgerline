@@ -52,15 +52,40 @@ class MatcherPropertyTest {
 
     private fun incremental(evidence: List<Evidence>): Ledger = Ledger(testAccounts).also { l -> evidence.forEach { l.ingest(it) } }
 
+    /** The ledger without its ids: which evidence forms which payment, and everything derived from that. */
+    private fun Ledger.shape(): List<Transaction> = transactions().map { it.copy(id = "") }.sortedBy { it.evidenceIds.first() }
+
     @Test
     fun incrementalIngestIsOrderIndependent() {
         for (seed in 1L..40L) {
             val evidence = scenario(seed)
-            val reference = incremental(evidence).fingerprint()
+            val reference = incremental(evidence).shape()
             for (k in 1..5) {
                 val shuffled = evidence.shuffledWith(seed * 100 + k)
-                val got = incremental(shuffled).fingerprint()
+                val got = incremental(shuffled).shape()
                 if (got != reference) fail("seed $seed shuffle $k differs:\n$reference\n---\n$got")
+            }
+        }
+    }
+
+    @Test
+    fun idsNeverChangeOnceGivenWhateverArrivesLater() {
+        for (seed in 80L..100L) {
+            val evidence = scenario(seed).shuffledWith(seed)
+            val l = Ledger(testAccounts)
+            val idOf = HashMap<String, String>() // founder evidence -> id it founded
+            for (e in evidence) {
+                l.ingest(e)
+                for (id in l.identities()) {
+                    val prev = idOf.put(id.evidenceId, id.txnId)
+                    if (prev != null) assertEquals(prev, id.txnId, "seed $seed: id of ${id.evidenceId} changed")
+                }
+                // Every live transaction is named by one of its own founders, and every id ever given still resolves.
+                for (t in l.transactions()) assertTrue(l.identities().any { it.txnId == t.id && it.evidenceId in t.evidenceIds }, "seed $seed ${t.id}")
+                for (id in l.identities()) {
+                    val r = l.resolve(id.txnId)
+                    if (l.evidence().any { it.id == id.evidenceId }) assertTrue(r != null && id.evidenceId in r.evidenceIds, "seed $seed: ${id.txnId} lost")
+                }
             }
         }
     }
@@ -69,11 +94,14 @@ class MatcherPropertyTest {
     fun rebuildEqualsIncrementalIngest() {
         for (seed in 100L..140L) {
             val evidence = scenario(seed)
-            val inc = incremental(evidence.shuffledWith(seed)).fingerprint()
-            val rebuilt = Ledger.rebuild(evidence, testAccounts).fingerprint()
+            val l = incremental(evidence.shuffledWith(seed))
+            val inc = l.fingerprint()
+            val rebuilt = Ledger.rebuild(evidence, testAccounts, identities = l.identities()).fingerprint()
             assertEquals(inc, rebuilt, "seed $seed")
-            val rebuiltShuffled = Ledger.rebuild(evidence.shuffledWith(seed + 7), testAccounts).fingerprint()
+            val rebuiltShuffled = Ledger.rebuild(evidence.shuffledWith(seed + 7), testAccounts, identities = l.identities().shuffledWith(seed)).fingerprint()
             assertEquals(inc, rebuiltShuffled, "seed $seed (shuffled rebuild)")
+            // Without the stored ids the payments are the same; only names may differ.
+            assertEquals(l.shape(), Ledger.rebuild(evidence.shuffledWith(seed + 3), testAccounts).shape(), "seed $seed (fresh rebuild)")
         }
     }
 
@@ -92,7 +120,7 @@ class MatcherPropertyTest {
             if (multi.isNotEmpty()) l.separate(multi[r.nextInt(multi.size)].evidenceIds.last())
             l.transactions().firstOrNull { it.needsReview }?.let { l.confirm(it.id) }
 
-            val rebuilt = Ledger.rebuild(evidence.shuffledWith(seed), testAccounts, l.edits(), l.separatedEvidence())
+            val rebuilt = Ledger.rebuild(evidence.shuffledWith(seed), testAccounts, l.edits(), l.separatedEvidence(), identities = l.identities())
             assertEquals(l.fingerprint(), rebuilt.fingerprint(), "seed $seed")
         }
     }
@@ -114,13 +142,15 @@ class MatcherPropertyTest {
                 }
                 val utrs = members.mapNotNull { Names.normaliseUtr(it.utr) }.toSet()
                 assertTrue(utrs.size <= 1, "two UTRs in ${t.id} (seed $seed): $utrs")
-                // One observer never reports one payment twice; a reversal is a separate event and may share it.
-                val observers = members.filter { it.status != TxnStatus.REVERSED }.map { it.source.name + "|" + (it.app ?: "") }
+                // Emails, statements and manual entries report a payment once; a reversal is a separate event and may
+                // share it. Only screens and notifications may see one payment again (re-sightings).
+                val observers = members.filter { it.status != TxnStatus.REVERSED && it.source !in setOf(Source.ACCESSIBILITY, Source.NOTIFICATION) }
+                    .map { it.source.name + "|" + (it.app ?: "") }
                 assertEquals(observers.size, observers.toSet().size, "one observer twice in ${t.id} (seed $seed)")
                 if (t.status == TxnStatus.FAILED) assertTrue(members.all { it.status == TxnStatus.FAILED || it.status == TxnStatus.PENDING })
                 assertTrue(t.confidence in setOf(0.7, 0.9, 1.0))
                 if (t.evidenceIds.size == 1) assertEquals(0.7, t.confidence)
-                assertTrue(t.id == "txn_" + members.minWith(compareBy<Evidence>({ it.seenAt }, { it.id })).id)
+                assertTrue(l.identities().any { it.txnId == t.id && it.evidenceId in t.evidenceIds }, "seed $seed: ${t.id} not named by its own founder")
             }
             // Every unique (source, sourceRef) is present exactly once.
             val keys = evidence.map { it.source to it.sourceRef }.toSet()

@@ -12,6 +12,7 @@ import app.ledgerline.core.LedgerChanges
 import app.ledgerline.core.Source
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.TxnEdit
+import app.ledgerline.core.TxnIdentity
 import app.ledgerline.core.TxnStatus
 import app.ledgerline.core.category.CategoryRule
 import app.ledgerline.core.category.RuleKind
@@ -83,8 +84,13 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
         db.transaction {
             changes.removedIds.forEach { db.txnQueries.deleteTxn(it) }
             changes.upserted.forEach { upsertTxn(it) }
+            changes.removedIdentities.forEach { db.txnIdentityQueries.deleteIdentity(it) }
+            changes.identities.forEach { db.txnIdentityQueries.upsertIdentity(it.evidenceId, it.txnId, it.seq) }
         }
     }
+
+    override fun txnIdentities(): List<TxnIdentity> =
+        db.txnIdentityQueries.allIdentities().executeAsList().map { TxnIdentity(it.evidence_id, it.txn_id, it.seq) }
 
     override fun replaceTransactions(all: List<Transaction>) = db.transaction {
         db.txnQueries.deleteAllTxns()
@@ -132,6 +138,8 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
         db.accountQueries.upsertAccount(a.id, a.name, a.kind.name, a.last4, json.encodeToString(strings, a.aliases),
             a.openingBalancePaise, a.openingAt, if (a.spendable) 1 else 0, if (a.archived) 1 else 0)
     }
+
+    override fun deleteAccount(id: String) { db.accountQueries.deleteAccount(id) }
 
     override fun accounts(): List<Account> = db.accountQueries.allAccounts().executeAsList().map { it.toDomain() }
 

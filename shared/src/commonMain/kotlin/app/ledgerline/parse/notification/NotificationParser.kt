@@ -17,9 +17,18 @@ data class NotificationText(
     val title: String?,
     val text: String?,
     val bigText: String? = null,
-    /** StatusBarNotification.postTime: stable when the same notification is re-delivered. */
+    /**
+     * StatusBarNotification.postTime. Not stable: an update or a re-post gets a new one, so it only
+     * dates the sighting; it is part of the identity only when [whenMillis] is unknown.
+     */
     val postedAt: Long,
     val seenAt: Long = postedAt,
+    /**
+     * Notification.when, set by the posting app: for SMS apps the message's own timestamp, so the
+     * same SMS keeps it across updates, re-posts after a reboot and a second SMS app. Pass it
+     * whenever the platform gives it (0 or null means unknown).
+     */
+    val whenMillis: Long? = null,
 )
 
 class NotificationParser(val engine: TextTemplateEngine = TextTemplateEngine.fromJson(BundledNotificationTemplates.all)) {
@@ -41,14 +50,25 @@ class NotificationParser(val engine: TextTemplateEngine = TextTemplateEngine.fro
     }
 
     private fun message(n: NotificationText, body: String) =
-        TextMessage(TextChannel.NOTIFICATION, n.packageName, n.title, null, body, sourceRef(n, body), n.postedAt, n.seenAt)
+        TextMessage(TextChannel.NOTIFICATION, n.packageName, n.title, null, body, sourceRef(n, body), receivedAt(n), n.seenAt)
+
+    /** The app's `when` when it is plausible (not in the future, not days before the post), else the post time. */
+    private fun receivedAt(n: NotificationText): Long {
+        val w = n.whenMillis?.takeIf { it > 0 } ?: return n.postedAt
+        return if (w <= n.postedAt + 5 * 60_000L && w >= n.postedAt - 2 * 86_400_000L) w else n.postedAt
+    }
 
     /**
-     * sourceRef = fingerprint of (sms|package, sender, normalised text, posted minute). The same
-     * SMS shown by two SMS apps, or re-delivered after a reboot, gets the same ref.
+     * sourceRef = fingerprint of (sms|package, sender, normalised text, the app's own `when`). Nothing
+     * the platform changes on an update or re-post is in it, so the same SMS shown by two SMS apps,
+     * updated, or re-posted after a reboot gets the same ref, while two separate identical SMS
+     * (different message times) stay two. Without `when` the posted minute stands in, and the
+     * matcher's same-observer re-sighting rule catches a re-post in a later minute.
      */
     fun sourceRef(n: NotificationText, body: String): String {
         val channel = if (n.packageName in engine.smsPackagesView) "sms" else n.packageName
-        return "n_" + Fingerprint.of("notif", channel, TextNorm.key(n.title), TextNorm.key(body), (n.postedAt / 60_000L).toString())
+        val w = n.whenMillis?.takeIf { it > 0 }
+        val stamp = if (w != null) "w" + w.toString() else (n.postedAt / 60_000L).toString()
+        return "n_" + Fingerprint.of("notif", channel, TextNorm.key(n.title), TextNorm.key(body), stamp)
     }
 }

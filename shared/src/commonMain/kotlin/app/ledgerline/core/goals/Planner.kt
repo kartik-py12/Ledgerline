@@ -125,14 +125,20 @@ object Planner {
         val out = ArrayList<WishPlan>()
         val order = wishes.filter { it.boughtTxnId == null }
             .sortedWith(compareByDescending<Wish> { it.wantLevel }.thenBy { it.pricePaise }.thenBy { it.id })
+        // Savings a goal still has to give: two wishes on one goal must not both spend the same money.
+        val goalLeft = HashMap<String, Long>()
         for (w in order) {
             val goal = goals.firstOrNull { it.id == w.goalId && !it.archived }
-            val a = canIAfford(w.name, w.pricePaise, today, pace, goal?.savedPaise ?: 0, goal?.targetDate, free, perDay)
+            val saved = goal?.let { g -> goalLeft.getOrPut(g.id) { maxOf(0L, g.savedPaise) } } ?: 0L
+            val a = canIAfford(w.name, w.pricePaise, today, pace, saved, goal?.targetDate, free, perDay)
+            val fromSavings = minOf(saved, w.pricePaise)
             when (a.lane) {
-                Lane.BUY_NOW -> free -= maxOf(0L, w.pricePaise - maxOf(0L, goal?.savedPaise ?: 0))
+                Lane.BUY_NOW -> free -= maxOf(0L, w.pricePaise - saved)
                 Lane.PLAN -> perDay -= a.dailySetAsidePaise ?: 0
                 Lane.SOMEDAY -> {}
             }
+            // Whatever lane it lands in, the wish claims the savings it counted on.
+            if (goal != null) goalLeft[goal.id] = saved - fromSavings
             out.add(WishPlan(w, a))
         }
         return out

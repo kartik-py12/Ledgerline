@@ -77,7 +77,11 @@ data class Expense(
 data class Settlement(val id: String, val groupId: String, val from: String, val to: String, val amountPaise: Long, val at: Long = 0)
 
 object Splits {
-    /** Totals above this are rejected so `total * weight` cannot overflow (and fits a JS BigInt-free path up to 2^53 when weights <= 10000). */
+    /**
+     * Totals above this are rejected so `total * weight` cannot overflow a Long: with shares up to
+     * [MAX_SHARE] the product stays below 2^63. It does not stay below 2^53, so the server must (and
+     * does) compute with BigInt; a plain JS-number path would be wrong for large share weights.
+     */
     const val MAX_TOTAL_PAISE: Long = 100_000_000_000L // ₹100 crore
 
     /**

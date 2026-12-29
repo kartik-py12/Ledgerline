@@ -31,6 +31,28 @@ internal const val SMS_SBI_UPI = """
 }
 """
 
+// A failed UPI payment's money coming back. Direction DEBIT with status REVERSED: it is about the
+// original debit, joins it by the UTR (or within the matcher's reversal window) and takes it out of
+// totals. A merchant refund ("refunded ... by AMAZON") is a separate credit and is not matched here.
+internal const val SMS_UPI_REVERSAL = """
+{
+  "id": "sms.upi.reversal", "app": "bank", "version": 1, "channel": "NOTIFICATION", "confidence": 0.85,
+  "packages": ["@sms"], "direction": "DEBIT", "status": "REVERSED",
+  "patterns": [
+    "(?:₹|Rs\\.?|INR)\\s*(?<amount>[0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+(?:has\\s+been\\s+|is\\s+)?(?:reversed|credited\\s+back)\\s+(?:to|in|into)\\s+(?:your\\s+)?A/?c\\s*(?<account>[Xx*]+[0-9]{4})(?:[^\\n]{0,100}?Ref\\.?\\s*(?:No\\.?)?\\s*:?\\s*(?<utr>[0-9]{12}))?",
+    "(?:UPI\\s+)?(?:txn|transaction)\\s+(?:of\\s+)?(?:₹|Rs\\.?|INR)\\s*(?<amount>[0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:[^\\n]{0,60}?Ref\\.?\\s*(?:No\\.?)?\\s*:?\\s*(?<utr>[0-9]{12}))?[^\\n]{0,60}?\\bhas\\s+been\\s+reversed\\b[^\\n]{0,40}?A/?c\\s*(?<account>[Xx*]+[0-9]{4})"
+  ],
+  "fixtures": [
+    {"name": "reversal_with_ref", "input": {"sender": "AD-SBIUPI", "body": "Rs.250.00 reversed to your A/c XX1234 for failed UPI txn Ref No 412345678933 on 28Dec26. -SBI"},
+     "expect": {"outcome": "MATCH", "status": "REVERSED", "direction": "DEBIT", "amountPaise": 25000, "utr": "412345678933", "account": "SBI XX1234"}},
+    {"name": "reversal_txn_first", "input": {"sender": "VM-HDFCBK", "body": "UPI txn of Rs 99.00 Ref 412345678944 has been reversed to A/c XX5678. -HDFC Bank"},
+     "expect": {"outcome": "MATCH", "status": "REVERSED", "amountPaise": 9900, "utr": "412345678944"}},
+    {"name": "merchant_refund_is_not_a_reversal", "input": {"sender": "AD-SBIINB", "body": "Rs 499.00 refunded to your A/c XX1234 by AMAZON on 28Dec26."},
+     "expect": {"outcome": "NO_MATCH"}}
+  ]
+}
+"""
+
 internal const val SMS_BANK_TRANSFER_CREDIT = """
 {
   "id": "sms.bank.transfer_credit", "app": "bank", "version": 1, "channel": "NOTIFICATION", "confidence": 0.85,
@@ -219,7 +241,7 @@ internal const val SMS_GENERIC = """
 object BundledNotificationTemplates {
     /** Order matters: specific templates first, the generic SMS fallback last. */
     val all: List<String> = listOf(
-        SMS_SBI_UPI, SMS_BANK_TRANSFER_CREDIT, SMS_SBI_CARD, SMS_MANDATE, SMS_SLICE,
+        SMS_UPI_REVERSAL, SMS_SBI_UPI, SMS_BANK_TRANSFER_CREDIT, SMS_SBI_CARD, SMS_MANDATE, SMS_SLICE,
         APP_SLICE, APP_GPAY, APP_PHONEPE, APP_PAYTM, SMS_GENERIC,
     )
 }
