@@ -15,7 +15,14 @@ const planAnswer: Script = async (c) => {
   const plan = await c.ledger("plan_current");
   const r = await c.respond({
     speech: "You can spend about ₹850 today and save ₹420.",
-    display: { title: "Today", lines: ["Safe to spend ₹850"], numbers: [{ label: "Safe to spend", paise: plan.plan.safeToSpendTodayPaise, source: plan.resultId }] },
+    display: {
+      title: "Today",
+      lines: ["Safe to spend ₹850"],
+      numbers: [
+        { label: "Safe to spend", paise: plan.plan.safeToSpendTodayPaise, source: plan.resultId },
+        { label: "Save today", paise: plan.plan.saveTodayPaise, source: plan.resultId },
+      ],
+    },
     followUp: "Want this week's breakdown?",
     sources: [],
     proposals: [],
@@ -37,7 +44,7 @@ test("ask → queued → progress → answer card with cited numbers; log record
     const a = await h.waitFor((m) => m.msg.t === "ledger.answer");
     assert.equal(a.msg.id, "a1");
     assert.equal(a.msg.unverified, false);
-    assert.deepEqual(a.msg.display.numbers.map((n: any) => n.paise), [85000]);
+    assert.deepEqual(a.msg.display.numbers.map((n: any) => n.paise), [85000, 42000]);
     assert.ok(a.msg.speech.split(/\s+/).length <= 35);
     assert.equal(rt.opened.length, 1);
     assert.equal(rt.opened[0].kind, "main");

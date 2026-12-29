@@ -2,8 +2,10 @@
  * The answer contract (hub-architecture.md §6.7) and its validator.
  *
  * Strict schema, then provenance: every amount the card or the speech mentions must trace to a
- * tool result recorded in *this* turn (numbers[].paise exactly, in the result it cites; amounts
- * in text as an exact value or its spoken rounding). Sources must be this turn's search results;
+ * tool result recorded in *this* turn: numbers[].paise exactly, in the result it cites; amounts in
+ * text (in any script, never as number words) as one of those cited figures or its spoken rounding.
+ * Web results back prices only: a web-cited figure needs a price label and can't be spoken as the
+ * owner's money (review B1, B2). Sources must be this turn's search results;
  * proposals must have been made in this turn.
  *
  * The first attempts are strict: problems go back to the model as a tool error so it fixes them.
@@ -12,7 +14,8 @@
  */
 import { z } from "zod";
 import { cleanLine } from "../util/text.js";
-import { isRoundingOf, speechProblems, trimSpeech } from "./speech.js";
+import { foldText, numberMentions, numberWordProblems } from "./numbers.js";
+import { isRoundingOf, isSpokenRounding, speechProblems, trimSpeech } from "./speech.js";
 import { normaliseUrl, type AnswerCard, type TurnContext } from "./turn.js";
 
 export const RESPOND_MAX_ATTEMPTS = 3;
@@ -50,45 +53,82 @@ export type ValidateResult = { ok: true; card: AnswerCard } | { ok: false; probl
 /** Numbers below this are treated as small counts and need no citation ("2 days", "one"). */
 const FREE_NUMBER_MAX = 12;
 
-interface Mention {
-  raw: string;
-  /** Value as written (rupees when a currency marker is present). */
-  value: number;
-  currency: boolean;
+export { numberMentions } from "./numbers.js";
+export type { Mention } from "./numbers.js";
+
+/** A display.numbers entry that checked out against the result it cites. */
+interface Cited {
+  paise: number;
+  origin: "ledger" | "web";
 }
 
-/** Every number written in a text, with k / lakh / crore multipliers applied. */
-export function numberMentions(s: string): Mention[] {
-  const out: Mention[] = [];
-  const re = /(₹|\bRs\.?\s?|\bINR\s?)?(\d[\d,]*(?:\.\d+)?)\s?(k|K|lakhs?|lac|L\b|cr\b|crores?)?(\s?(?:rupees|rs\b|inr\b))?/gi;
-  for (const m of s.matchAll(re)) {
-    const n = Number(m[2].replace(/,/g, ""));
-    if (!Number.isFinite(n)) continue;
-    const u = (m[3] ?? "").toLowerCase();
-    const mult = u === "k" ? 1e3 : u.startsWith("lakh") || u === "lac" || u === "l" ? 1e5 : u.startsWith("cr") ? 1e7 : 1;
-    out.push({ raw: m[0].trim(), value: n * mult, currency: !!(m[1] || m[4]) });
+/** Labels a web figure may carry: prices of things, never the owner's own money. */
+const PRICE_LABEL_RE = /\b(price|prices|priced|cost|costs|mrp|deal|offer|sale|fare|fee|fees|rent|rate|quote|retail|listed|listing)\b|कीमत|दाम|मूल्य|\b(daam|keemat|kimat)\b/i;
+
+/** Words that make an amount a claim about the owner's money (plan, balance, spending, goals). */
+const OWN_MONEY_RE =
+  /\b(safe|spend|spent|spending|balance|budget|budgets|left|remaining|save|saved|saving|savings|goal|goals|owe|owed|owes|income|salary|earn|earned|available|free|have|has|afford|account|wallet|bank|streak|plan)\b|बचत|बजट|खर्च|बाकी|बचा|बचे|बचाइए|बचाएं|पास|कमाई|सैलरी|लक्ष्य|योजना|\b(kharch|bachat|baaki|bacha|bache|paas|kamai)\b/iu;
+
+/** The few words before a mention, within its clause. */
+function leadIn(folded: string, index: number): string {
+  const clause = folded.slice(0, index).split(/[.;:!?।,(]|\s[-–—]\s/).pop() ?? "";
+  return clause.trim().split(/\s+/).slice(-5).join(" ");
+}
+
+/** Problems with the amounts in one piece of text (speech, title, a line, the follow-up). */
+function textProblems(text: string, cited: readonly Cited[], ledgerValues: Set<number>): string[] {
+  const problems = numberWordProblems(text);
+  const folded = foldText(text);
+  const untraced: string[] = [];
+  const asOwnMoney: string[] = [];
+  for (const m of numberMentions(text)) {
+    const v = m.value;
+    if (!m.currency && Number.isInteger(v) && (v <= FREE_NUMBER_MAX || (v >= 1900 && v <= 2100))) continue; // counts, years
+    const paise = Math.round(v * 100);
+    const matches = cited.filter((c) => isSpokenRounding(paise, c.paise));
+    if (matches.some((c) => c.origin === "ledger")) continue;
+    if (matches.length) {
+      // Only a web page backs this figure: it may be a price, never the owner's money (§6.9).
+      if (OWN_MONEY_RE.test(leadIn(folded, m.index))) asOwnMoney.push(m.raw);
+      continue;
+    }
+    // A plain count, day or percentage from a ledger tool ("31 payments").
+    if (!m.currency && isRoundingOf(Math.round(v), ledgerValues, 0.06)) continue;
+    untraced.push(m.raw);
   }
+  if (untraced.length) problems.push(`mentions numbers that aren't in display.numbers (cited from a tool this turn): ${untraced.join(", ")}`);
+  if (asOwnMoney.length) problems.push(`uses a web figure as the owner's money (web figures can only be prices): ${asOwnMoney.join(", ")}`);
+  return problems;
+}
+
+/** Which display.numbers entries hold up, and why the others don't. */
+function checkNumbers(
+  numbers: RespondInput["display"]["numbers"],
+  turn: TurnContext,
+): { cited: Cited[]; ok: boolean[]; problems: string[] } {
+  const cited: Cited[] = [];
+  const ok: boolean[] = [];
+  const problems: string[] = [];
+  numbers.forEach((n, i) => {
+    const res = turn.results.get(n.source);
+    let problem: string | null = null;
+    if (!res) problem = `display.numbers[${i}].source ${n.source} is not a tool result from this turn`;
+    else if (!res.values.has(n.paise)) problem = `display.numbers[${i}].paise ${n.paise} is not in result ${n.source}`;
+    else if (res.origin === "web" && !PRICE_LABEL_RE.test(n.label)) {
+      problem = `display.numbers[${i}] cites a web result: web figures can only be prices, labelled as one ("Price")`;
+    }
+    ok.push(problem === null);
+    if (problem) problems.push(problem);
+    else cited.push({ paise: n.paise, origin: res!.origin });
+  });
+  return { cited, ok, problems };
+}
+
+/** Values of this turn's ledger results (counts and days the model may repeat as plain numbers). */
+function ledgerValues(turn: TurnContext): Set<number> {
+  const out = new Set<number>();
+  for (const r of turn.results.values()) if (r.origin === "ledger") for (const v of r.values) out.add(v);
   return out;
-}
-
-/** True when a written number is traceable to this turn's tool results (or is harmless). */
-export function mentionTraceable(m: Mention, verified: Set<number>): boolean {
-  const v = m.value;
-  if (!m.currency) {
-    if (Number.isInteger(v) && v <= FREE_NUMBER_MAX) return true;
-    if (Number.isInteger(v) && v >= 1900 && v <= 2100) return true; // years
-  }
-  // As rupees → paise, exact or a spoken rounding.
-  if (isRoundingOf(Math.round(v * 100), verified)) return true;
-  // As a raw value (counts, days, percentages from a tool).
-  if (!m.currency && isRoundingOf(Math.round(v), verified, 0.06)) return true;
-  return false;
-}
-
-function untracedIn(text: string, verified: Set<number>): string[] {
-  return numberMentions(text)
-    .filter((m) => !mentionTraceable(m, verified))
-    .map((m) => m.raw);
 }
 
 export function validateRespond(raw: unknown, turn: TurnContext, attempt: number): ValidateResult {
@@ -100,30 +140,20 @@ export function validateRespond(raw: unknown, turn: TurnContext, attempt: number
     return lenientFromRaw(raw, turn);
   }
   const r = parsed.data;
-  const verified = turn.allValues();
+  const ledger = ledgerValues(turn);
   const problems: string[] = [];
 
   for (const p of speechProblems(r.speech)) problems.push(p);
-  const speechBad = untracedIn(r.speech, verified);
-  if (speechBad.length) problems.push(`speech mentions numbers no tool returned this turn: ${speechBad.join(", ")}`);
-
-  const titleBad = untracedIn(r.display.title, verified);
-  if (titleBad.length) problems.push(`title mentions untraceable numbers: ${titleBad.join(", ")}`);
-  r.display.lines.forEach((l, i) => {
-    const bad = untracedIn(l, verified);
-    if (bad.length) problems.push(`display.lines[${i}] mentions untraceable numbers: ${bad.join(", ")}`);
-  });
-
-  r.display.numbers.forEach((n, i) => {
-    const res = turn.results.get(n.source);
-    if (!res) problems.push(`display.numbers[${i}].source ${n.source} is not a tool result from this turn`);
-    else if (!res.values.has(n.paise)) problems.push(`display.numbers[${i}].paise ${n.paise} is not in result ${n.source}`);
-  });
+  const nums = checkNumbers(r.display.numbers, turn);
+  problems.push(...nums.problems);
+  const where = (label: string, text: string) => textProblems(text, nums.cited, ledger).map((p) => `${label} ${p}`);
+  problems.push(...where("speech", r.speech));
+  problems.push(...where("title", r.display.title));
+  r.display.lines.forEach((l, i) => problems.push(...where(`display.lines[${i}]`, l)));
 
   if (r.followUp) {
     if ((r.followUp.match(/\?/g) ?? []).length > 1) problems.push("followUp must be one question");
-    const bad = untracedIn(r.followUp, verified);
-    if (bad.length) problems.push(`followUp mentions untraceable numbers: ${bad.join(", ")}`);
+    problems.push(...where("followUp", r.followUp));
   }
 
   r.sources.forEach((s, i) => {
@@ -136,7 +166,7 @@ export function validateRespond(raw: unknown, turn: TurnContext, attempt: number
 
   if (!problems.length) return { ok: true, card: toCard(r, false) };
   if (!final) return { ok: false, problems };
-  return { ok: true, card: lenient(r, turn, verified) };
+  return { ok: true, card: lenient(r, turn, ledger) };
 }
 
 function toCard(r: RespondInput, unverified: boolean): AnswerCard {
@@ -154,28 +184,30 @@ function toCard(r: RespondInput, unverified: boolean): AnswerCard {
   };
 }
 
-function lenient(r: RespondInput, turn: TurnContext, verified: Set<number>): AnswerCard {
+function lenient(r: RespondInput, turn: TurnContext, ledger: Set<number>): AnswerCard {
   let dropped = false;
-  const keep = <T>(xs: T[], ok: (x: T) => boolean): T[] => {
+  const keep = <T>(xs: T[], ok: (x: T, i: number) => boolean): T[] => {
     const out = xs.filter(ok);
     if (out.length !== xs.length) dropped = true;
     return out;
   };
+  const nums = checkNumbers(r.display.numbers, turn);
+  const clean = (text: string) => textProblems(text, nums.cited, ledger).length === 0;
   let speech = trimSpeech(r.speech);
-  if (untracedIn(speech, verified).length || !speech) {
+  if (!speech || !clean(speech)) {
     speech = UNVERIFIED_SPEECH;
     dropped = true;
   }
-  const title = untracedIn(r.display.title, verified).length ? ((dropped = true), "Here's what I could check") : r.display.title;
+  const title = clean(r.display.title) ? r.display.title : ((dropped = true), "Here's what I could check");
   const card = toCard(
     {
       speech,
       display: {
         title,
-        lines: keep(r.display.lines, (l) => !untracedIn(l, verified).length),
-        numbers: keep(r.display.numbers, (n) => !!turn.results.get(n.source)?.values.has(n.paise)),
+        lines: keep(r.display.lines, (l) => clean(l)),
+        numbers: keep(r.display.numbers, (_n, i) => nums.ok[i]),
       },
-      followUp: r.followUp && !untracedIn(r.followUp, verified).length && (r.followUp.match(/\?/g) ?? []).length <= 1 ? r.followUp : null,
+      followUp: r.followUp && clean(r.followUp) && (r.followUp.match(/\?/g) ?? []).length <= 1 ? r.followUp : null,
       sources: keep(r.sources, (s) => {
         const n = normaliseUrl(s.url);
         return !!n && turn.searchUrls.has(n);
@@ -191,9 +223,10 @@ function lenient(r: RespondInput, turn: TurnContext, verified: Set<number>): Ans
 /** Final attempt with a malformed input: salvage nothing numeric. */
 function lenientFromRaw(raw: unknown, turn: TurnContext): ValidateResult {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
-  const verified = turn.allValues();
-  const title = typeof o.display?.title === "string" && !untracedIn(o.display.title, verified).length ? cleanLine(o.display.title, 40) : "Here's what I could check";
+  const ledger = ledgerValues(turn);
+  const clean = (text: string) => textProblems(text, [], ledger).length === 0;
+  const title = typeof o.display?.title === "string" && clean(o.display.title) ? cleanLine(o.display.title, 40) : "Here's what I could check";
   let speech = typeof o.speech === "string" ? trimSpeech(o.speech) : "";
-  if (!speech || untracedIn(speech, verified).length) speech = UNVERIFIED_SPEECH;
+  if (!speech || !clean(speech)) speech = UNVERIFIED_SPEECH;
   return { ok: true, card: { speech, display: { title, lines: [], numbers: [] }, followUp: null, sources: [], proposals: [], unverified: true } };
 }
