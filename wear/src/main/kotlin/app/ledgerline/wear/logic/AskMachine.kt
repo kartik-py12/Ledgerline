@@ -36,7 +36,7 @@ sealed interface AskState {
         val offersLocal: Boolean get() = reason in LOCAL
 
         private companion object {
-            val ALERTS = setOf(AskFailure.TIMEOUT, AskFailure.PHONE_ERROR, AskFailure.AGENT_ERROR, AskFailure.AUTH_NEEDED, AskFailure.VERSION_MISMATCH, AskFailure.UNKNOWN)
+            val ALERTS = setOf(AskFailure.TIMEOUT, AskFailure.PHONE_ERROR, AskFailure.AGENT_ERROR, AskFailure.AUTH_NEEDED, AskFailure.VERSION_MISMATCH, AskFailure.REVOKED, AskFailure.UNKNOWN)
             val RETRYABLE = setOf(AskFailure.TIMEOUT, AskFailure.PHONE_ERROR, AskFailure.BUSY, AskFailure.AGENT_ERROR, AskFailure.UNKNOWN)
             val LOCAL = setOf(AskFailure.MAC_ASLEEP, AskFailure.AWAY, AskFailure.USAGE_LIMITED, AskFailure.BUDGET_PAUSED, AskFailure.BUSY)
         }
@@ -136,6 +136,7 @@ object AskMachine {
             AskFailure.AUTH_NEEDED -> "Fix on Mac: it needs a Claude sign-in"
             AskFailure.VERSION_MISMATCH -> "Update needed on your Mac"
             AskFailure.AGENT_ERROR -> "Assistant stopped on your Mac"
+            AskFailure.REVOKED -> "This Mac forgot this phone. Pair again in the phone app"
             AskFailure.TIMEOUT -> "No answer yet. Try again in a bit"
             AskFailure.PHONE_ERROR -> "Phone couldn't send it"
             AskFailure.UNKNOWN -> "Couldn't get an answer"

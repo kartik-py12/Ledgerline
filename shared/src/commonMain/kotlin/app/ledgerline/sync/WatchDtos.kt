@@ -380,6 +380,8 @@ enum class AskFailure {
     @SerialName("auth_needed") AUTH_NEEDED,
     @SerialName("version_mismatch") VERSION_MISMATCH,
     @SerialName("agent_error") AGENT_ERROR,
+    /** The Mac forgot this phone (hub `revoked`, `bad_device`): pair again. Older watches read UNKNOWN. */
+    @SerialName("revoked") REVOKED,
     @SerialName("timeout") TIMEOUT,
     @SerialName("phone_error") PHONE_ERROR,
     @SerialName("unknown") UNKNOWN,

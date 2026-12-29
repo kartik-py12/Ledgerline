@@ -100,6 +100,24 @@ class WatchUiReviewTest {
         assertEquals("Nothing has been left over lately.", someday.reason, "Someday keeps its why")
     }
 
+    // ---- finding 30 and kotlin-review 22: resting is not an error; a revoked pairing says so ----
+
+    @Test
+    fun aRestingMacIsAHollowDotNotAnAlert() {
+        val resting = MacStatusModel.of(app.ledgerline.sync.MacDto(app.ledgerline.sync.HubState.USAGE_LIMITED, until = now + 3_600_000), now, f)
+        assertEquals(MacStatus.Dot.HOLLOW, resting.dot)
+        assertEquals(MacStatus.Dot.HOLLOW, MacStatusModel.of(app.ledgerline.sync.MacDto(app.ledgerline.sync.HubState.BUDGET_PAUSED), now, f).dot)
+        assertEquals(MacStatus.Dot.ALERT, MacStatusModel.of(app.ledgerline.sync.MacDto(app.ledgerline.sync.HubState.AUTH_NEEDED), now, f).dot, "a fix on the Mac is a real problem")
+    }
+
+    @Test
+    fun aRevokedPairingAsksToPairAgain() {
+        val r = AskMachine.failure("q", app.ledgerline.sync.AskFailure.REVOKED, null, false, now, f)
+        assertEquals("This Mac forgot this phone. Pair again in the phone app", r.message)
+        assertTrue(r.alert)
+        assertEquals(false, r.canRetry, "retrying can't work until it is paired again")
+    }
+
     // ---- finding 29: quick add chips ---------------------------------------------------------
 
     @Test
