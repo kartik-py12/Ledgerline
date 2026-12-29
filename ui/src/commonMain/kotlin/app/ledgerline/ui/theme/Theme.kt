@@ -17,18 +17,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import app.ledgerline.ui.generated.resources.Res
-import app.ledgerline.ui.generated.resources.bricolage_600
-import app.ledgerline.ui.generated.resources.bricolage_700
-import app.ledgerline.ui.generated.resources.bricolage_hero_700
-import app.ledgerline.ui.generated.resources.instrument_sans_400
-import app.ledgerline.ui.generated.resources.instrument_sans_500
-import app.ledgerline.ui.generated.resources.instrument_sans_600
-import app.ledgerline.ui.generated.resources.jetbrains_mono_500
-import app.ledgerline.ui.generated.resources.jetbrains_mono_600
-import app.ledgerline.ui.generated.resources.jetbrains_mono_700
-import org.jetbrains.compose.resources.ExperimentalResourceApi
-import org.jetbrains.compose.resources.Font
 
 /**
  * Ledgerline's palette (design.md section 1.1): a ledger page in daylight. Warm paper, green-black
@@ -99,23 +87,22 @@ object Ledger {
     val motion: LedgerMotion @Composable get() = LocalLedgerMotion.current
 }
 
-@OptIn(ExperimentalResourceApi::class)
 @Composable
 fun ledgerFonts(): LedgerFonts = LedgerFonts(
-    hero = FontFamily(Font(Res.font.bricolage_hero_700, FontWeight.Bold)),
+    hero = FontFamily(ledgerFont(LedgerFontFile.BRICOLAGE_HERO_700, FontWeight.Bold)),
     display = FontFamily(
-        Font(Res.font.bricolage_600, FontWeight.SemiBold),
-        Font(Res.font.bricolage_700, FontWeight.Bold),
+        ledgerFont(LedgerFontFile.BRICOLAGE_600, FontWeight.SemiBold),
+        ledgerFont(LedgerFontFile.BRICOLAGE_700, FontWeight.Bold),
     ),
     body = FontFamily(
-        Font(Res.font.instrument_sans_400, FontWeight.Normal),
-        Font(Res.font.instrument_sans_500, FontWeight.Medium),
-        Font(Res.font.instrument_sans_600, FontWeight.SemiBold),
+        ledgerFont(LedgerFontFile.INSTRUMENT_SANS_400, FontWeight.Normal),
+        ledgerFont(LedgerFontFile.INSTRUMENT_SANS_500, FontWeight.Medium),
+        ledgerFont(LedgerFontFile.INSTRUMENT_SANS_600, FontWeight.SemiBold),
     ),
     mono = FontFamily(
-        Font(Res.font.jetbrains_mono_500, FontWeight.Medium),
-        Font(Res.font.jetbrains_mono_600, FontWeight.SemiBold),
-        Font(Res.font.jetbrains_mono_700, FontWeight.Bold),
+        ledgerFont(LedgerFontFile.JETBRAINS_MONO_500, FontWeight.Medium),
+        ledgerFont(LedgerFontFile.JETBRAINS_MONO_600, FontWeight.SemiBold),
+        ledgerFont(LedgerFontFile.JETBRAINS_MONO_700, FontWeight.Bold),
     ),
 )
 
