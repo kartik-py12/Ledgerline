@@ -101,8 +101,11 @@ source. Consequences for UI code:
 
 * Material 3 API level is that of CMP 1.6 (material3 ~1.2). Custom components are encouraged anyway
   (the design is bespoke).
-* Compose resources (`Res.font.*`, `Res.drawable.*`) work on desktop and Android with the classic
-  Android setup below (`compose.resources` package `app.ledgerline.ui.generated.resources`).
+* No Compose Multiplatform resources (`Res.*`): CMP 1.6.11's resources Gradle wiring predates AGP 9
+  and breaks the Android build, so :ui does not apply the `org.jetbrains.compose` plugin. Fonts live
+  once in `ui/fonts/res/font` and load through `ledgerFont(LedgerFontFile, weight)`: `R.font.*` on
+  Android, the classpath on desktop. Add a font by dropping the file there and adding its enum entry
+  (`LedgerFontFileTest` checks the two match).
 * Use `org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose` (catalog
   `androidx-lifecycle-runtime-compose-jb`); `lifecycle-viewmodel-compose` is not available on desktop
   here (its desktop graph needs AndroidX savedstate). Plain state holders are fine.
