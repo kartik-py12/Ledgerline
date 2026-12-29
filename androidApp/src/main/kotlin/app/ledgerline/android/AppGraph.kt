@@ -147,7 +147,9 @@ class AppGraph(
         // Review finding 4: a ledger that won't open is shown (and retried on resume), never a crash loop.
         scope.launch { writer.state.collect { dataLock.show(it) } }
         homeNetwork.start()
-        homeNetwork.onChange { if (settings.macAiOff.not()) scope.launch { hub.retryPendingRevoke() } }
+        // Revokes and an owed forget are privacy duties: retry them on every network change, Mac AI on or off.
+        homeNetwork.onChange { scope.launch { hub.retryPendingRevoke(); hub.flushPendingForget() } }
+        scope.launch { hub.forgetPending.collect { dataLock.forgetPending(it, hub.pairedMacName ?: "your Mac") } }
         controller.start()
         repository.start()
         notifier?.ensureChannel()

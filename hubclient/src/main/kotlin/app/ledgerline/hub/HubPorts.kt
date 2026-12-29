@@ -13,17 +13,34 @@ interface HubCredentialStore {
     fun save(credentials: Credentials)
     fun clear()
 
-    /** Left behind after an unpair the Mac hasn't confirmed yet (PROTOCOL.md 2a): can revoke, can't log in. */
-    fun pendingRevoke(): PendingRevoke?
-    fun savePendingRevoke(p: PendingRevoke?)
+    /**
+     * Left behind for every Mac that must still forget this phone (PROTOCOL.md 2a): an unpair the Mac
+     * hasn't confirmed, or the Mac a new pairing replaced. Each can revoke, none can log in. Kept per
+     * (bridge, device) and retried until each Mac confirms, independently of the current pairing.
+     */
+    fun pendingRevokes(): List<PendingRevoke>
+    fun savePendingRevokes(list: List<PendingRevoke>)
+
+    /**
+     * The bridge id of a Mac that still has to delete its copy: "Turn off Mac AI" was used and no
+     * receipt came back yet. Sent first on the next connection to that Mac.
+     */
+    fun pendingForget(): String?
+    fun savePendingForget(bridgeId: String?)
 }
 
-class MemoryCredentialStore(@Volatile var credentials: Credentials? = null, @Volatile var revoke: PendingRevoke? = null) : HubCredentialStore {
+class MemoryCredentialStore(
+    @Volatile var credentials: Credentials? = null,
+    @Volatile var revokes: List<PendingRevoke> = emptyList(),
+    @Volatile var forget: String? = null,
+) : HubCredentialStore {
     override fun load() = credentials
     override fun save(credentials: Credentials) { this.credentials = credentials }
     override fun clear() { credentials = null }
-    override fun pendingRevoke() = revoke
-    override fun savePendingRevoke(p: PendingRevoke?) { revoke = p }
+    override fun pendingRevokes() = revokes
+    override fun savePendingRevokes(list: List<PendingRevoke>) { revokes = list }
+    override fun pendingForget() = forget
+    override fun savePendingForget(bridgeId: String?) { forget = bridgeId }
 }
 
 /**

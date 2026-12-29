@@ -75,7 +75,9 @@ class LedgerlineApp : Application(), CaptureHost, HasGraph {
 class HubSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as? LedgerlineApp ?: return Result.success()
-        if (!app.graph.hub.isPaired || app.graph.settings.macAiOff) return Result.success()
+        if (!app.graph.hub.isPaired) return Result.success()
+        // Mac AI off: only deliver a forget that is still owed (review finding 6), never a sync.
+        if (app.graph.settings.macAiOff) { app.graph.hub.flushPendingForget(); return Result.success() }
         return when (app.graph.controller.syncNow()) {
             is SyncOutcome.Done, is SyncOutcome.SchemaUnsupported -> Result.success()
             is SyncOutcome.Failed -> Result.retry()

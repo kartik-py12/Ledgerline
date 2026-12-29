@@ -33,9 +33,30 @@ class DataLockNotifier(private val context: Context, private val smallIcon: Int)
         runCatching { manager.notify(TAG, ID, b.build()) }
     }
 
+    /**
+     * "Turn off Mac AI" couldn't reach the Mac yet (review finding 6): a quiet ongoing line until the
+     * Mac confirms it deleted its copy, so "off" is never read as "deleted".
+     */
+    fun forgetPending(pending: Boolean, macName: String) {
+        val manager = nm ?: return
+        if (!pending) { manager.cancel(FORGET_TAG, ID); return }
+        manager.createNotificationChannel(NotificationChannel(FORGET_CHANNEL, "Mac AI", NotificationManager.IMPORTANCE_LOW))
+        val n = Notification.Builder(context, FORGET_CHANNEL)
+            .setSmallIcon(smallIcon)
+            .setContentTitle(DataLockText.forgetTitle(macName))
+            .setContentText(DataLockText.FORGET_TEXT)
+            .setStyle(Notification.BigTextStyle().bigText(DataLockText.FORGET_TEXT))
+            .setOngoing(true)
+            .setLocalOnly(true)
+            .build()
+        runCatching { manager.notify(FORGET_TAG, ID, n) }
+    }
+
     private companion object {
         const val CHANNEL = "ledgerline-data-lock"
         const val TAG = "ledgerline-data-lock"
+        const val FORGET_CHANNEL = "ledgerline-mac-ai"
+        const val FORGET_TAG = "ledgerline-forget-pending"
         const val ID = 7301
     }
 }
@@ -52,4 +73,7 @@ object DataLockText {
         }
         else -> null
     }
+
+    fun forgetTitle(macName: String) = "Waiting to reach $macName to delete its copy"
+    const val FORGET_TEXT = "Mac AI is off: nothing more is sent. Your Mac still has the copy from before; Ledgerline asks it to delete it as soon as the phone reaches it."
 }

@@ -14,7 +14,10 @@ import app.ledgerline.core.goals.GoalContribution
 import app.ledgerline.core.goals.Planner
 import app.ledgerline.core.goals.Wish
 import app.ledgerline.core.goals.WishPlan
+import app.ledgerline.core.money.Bill
+import app.ledgerline.core.money.Income
 import app.ledgerline.core.money.MoneyInputs
+import app.ledgerline.core.money.Schedule
 import app.ledgerline.core.money.MoneyModel
 import app.ledgerline.core.money.TodayView
 import app.ledgerline.hub.AskEvent
@@ -62,7 +65,10 @@ data class PhonePrefs(val reducedMotion: Boolean = false, val speakAnswers: Bool
 
 /** Hub operations the repository needs beyond the controller's ask/sync (one method, so tests fake it). */
 fun interface MacAiSwitch {
-    /** Asks the Mac to delete its copy and returns its receipt (null when it couldn't be reached; it wipes on next connect). */
+    /**
+     * Asks the Mac to delete its copy and returns its receipt. Null when it couldn't be reached: the
+     * hub client keeps the forget pending and sends it first on the next connection to that Mac.
+     */
     suspend fun turnOff(): ForgetReceipt?
 }
 
@@ -87,7 +93,8 @@ class AppLedgerRepository(
     private val macAi: MacAiSwitch,
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
-) : LedgerRepository {
+    private val newId: (prefix: String, name: String) -> String = { prefix, name -> "${prefix}_${MoneyFactsAdapters.slug(name)}_${java.util.UUID.randomUUID().toString().take(8)}" },
+) : LedgerRepository, MoneyFacts {
 
     /** Everything a read needs, captured on the writer thread in one go. */
     data class Snapshot(
@@ -258,12 +265,136 @@ class AppLedgerRepository(
     override fun setHubState(status: HubStatus) { if (status.state == UiHubState.OFF) turnOffMacAi() }
 
     override fun turnOffMacAi() {
+        // Off first: from here nothing syncs to the Mac, even if the forget below can't be delivered yet
+        // (it stays pending in the hub client and goes first on the next connection; review finding 6).
+        env.setMacAiOff(true)
+        bump()
         scope.launch {
             lastReceipt = try { macAi.turnOff() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-            env.setMacAiOff(true)
             bump()
         }
     }
+
+    // ---- money facts the owner enters ------------------------------------------------------------
+    // Validated here (bad input throws IllegalArgumentException before anything is queued), written
+    // through the single writer to the LedgerBook, and shown with the next snapshot.
+
+    override fun addAccount(name: String, kind: String, openingPaise: Long, last4: String?) {
+        val a = MoneyFactsAdapters.account(newId("acc", name), name, MoneyFactsAdapters.kind(kind), openingPaise, last4, openingAt = now(), aliases = emptyList())
+        write("addAccount") { it.upsertAccount(a) }
+    }
+
+    override fun updateAccount(id: String, name: String, kind: String, openingPaise: Long, last4: String?) {
+        val k = MoneyFactsAdapters.kind(kind)
+        MoneyFactsAdapters.account(id, name, k, openingPaise, last4, 0, emptyList()) // validate now
+        write("updateAccount") { b ->
+            val old = b.store.accounts().firstOrNull { it.id == id } ?: throw NoSuchElementException("no account $id")
+            // openingAt stays: the opening balance still means "money there before this instant".
+            b.upsertAccount(MoneyFactsAdapters.account(id, name, k, openingPaise, last4, old.openingAt, old.aliases).copy(archived = old.archived))
+        }
+    }
+
+    /** Archives: past payments keep naming it; it leaves balances and pickers. */
+    override fun deleteAccount(id: String) = write("deleteAccount") { b ->
+        val old = b.store.accounts().firstOrNull { it.id == id } ?: return@write
+        b.upsertAccount(old.copy(archived = true))
+    }
+
+    /** Replaces every income before it with this one (the app keeps one main income). */
+    override fun setIncome(amountPaise: Long, schedule: String, nextDateIso: String) {
+        require(amountPaise > 0) { "income must be more than zero" }
+        val next = MoneyFactsAdapters.date(nextDateIso)
+        val biweekly = schedule.trim().equals("biweekly", ignoreCase = true)
+        val sched = if (biweekly) null else MoneyFactsAdapters.schedule(schedule, next)
+        write("setIncome") { b ->
+            b.store.inTransaction {
+                val old = b.store.incomes()
+                val main = old.firstOrNull()
+                old.forEach { b.store.deleteIncome(it.id) }
+                fun income(id: String, s: Schedule) = Income(id, main?.name ?: "Income", amountPaise, s, main?.accountId, main?.payerName)
+                if (sched != null) b.store.upsertIncome(income(MAIN_INCOME, sched))
+                else MoneyFactsAdapters.biweeklyDates(next).forEachIndexed { i, d -> b.store.upsertIncome(income("${MAIN_INCOME}_$i", Schedule.Once(d))) }
+            }
+        }
+    }
+
+    override fun addBill(name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?) {
+        val bill = bill(newId("bill", name), name, amountPaise, schedule, nextDateIso, accountId)
+        write("addBill") { it.store.upsertBill(bill) }
+    }
+
+    override fun updateBill(id: String, name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?) {
+        val fresh = bill(id, name, amountPaise, schedule, nextDateIso, accountId)
+        write("updateBill") { b ->
+            val old = b.store.bills().firstOrNull { it.id == id } ?: throw NoSuchElementException("no bill $id")
+            b.store.upsertBill(old.copy(name = fresh.name, amountPaise = fresh.amountPaise, schedule = fresh.schedule, accountId = fresh.accountId))
+        }
+    }
+
+    override fun removeBill(id: String) = write("removeBill") { it.store.deleteBill(id) }
+
+    private fun bill(id: String, name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?): Bill {
+        require(name.isNotBlank()) { "a bill needs a name" }
+        require(amountPaise > 0) { "a bill must be more than zero" }
+        return Bill(id, name.trim(), amountPaise, MoneyFactsAdapters.schedule(schedule, MoneyFactsAdapters.date(nextDateIso)), accountId?.takeIf { it.isNotBlank() })
+    }
+
+    override fun addGoal(name: String, targetPaise: Long, dateIso: String?, reason: String?) {
+        require(name.isNotBlank()) { "a goal needs a name" }
+        require(targetPaise > 0) { "a goal needs an amount" }
+        val date = dateIso?.takeIf { it.isNotBlank() }?.let(MoneyFactsAdapters::date)
+        val id = newId("goal", name)
+        val n = now()
+        write("addGoal") { b ->
+            val priority = (b.store.goals().filterNot { it.archived }.maxOfOrNull { it.priority } ?: 0) + 1
+            b.store.upsertGoal(Goal(id, name.trim(), targetPaise, 0, date, priority, reason?.trim()?.ifEmpty { null }, createdAt = n))
+        }
+    }
+
+    /** Keeps what is already saved, the priority and the emoji. */
+    override fun updateGoal(id: String, name: String, targetPaise: Long, dateIso: String?, reason: String?) {
+        require(name.isNotBlank()) { "a goal needs a name" }
+        require(targetPaise > 0) { "a goal needs an amount" }
+        val date = dateIso?.takeIf { it.isNotBlank() }?.let(MoneyFactsAdapters::date)
+        write("updateGoal") { b ->
+            val g = b.store.goals().firstOrNull { it.id == id } ?: throw NoSuchElementException("no goal $id")
+            b.store.upsertGoal(g.copy(name = name.trim(), targetPaise = targetPaise, targetDate = date, reason = reason?.trim()?.ifEmpty { null }))
+        }
+    }
+
+    override fun addWish(name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?) {
+        val w = Wish(newId("wish", name), wishName(name), wishPrice(pricePaise), link?.trim()?.ifEmpty { null }, wantLevel, goalId?.takeIf { it.isNotBlank() }, now())
+        write("addWish") { it.store.upsertWish(w) }
+    }
+
+    override fun updateWish(id: String, name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?) {
+        require(wantLevel in 1..5) { "wantLevel must be 1..5" }
+        val n = wishName(name); val p = wishPrice(pricePaise)
+        write("updateWish") { b ->
+            val w = b.store.wishes().firstOrNull { it.id == id } ?: throw NoSuchElementException("no wish $id")
+            b.store.upsertWish(w.copy(name = n, pricePaise = p, wantLevel = wantLevel, goalId = goalId?.takeIf { it.isNotBlank() }, link = link?.trim()?.ifEmpty { null }))
+        }
+    }
+
+    override fun markWishBought(id: String) {
+        val marker = MoneyFactsAdapters.boughtMarker(now())
+        write("markWishBought") { b ->
+            val w = b.store.wishes().firstOrNull { it.id == id } ?: return@write
+            if (w.boughtTxnId == null) b.store.upsertWish(w.copy(boughtTxnId = marker))
+        }
+    }
+
+    private fun wishName(name: String) = name.trim().also { require(it.isNotEmpty()) { "a wish needs a name" } }
+    private fun wishPrice(p: Long) = p.also { require(it > 0) { "a wish needs a price" } }
+
+    /** Undoes [separate]: the evidence may match its payment again. */
+    override fun unseparate(evidenceId: String) = write("unseparate") { it.unseparate(evidenceId) }
+
+    /**
+     * Not supported yet: LedgerBook can't retract evidence (it is the source of truth, and the SQL
+     * store has no delete). Logged, never thrown, so an Undo tap can't crash the app; asked of core.
+     */
+    override fun removeQuickAdd(txnId: String) { log("removeQuickAdd: not supported until LedgerBook can retract manual evidence") }
 
     // ---- ask -------------------------------------------------------------------------------------
 
@@ -305,6 +436,9 @@ class AppLedgerRepository(
     }
 
     companion object {
+        /** Id of the one main income ([setIncome]); a biweekly one is MAIN_INCOME_0..25. */
+        const val MAIN_INCOME = "inc_main"
+
         /** The capture status screen's model from the switch, the health stats and the permissions. Pure. */
         fun captureStatus(state: app.ledgerline.core.CaptureState, health: HealthState, perms: List<PermissionStatus>, snap: Snapshot, model: MoneyModel, now: Long): CaptureStatus {
             val report = health.report(now)

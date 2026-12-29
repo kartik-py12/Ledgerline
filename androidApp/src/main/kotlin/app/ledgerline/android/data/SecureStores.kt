@@ -113,12 +113,30 @@ class PrefsHubCredentialStore(private val p: SecurePrefs) : HubCredentialStore {
     override fun load(): Credentials? = p.get(K_CREDS, Credentials.serializer())
     override fun save(credentials: Credentials) = p.put(K_CREDS, Credentials.serializer(), credentials)
     override fun clear() = p.put(K_CREDS, Credentials.serializer(), null)
-    override fun pendingRevoke(): PendingRevoke? = p.get(K_REVOKE, PendingRevoke.serializer())
-    override fun savePendingRevoke(p: PendingRevoke?) = this.p.put(K_REVOKE, PendingRevoke.serializer(), p)
+    private val revokesSer = ListSerializer(PendingRevoke.serializer())
+
+    /** The list, plus the single revoke older builds kept under [K_REVOKE_V1] (moved into the list on the next save). */
+    @Synchronized
+    override fun pendingRevokes(): List<PendingRevoke> {
+        val list = p.get(K_REVOKES, revokesSer) ?: emptyList()
+        val old = p.get(K_REVOKE_V1, PendingRevoke.serializer()) ?: return list
+        return if (list.any { it.bridgeId == old.bridgeId && it.deviceId == old.deviceId }) list else list + old
+    }
+
+    @Synchronized
+    override fun savePendingRevokes(list: List<PendingRevoke>) {
+        p.put(K_REVOKES, revokesSer, list)
+        p.put(K_REVOKE_V1, PendingRevoke.serializer(), null)
+    }
+
+    override fun pendingForget(): String? = p.getBytes(K_FORGET)?.toString(Charsets.UTF_8)
+    override fun savePendingForget(bridgeId: String?) = p.putBytes(K_FORGET, bridgeId?.toByteArray(Charsets.UTF_8))
 
     private companion object {
         const val K_CREDS = "hub.credentials"
-        const val K_REVOKE = "hub.pendingRevoke"
+        const val K_REVOKE_V1 = "hub.pendingRevoke"
+        const val K_REVOKES = "hub.pendingRevokes"
+        const val K_FORGET = "hub.pendingForget"
     }
 }
 
