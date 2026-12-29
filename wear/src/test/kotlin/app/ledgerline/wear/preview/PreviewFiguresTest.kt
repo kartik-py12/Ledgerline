@@ -44,7 +44,7 @@ class PreviewFiguresTest {
 
     @Test
     fun usageLimitResumesWhenThePhonesAskSheetSays() {
-        // ui/.../PreviewCatalog.hub(): resumeAt = tomorrow 4:30 PM.
-        assertEquals(SampleData.days.at(SampleData.TODAY.plusDays(1), 16, 30), d.hubResumeAt)
+        // The phone's previews (PreviewCatalog.RESUME_AT) read the same SampleData constant.
+        assertEquals(SampleData.AI_RESUMES_AT, d.hubResumeAt)
     }
 }
