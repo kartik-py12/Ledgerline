@@ -34,8 +34,9 @@ data class CaptureState(
 
     fun resumed(): CaptureState = copy(pausedUntil = null)
 
+    /** Removing matches regardless of case, so a name that came back through a lowercasing UI still unquiets. */
     fun withQuiet(packageName: String, quiet: Boolean): CaptureState =
-        copy(quietPackages = if (quiet) quietPackages + packageName else quietPackages - packageName)
+        copy(quietPackages = if (quiet) quietPackages + packageName else quietPackages.filterNot { it.equals(packageName, ignoreCase = true) }.toSet())
 
     /** Captures counted today (IST); 0 once the day has turned. */
     fun countToday(now: Long): Int = if (todayKey == dayKey(now)) todayCount else 0

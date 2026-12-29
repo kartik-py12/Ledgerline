@@ -29,7 +29,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
@@ -51,6 +55,8 @@ interface CaptureControl {
     fun resume()
     fun setQuiet(app: String, quiet: Boolean) {}
     fun onChange(listener: () -> Unit)
+    /** Asks the Quick Settings tile to redraw (a pause ran out with nobody touching the switch). */
+    fun refreshTile() {}
 }
 
 /** Everything the phone's state-holders read from the controller, in one immutable value. */
@@ -97,6 +103,9 @@ class AppController(
     private val onHeldAnswer: (HeldAsks.Held, AskEvent) -> Unit = { _, _ -> },
     /** New captured payments for the phone notification that bridges to the watch. */
     private val onPayments: (PaymentAlerts.Batch) -> Unit = {},
+    /** Wait this long past a pause's end before republishing (clock skew between timers). */
+    private val pauseSlackMs: Long = 1_000,
+    private val days: app.ledgerline.core.time.Days = app.ledgerline.core.time.Days(),
 ) : AppModel, WatchActions {
     private val alerts = PaymentAlerts()
     /** Questions kept while the Mac is away (hub-architecture.md section 10, "Ask when my Mac is back"). */
@@ -118,8 +127,45 @@ class AppController(
                 if (s.state.canAsk && s.live) drainHeld()
             }
         }
-        capture.onChange { scope.launch { _snapshot.value = _snapshot.value.copy(capture = capture.state(now())); publishWatch(only = setOf(WatchPaths.TODAY)) } }
+        capture.onChange { scope.launch { onCaptureChanged() } }
         scope.launch { refresh() }
+        armPauseEnd()
+        // A new day: yesterday's numbers on the tile and complication until something changed (review item 22).
+        scope.launch {
+            while (isActive) {
+                delay(msUntilNextDay(now()))
+                refresh()
+            }
+        }
+    }
+
+    private suspend fun onCaptureChanged() {
+        _snapshot.value = _snapshot.value.copy(capture = capture.state(now()))
+        publishWatch(only = setOf(WatchPaths.TODAY))
+        armPauseEnd()
+    }
+
+    @Volatile private var pauseEndJob: Job? = null
+
+    /**
+     * When a pause runs out nothing changes in the store, so nothing told the tile or the watch:
+     * both kept showing "Paused until ..." (review item 22). Re-arms on every switch change.
+     */
+    private fun armPauseEnd() {
+        pauseEndJob?.cancel()
+        val t = now()
+        val end = CaptureMapping.pauseEndsAt(capture.state(t), t) ?: return
+        pauseEndJob = scope.launch {
+            delay(end - t + pauseSlackMs)
+            capture.refreshTile()
+            onCaptureChanged()
+        }
+    }
+
+    /** Milliseconds until the next day starts in the ledger's zone, plus a few seconds. */
+    fun msUntilNextDay(at: Long): Long {
+        val next = days.startOf(LocalDate.fromEpochDays(days.dateOf(at).toEpochDays() + 1))
+        return (next - at).coerceAtLeast(0) + 5_000
     }
 
     /** Re-reads the ledger (on the writer thread), updates the UI, the watch, and maybe the Mac. */
