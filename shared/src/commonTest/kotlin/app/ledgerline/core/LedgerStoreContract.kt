@@ -216,6 +216,27 @@ abstract class LedgerStoreContract {
     }
 
     @Test
+    fun bookSetupWritesSurviveReopening() {
+        val s = newStore()
+        val book = LedgerBook(s)
+        val a = book.addAccount(app.ledgerline.core.store.AccountDraft("SBI Savings", AccountKind.BANK, 30_000_00, "1234"), T0).getOrThrow()
+        book.setIncome(app.ledgerline.core.store.IncomeDraft(25_000_00, app.ledgerline.core.store.Cadence.MONTHLY, LocalDate(2026, 12, 31)), T0).getOrThrow()
+        book.addBill(app.ledgerline.core.store.BillDraft("Rent", 8_000_00, app.ledgerline.core.store.Cadence.MONTHLY, LocalDate(2026, 12, 5)), T0).getOrThrow()
+        val g = book.addGoal(app.ledgerline.core.store.GoalDraft("Laptop", 60_000_00), T0).getOrThrow()
+        book.addWish(app.ledgerline.core.store.WishDraft("Glasses", 30_000_00, 4, goalId = g.id), T0).getOrThrow()
+        book.ingest(ev("p", at = T0 + MIN, amount = 5_000_00, acct = "XX1234", app = "sbi"))
+        book.addToGoal(book.ledger.transactions().single().id, g.id, T0 + 2 * MIN).getOrThrow()
+        val reopened = LedgerBook(s)
+        assertEquals(listOf(a), s.accounts())
+        assertEquals(a.id, s.moneySettings().defaultAccountId)
+        assertEquals(1, s.incomes().size)
+        assertEquals(1, s.bills().size)
+        assertEquals(5_000_00, s.goals().single().savedPaise)
+        assertEquals(1, s.wishes().size)
+        assertEquals(book.today(T0 + HOUR), reopened.today(T0 + HOUR))
+    }
+
+    @Test
     fun bookCaptureGateAndMoneyViews() {
         val s = newStore()
         val book = LedgerBook(s)
