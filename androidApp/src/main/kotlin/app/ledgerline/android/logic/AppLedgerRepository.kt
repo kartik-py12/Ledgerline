@@ -206,10 +206,14 @@ class AppLedgerRepository(
 
     // ---- writes ----------------------------------------------------------------------------------
 
-    /** Runs a ledger write on the writer thread; the next snapshot shows it. */
+    /**
+     * Queues a ledger write on the writer thread now (so writes apply in the order the owner made
+     * them); the next snapshot shows it. Failures are logged by type only (no personal data).
+     */
     private fun write(what: String, block: (app.ledgerline.core.store.LedgerBook) -> Unit) {
+        val done = writer.enqueueWrite(block)
         scope.launch {
-            try { writer.write(block) } catch (e: CancellationException) { throw e } catch (e: Exception) { log("$what failed: ${e::class.simpleName}") }
+            try { done.await() } catch (e: CancellationException) { throw e } catch (e: Exception) { log("$what failed: ${e::class.simpleName}") }
         }
     }
 

@@ -60,7 +60,10 @@ fun interface HubDiscovery {
 data class HubSettings(
     /** "LAN + my relay" (off by default: Ledgerline is LAN only unless the owner opts in on both sides). */
     val relayAllowed: Boolean = false,
-    /** "Turn off Mac AI" was used; the client stays disconnected until it is turned back on. */
+    /**
+     * "Turn off Mac AI" was used; the client stays disconnected until it is turned back on, except to
+     * deliver a forget that is still owed ([HubCredentialStore.pendingForget]).
+     */
     val aiOff: Boolean = false,
     /** True on the remembered home network, false elsewhere, null when the phone can't tell. */
     val onHomeNetwork: Boolean? = null,

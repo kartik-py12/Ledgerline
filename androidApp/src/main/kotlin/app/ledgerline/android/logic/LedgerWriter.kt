@@ -125,6 +125,17 @@ class LedgerWriter(
         return d.await()
     }
 
+    /**
+     * Queues a write now, on the caller's thread, and returns its result to await. Writes queued this
+     * way run in the order they were called; launching a coroutine that then calls [write] does not
+     * guarantee that (two quick taps could apply in either order).
+     */
+    fun <T> enqueueWrite(block: (LedgerBook) -> T): kotlinx.coroutines.Deferred<T> {
+        val d = CompletableDeferred<T>()
+        if (!inbox.trySend(Run(block, d, writes = true)).isSuccess) d.completeExceptionally(LedgerUnavailableException(null))
+        return d
+    }
+
     fun close() { inbox.close() }
 
     /** Tries to open the book again if it failed (e.g. the Keystore was locked); a no-op once open. */

@@ -70,3 +70,21 @@ class LedgerWriterRecoveryTest {
         }
     }
 }
+
+/** Repository writes apply in the order they were made, even when many are made at once. */
+class LedgerWriterOrderTest {
+    @Test fun queuedWritesKeepTheCallersOrder() = runBlocking {
+        val exec = Executors.newSingleThreadExecutor()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val store = InMemoryLedgerStore()
+        val writer = LedgerWriter({ LedgerBook(store) }, scope, exec.asCoroutineDispatcher())
+        try {
+            val seen = java.util.Collections.synchronizedList(ArrayList<Int>())
+            val all = (1..200).map { i -> writer.enqueueWrite { seen += i } }
+            all.forEach { it.await() }
+            assertEquals((1..200).toList(), seen.toList())
+        } finally {
+            scope.cancel(); exec.shutdownNow()
+        }
+    }
+}
