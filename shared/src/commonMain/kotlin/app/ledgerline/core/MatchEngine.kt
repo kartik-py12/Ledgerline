@@ -19,6 +19,15 @@ data class MatchConfig(
      * a group of sightings is split at its largest time gap, but only at a gap longer than this.
      */
     val momentSplitGapMs: Long = 60 * SECOND,
+    /**
+     * How far apart two sightings by the same screen or notification observer may be and still be
+     * read as one payment seen again (a re-read screen, a re-posted notification) rather than two.
+     */
+    val resightWindowMs: Long = 30 * MINUTE,
+    /** Score for a same-observer re-sighting with identical content: in the review band, so it counts once and asks. */
+    val resightReviewScore: Double = 0.65,
+    /** Score for a same-observer sighting that only moves the status on (pending, then success or failure). */
+    val resightProgressScore: Double = 0.9,
 ) {
     fun windowFor(source: Source): Long = when (source) {
         Source.ACCESSIBILITY, Source.NOTIFICATION -> realtimeWindowMs
@@ -28,7 +37,7 @@ data class MatchConfig(
     }
 
     val maxWindowMs: Long
-        get() = maxOf(realtimeWindowMs, gmailWindowMs, manualWindowMs, statementWindowMs, reversalWindowMs)
+        get() = maxOf(realtimeWindowMs, gmailWindowMs, manualWindowMs, statementWindowMs, reversalWindowMs, resightWindowMs)
 
     companion object {
         const val SECOND: Long = 1000
@@ -92,10 +101,21 @@ internal class MatchEngine(val config: MatchConfig, val accounts: AccountResolve
         )
     }
 
-    fun inWindow(a: Evidence, b: Evidence): Boolean = abs(a.occurredAt - b.occurredAt) <= windowFor(a, b)
+    /** Whether two sightings are near enough to be compared at all (and so share a component). */
+    fun inWindow(a: Evidence, b: Evidence): Boolean {
+        val dt = abs(a.occurredAt - b.occurredAt)
+        if (dt <= windowFor(a, b)) return true
+        return canResight(a) && observer(a) == observer(b) && dt <= config.resightWindowMs
+    }
 
     private fun hardConflict(a: Evidence, b: Evidence): Boolean {
         if (observer(a) == observer(b)) return true
+        return contentConflict(a, b)
+    }
+
+    /** Facts that prove two sightings are different payments, whoever saw them. */
+    private fun contentConflict(a: Evidence, b: Evidence): Boolean {
+        if (a.source == Source.MANUAL && b.source == Source.MANUAL) return true
         if (!statusCompatible(a.status, b.status)) return true
         val ua = Names.normaliseUtr(a.utr)
         val ub = Names.normaliseUtr(b.utr)
@@ -106,6 +126,37 @@ internal class MatchEngine(val config: MatchConfig, val accounts: AccountResolve
     }
 
     fun observer(e: Evidence): String = e.source.name + "|" + (e.app?.lowercase() ?: "")
+
+    /**
+     * Screens and notifications can show one payment more than once (a re-read result screen, a
+     * re-posted or updated notification). Emails and statement lines are one per payment, and every
+     * manual entry is the owner saying "another payment".
+     */
+    fun canResight(e: Evidence): Boolean = e.source == Source.ACCESSIBILITY || e.source == Source.NOTIFICATION
+
+    /**
+     * Score for reading [b] as [a] seen again by the same observer, or null when the two must be
+     * different payments: a different UTR, account, payee or amount, an incompatible status, or
+     * too far apart. A status that only moves on (pending, then success) is the same payment with
+     * confidence; identical content is real ambiguity, so it lands in the review band.
+     */
+    fun resightScore(a: Evidence, b: Evidence): Double? {
+        if (!canResight(a) || observer(a) != observer(b)) return null
+        if (contentConflict(a, b)) return null
+        if (a.amountPaise != b.amountPaise || a.direction != b.direction) return null
+        if (abs(a.occurredAt - b.occurredAt) > config.resightWindowMs) return null
+        val va = Names.normaliseVpa(a.vpa)
+        val vb = Names.normaliseVpa(b.vpa)
+        if (va != null && vb != null && va != vb) return null
+        val na = Names.normalise(a.counterpartyRaw)
+        val nb = Names.normalise(b.counterpartyRaw)
+        if (na.isNotEmpty() && nb.isNotEmpty() && Names.similarity(na, nb) < 0.8) return null
+        // A VPA on one side and a name on the other must not disagree either.
+        if (va != null && vb == null && nb.isNotEmpty() && Names.similarity(Names.vpaName(va), nb) < 0.2 && na.isEmpty()) return null
+        if (vb != null && va == null && na.isNotEmpty() && Names.similarity(na, Names.vpaName(vb)) < 0.2 && nb.isEmpty()) return null
+        val progress = (a.status == TxnStatus.PENDING) != (b.status == TxnStatus.PENDING)
+        return if (progress) config.resightProgressScore else config.resightReviewScore
+    }
 
     private fun statusCompatible(a: TxnStatus, b: TxnStatus): Boolean {
         if (a == TxnStatus.PENDING || b == TxnStatus.PENDING) return true
@@ -209,14 +260,63 @@ internal class MatchEngine(val config: MatchConfig, val accounts: AccountResolve
             .values.map { Cluster(it.sortedWith(CANONICAL).toMutableList()) }
             .sortedWith(compareBy<Cluster>({ it.minTime }, { it.members.first().id }))
         val loose = rest.filter { Names.normaliseUtr(it.utr) == null }
-        var moments = formMoments(loose)
-        if (seeds.isEmpty()) {
-            out.addAll(moments)
-        } else {
-            moments = splitMoments(moments, seeds.size)
-            out.addAll(matchToSeeds(seeds, moments))
-        }
+        val moments = formMoments(loose)
+        val joined = if (seeds.isEmpty()) moments else matchToSeeds(seeds, splitMoments(moments, seeds.size))
+        out.addAll(foldResightings(joined))
         return out.sortedWith(compareBy<Cluster>({ it.members.minWith(CANONICAL).occurredAt }, { it.members.minWith(CANONICAL).id }))
+    }
+
+    /**
+     * A cluster seen by one screen or notification observer only, that repeats a sighting by that
+     * same observer in another cluster, is the same payment seen again: fold it in. A cluster that
+     * two observers both saw twice stays apart (two payments). Processing is in canonical order, so
+     * the result depends only on the set of clusters.
+     */
+    private fun foldResightings(input: List<Cluster>): List<Cluster> {
+        val list = input.sortedWith(compareBy<Cluster>({ it.minTime }, { it.members.minWith(CANONICAL).id })).toMutableList()
+        var changed = true
+        while (changed) {
+            changed = false
+            for (c in list) {
+                if (c.separated) continue
+                val obs = c.members.mapTo(HashSet()) { observer(it) }
+                if (obs.size != 1 || !canResight(c.members.first())) continue
+                var best: Cluster? = null
+                var bestScore = -1.0
+                var bestGap = Long.MAX_VALUE
+                for (p in list) {
+                    if (p === c || p.separated) continue
+                    val s = foldScore(c, p) ?: continue
+                    val gap = abs(p.minTime - c.minTime)
+                    if (s > bestScore || (s == bestScore && gap < bestGap)) { best = p; bestScore = s; bestGap = gap }
+                }
+                if (best != null) {
+                    // Both sightings of the pair carry the score: the question is "one payment or two?".
+                    val obsKey = obs.single()
+                    for (y in best.members) if (observer(y) == obsKey) best.scores[y.id] = minOf(best.scores[y.id] ?: 1.0, bestScore)
+                    for (e in c.members) { best.members.add(e); best.scores[e.id] = minOf(c.scores[e.id] ?: 1.0, bestScore) }
+                    best.members.sortWith(CANONICAL)
+                    list.remove(c)
+                    changed = true
+                    break
+                }
+            }
+        }
+        return list
+    }
+
+    /** Score for folding single-observer [c] into [p], or null. [p] must hold a sighting by the same observer. */
+    private fun foldScore(c: Cluster, p: Cluster): Double? {
+        var best: Double? = null
+        for (x in c.members) for (y in p.members) {
+            if (observer(x) == observer(y)) {
+                val s = resightScore(x, y) ?: return null
+                best = minOf(best ?: s, s)
+            } else if (contentConflict(x, y)) {
+                return null
+            }
+        }
+        return best
     }
 
     private fun formMoments(loose: List<Evidence>): MutableList<Cluster> {

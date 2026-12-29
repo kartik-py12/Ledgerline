@@ -114,8 +114,10 @@ class MatcherPropertyTest {
                 }
                 val utrs = members.mapNotNull { Names.normaliseUtr(it.utr) }.toSet()
                 assertTrue(utrs.size <= 1, "two UTRs in ${t.id} (seed $seed): $utrs")
-                // One observer never reports one payment twice; a reversal is a separate event and may share it.
-                val observers = members.filter { it.status != TxnStatus.REVERSED }.map { it.source.name + "|" + (it.app ?: "") }
+                // Emails, statements and manual entries report a payment once; a reversal is a separate event and may
+                // share it. Only screens and notifications may see one payment again (re-sightings).
+                val observers = members.filter { it.status != TxnStatus.REVERSED && it.source !in setOf(Source.ACCESSIBILITY, Source.NOTIFICATION) }
+                    .map { it.source.name + "|" + (it.app ?: "") }
                 assertEquals(observers.size, observers.toSet().size, "one observer twice in ${t.id} (seed $seed)")
                 if (t.status == TxnStatus.FAILED) assertTrue(members.all { it.status == TxnStatus.FAILED || it.status == TxnStatus.PENDING })
                 assertTrue(t.confidence in setOf(0.7, 0.9, 1.0))
