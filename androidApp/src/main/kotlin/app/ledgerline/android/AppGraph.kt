@@ -106,7 +106,8 @@ class AppGraph(
         untilLabel = { at -> DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH).withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(at)) },
     )
 
-    val notifier: PaymentNotifier? = PaymentNotifier(context, notificationIcon, openTxnIntent)
+    // Tag = the watch's opaque id for the payment (the tag bridges to the watch; ledger ids derive from a UTR).
+    val notifier: PaymentNotifier? = PaymentNotifier(context, notificationIcon, openTxnIntent, tagOf = mapper::opaqueTxnId)
     private val heldAnswers = HeldAnswerNotifier(context, notificationIcon, openTxnIntent)
 
     val controller = AppController(
@@ -115,7 +116,7 @@ class AppGraph(
         onPayments = { batch -> notifier?.post(batch) },
     ).also { controllerRef = it }
 
-    val watchHandler = WatchMessageHandler(writer, controller, now = System::currentTimeMillis)
+    val watchHandler = WatchMessageHandler(writer, controller, now = System::currentTimeMillis, idOf = mapper::opaqueTxnId)
 
     val env = AndroidPhoneEnv(
         context, settings, gmailConnected,

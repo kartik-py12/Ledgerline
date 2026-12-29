@@ -2,13 +2,11 @@ package app.ledgerline.android.logic
 
 import app.ledgerline.core.AccountKind
 import app.ledgerline.core.Direction
-import app.ledgerline.core.Names
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.TxnStatus
 import app.ledgerline.core.goals.Planner
 import app.ledgerline.core.store.LedgerBook
 import app.ledgerline.hub.WhatIfResult
-import app.ledgerline.hub.replica.Minimiser
 import app.ledgerline.hub.replica.PlanBill
 import app.ledgerline.hub.replica.ReplicaAccount
 import app.ledgerline.hub.replica.ReplicaGoal
@@ -32,7 +30,9 @@ import javax.crypto.spec.SecretKeySpec
  *   instead, stable across syncs so updates and deletes line up. [ReplicaResult.txnIdOf] maps them
  *   back when an insight card refers to a transaction.
  * - The payee shown is a display name built from the counterparty after identifiers were removed
- *   (a raw "chai.wala@okaxis" would otherwise turn into the words "Chai Wala Okaxis").
+ *   (a raw "chai.wala@okaxis" would otherwise turn into the words "Chai Wala Okaxis"), by
+ *   [Payees.scrub], the same scrub the watch and the payment notification use. A person (a friend
+ *   paid over UPI) never goes by name: only a stable pseudonym in personLabel ([Payees.forMac]).
  * - Nothing from Transaction.vpa, utr, accountId (beyond the account's nickname), evidenceIds or
  *   note is read.
  * - 18 months in detail; older months go as per-category monthly totals.
@@ -79,6 +79,7 @@ class ReplicaMapper(
             if (t.occurredAt < cutoff) { old += t; continue }
             val id = opaqueTxnId(t.id)
             back[id] = t.id
+            val payee = Payees.forMac(t, t.categoryId?.let { categories[it] }, ::opaqueTxnId)
             recent += ReplicaTransaction(
                 id = id,
                 ts = t.occurredAt,
@@ -91,7 +92,8 @@ class ReplicaMapper(
                 },
                 accountAlias = t.accountId?.let { accountNames[it] },
                 category = t.categoryId?.let { categories[it]?.name },
-                merchant = merchantName(t.counterparty),
+                merchant = payee.merchant,
+                personLabel = payee.personLabel,
                 method = if (t.vpa != null) "upi" else null,
                 confidence = t.confidence,
                 splitId = t.splitId,
@@ -179,11 +181,7 @@ class ReplicaMapper(
     }
 
     companion object {
-        /** Display name with identifiers removed first; null when nothing readable is left. */
-        fun merchantName(counterparty: String?): String? {
-            val scrubbed = counterparty?.let(Minimiser::redact)?.replace("[redacted]", " ")
-                ?.replace(Regex("\\b(a/c|a/c no\\.?|acct|account)\\b", RegexOption.IGNORE_CASE), " ") ?: return null
-            return Names.display(scrubbed)?.let { Minimiser.line(it, 40) }
-        }
+        /** Display name with identifiers removed first; null when nothing readable is left. Same as [Payees.scrub]. */
+        fun merchantName(counterparty: String?): String? = Payees.scrub(counterparty)
     }
 }

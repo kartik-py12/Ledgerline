@@ -22,7 +22,13 @@ import kotlinx.coroutines.launch
  * and Not mine, the last two opening the phone). Framework APIs only (android.app.Notification,
  * RemoteInput, Notification.WearableExtender), so :appCheck type-checks it locally.
  */
-class PaymentNotifier(private val context: Context, private val smallIcon: Int, private val openTxn: (txnId: String, action: String) -> Intent) {
+class PaymentNotifier(
+    private val context: Context,
+    private val smallIcon: Int,
+    private val openTxn: (txnId: String, action: String) -> Intent,
+    /** The notification tag for a ledger id: the watch's opaque id (the tag bridges; the ledger id stays in phone-only intents). */
+    private val tagOf: (String) -> String = { it },
+) {
     private val nm = context.getSystemService(NotificationManager::class.java)
 
     fun ensureChannel() {
@@ -39,7 +45,8 @@ class PaymentNotifier(private val context: Context, private val smallIcon: Int, 
         val manager = nm ?: return
         if (Build.VERSION.SDK_INT >= 33 && !manager.areNotificationsEnabled()) return
         ensureChannel()
-        for (a in batch.alerts) manager.notify(a.txnId, PaymentNotificationContract.NOTIFICATION_ID, build(a))
+        // No tag (the id key can't be read right now): skip rather than tag with a UTR-derived id.
+        for (a in batch.alerts) runCatching { tagOf(a.txnId) }.getOrNull()?.let { manager.notify(it, PaymentNotificationContract.NOTIFICATION_ID, build(a)) }
         batch.summary?.let { manager.notify(SUMMARY_TAG, PaymentNotificationContract.NOTIFICATION_ID, summary(it)) }
     }
 
@@ -109,7 +116,7 @@ class PaymentNotifier(private val context: Context, private val smallIcon: Int, 
     private fun activity(txnId: String, action: String): PendingIntent =
         PendingIntent.getActivity(context, (txnId + action).hashCode(), openTxn(txnId, action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-    fun cancel(txnId: String) { nm?.cancel(txnId, PaymentNotificationContract.NOTIFICATION_ID) }
+    fun cancel(txnId: String) { runCatching { tagOf(txnId) }.getOrNull()?.let { nm?.cancel(it, PaymentNotificationContract.NOTIFICATION_ID) } }
 
     companion object {
         const val ACTION_OPEN = "app.ledgerline.action.OPEN_TXN"

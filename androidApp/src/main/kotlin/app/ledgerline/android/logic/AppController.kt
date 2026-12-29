@@ -173,7 +173,7 @@ class AppController(
             val cards = hub.insights.value
             val mac = HubBridge.mac(hub.status.value, cards.maxOfOrNull { it.createdAt })
             val insights = HubBridge.watchInsights(cards, t)
-            writer.read { WatchPayloads.all(it, capture.state(t), mac, insights, t) }
+            writer.read { WatchPayloads.all(it, capture.state(t), mac, insights, t, idOf = mapper::opaqueTxnId) }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { log("watch payloads failed: ${e.message}"); return@withLock }
         for ((path, bytes) in payloads) {
             if (only != null && path !in only) continue
