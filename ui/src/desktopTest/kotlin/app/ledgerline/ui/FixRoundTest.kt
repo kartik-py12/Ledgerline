@@ -583,4 +583,18 @@ class FinalSeamsTest {
         p.removeQuiet("com.phonepe.app")
         assertTrue("com.phonepe.app" !in r.capture().state.quietApps)
     }
+
+    @Test fun aPaymentPutTowardAGoalCanBeTakenOffAgain() {
+        val r = FakeRepository()
+        val t = r.transactions().first { it.direction == app.ledgerline.core.Direction.DEBIT && it.goalId == null && it.countsInTotals }
+        val goal = r.goals().first()
+        val p = TxnDetailPresenter(r, scope, t.id).also { it.refresh() }
+        p.addToGoal(goal.id)
+        p.addToGoal(goal.id)
+        assertEquals(goal.savedPaise + t.amountPaise, r.goals().first { it.id == goal.id }.savedPaise, "twice adds once")
+        assertEquals(goal.name, (p.state.value as TxnDetailUiState.Content).onGoal)
+        p.removeFromGoal()
+        assertEquals(goal.savedPaise, r.goals().first { it.id == goal.id }.savedPaise)
+        assertEquals(null, r.transaction(t.id)!!.goalId)
+    }
 }

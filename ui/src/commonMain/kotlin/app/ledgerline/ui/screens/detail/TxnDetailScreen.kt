@@ -227,6 +227,10 @@ private fun BoxScope.DetailSheets(s: TxnDetailUiState.Content, actions: TxnDetai
                 }
                 Rule()
             }
+            if (s.onGoal != null) {
+                Spacer(Modifier.height(12.dp))
+                LButton("Take it off ${s.onGoal}", actions::removeFromGoal, Modifier.fillMaxWidth().padding(horizontal = Space.margin), kind = ButtonKind.Outline, compact = true)
+            }
         }
         DetailSheet.Split -> Sheet(close, title = "Split this") {
             var method by remember { mutableIntStateOf(0) }

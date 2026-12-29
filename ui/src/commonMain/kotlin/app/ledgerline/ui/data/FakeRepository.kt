@@ -231,6 +231,7 @@ class FakeRepository(
 
     /** Idempotent, and a move between goals (LedgerBook.addToGoal). */
     override fun addToGoal(txnId: String, goalId: String) { book.addToGoal(txnId, goalId, clock); bump() }
+    override fun removeFromGoal(txnId: String) { book.removeFromGoal(txnId, clock); bump() }
 
     override fun contribute(goalId: String, amountPaise: Long) {
         book.contribute(GoalContribution("contrib_manual_${++manualSeq}_$clock", goalId, amountPaise, clock, null, "Put aside"))

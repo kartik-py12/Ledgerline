@@ -38,6 +38,8 @@ sealed interface TxnDetailUiState {
         val pendingAsk: String? = null,
         val categories: List<CategoryOption>,
         val goals: List<GoalOption>,
+        /** The goal this payment is counted toward, if any (the sheet offers to take it off). */
+        val onGoal: String? = null,
         val groupName: String?,
         val groupMembers: List<String>,
         /** The group "Split this" shares with (the first group for now). */
@@ -56,6 +58,7 @@ interface TxnDetailActions {
     fun openSheet(sheet: DetailSheet) {}
     fun pickCategory(id: String) {}
     fun addToGoal(goalId: String) {}
+    fun removeFromGoal() {}
     fun separate(evidenceId: String) {}
     fun askSeparate(evidenceId: String) {}
     fun samePayment() {}
@@ -133,6 +136,7 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
             categories = repo.categories().filter { it.kind.name == (if (t.direction == Direction.DEBIT) "SPEND" else "INCOME") || it.kind.name == "TRANSFER" }
                 .map { CategoryOption(it.id, it.name, it.id == t.categoryId) },
             goals = repo.goals().map { GoalOption(it.id, it.name, it.percent, it.savedPaise, it.targetPaise) },
+            onGoal = t.goalId?.let { g -> repo.goals().firstOrNull { it.id == g }?.name },
             groupName = ctx.groups.firstOrNull()?.group?.name,
             groupMembers = ctx.groups.firstOrNull()?.group?.members?.map { if (it.isMe) "You" else it.name } ?: emptyList(),
             groupId = ctx.groups.firstOrNull()?.group?.id,
@@ -166,6 +170,13 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
         repo.addToGoal(currentId, goalId)
         sheet = DetailSheet.None
         toast = "Added to ${repo.goals().firstOrNull { it.id == goalId }?.name ?: "goal"}"
+        refresh()
+    }
+    override fun removeFromGoal() {
+        val name = repo.transaction(currentId)?.goalId?.let { g -> repo.goals().firstOrNull { it.id == g }?.name }
+        repo.removeFromGoal(currentId)
+        sheet = DetailSheet.None
+        toast = "Taken off ${name ?: "the goal"}"
         refresh()
     }
     override fun separate(evidenceId: String) {

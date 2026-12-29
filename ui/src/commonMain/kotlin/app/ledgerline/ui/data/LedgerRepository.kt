@@ -123,6 +123,8 @@ interface LedgerRepository {
     fun separate(evidenceId: String)
     fun edit(txnId: String, changes: Map<String, String?>)
     fun addToGoal(txnId: String, goalId: String)
+    /** Takes the payment off whatever goal it was put toward (LedgerBook.removeFromGoal). Idempotent. */
+    fun removeFromGoal(txnId: String) {}
     fun contribute(goalId: String, amountPaise: Long)
     fun pauseCapture(durationMillis: Long)
     fun resumeCapture()

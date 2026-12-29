@@ -244,6 +244,10 @@ class AppLedgerRepository(
         (b.addToGoal(txnId, goalId, now()) as? SaveResult.Invalid)?.let { log("addToGoal refused: ${it.problems.joinToString { p -> p.field }}") }
     }
 
+    override fun removeFromGoal(txnId: String) = write("removeFromGoal") { b ->
+        (b.removeFromGoal(txnId, now()) as? SaveResult.Invalid)?.let { log("removeFromGoal refused: ${it.problems.joinToString { p -> p.field }}") }
+    }
+
     override fun contribute(goalId: String, amountPaise: Long) = write("contribute") { b ->
         val n = now()
         b.contribute(GoalContribution("contrib_manual_${n}_${++manualSeq}", goalId, amountPaise, n, null, "Put aside"))
