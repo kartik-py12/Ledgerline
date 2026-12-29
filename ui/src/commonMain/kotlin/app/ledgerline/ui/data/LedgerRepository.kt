@@ -170,8 +170,12 @@ interface LedgerRepository {
     /** Undoes [separate]: the evidence may match its payment again. No-op until the app wires it. */
     fun unseparate(evidenceId: String) {}
 
-    /** Undo for a quick add: removes the manual payment [txnId] the owner just added. */
-    fun removeQuickAdd(txnId: String): Unit = throw NotImplementedError("app")
+    /**
+     * Undo for a quick add: removes the manual payment [txnId] the owner just added. Not part of the
+     * money-facts list above; the Ask sheet offers Undo only where [quickAddUndoable] says the app wired it.
+     */
+    val quickAddUndoable: Boolean get() = false
+    fun removeQuickAdd(txnId: String) {}
 
     /** Asks the assistant; [onStage] reports progress while the Mac works. */
     suspend fun ask(question: String, onStage: (AskStage) -> Unit): AskOutcome

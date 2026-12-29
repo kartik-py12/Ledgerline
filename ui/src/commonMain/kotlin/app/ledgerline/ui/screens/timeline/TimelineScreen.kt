@@ -82,6 +82,7 @@ private fun TimelineContent(s: TimelineUiState.Content, actions: TimelineActions
                 BasicTextField(s.query, { actions.search(it) }, textStyle = t.body, cursorBrush = SolidColor(c.ink), singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         }
+        if (s.query.isNotBlank() && s.matchCount != null) Text("${s.matchCount} ${if (s.matchCount == 1) "payment" else "payments"} match", style = t.label, modifier = Modifier.padding(horizontal = Space.margin, vertical = 2.dp))
     }
     SegmentedFilter(
         TimelineFilter.entries.map { it.label to if (it == TimelineFilter.NeedsReview) s.reviewCount else null },
@@ -142,7 +143,7 @@ private fun TimelineContent(s: TimelineUiState.Content, actions: TimelineActions
                 }
             }
         }
-        item { Spacer(Modifier.height(96.dp)) }
+        item { Spacer(Modifier.height(32.dp)) }
     }
 }
 
@@ -173,7 +174,7 @@ private fun ReviewBlock(r: ReviewCard, actions: TimelineActions) {
                 LButton("Two payments", { r.lines.lastOrNull()?.let { actions.twoPayments(it.evidenceId) } }, Modifier.weight(1f), kind = ButtonKind.Outline, compact = true)
             }
             Spacer(Modifier.height(4.dp))
-            TextAction("Decide later", actions::decideLater, color = c.ink2)
+            TextAction("Decide later", actions::decideLater, color = c.ink2, flushEnd = false, flushStart = true)
         }
         Rule()
     }

@@ -1,5 +1,11 @@
 package app.ledgerline.ui.screens.accounts
 
+import androidx.compose.foundation.clickable
+import app.ledgerline.ui.screens.forms.FormActions
+import app.ledgerline.ui.screens.forms.FormHost
+import app.ledgerline.ui.screens.forms.FormSheet
+import app.ledgerline.ui.screens.forms.FormState
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -53,33 +59,49 @@ data class AccountRow(
 
 sealed interface AccountsUiState {
     data object Loading : AccountsUiState
-    data object Empty : AccountsUiState
+    data class Empty(val form: FormState? = null, val toast: String? = null) : AccountsUiState
     data class Content(
         val spendablePaise: Long,
         val rows: List<AccountRow>,
         val cashTracked: Boolean,
         val mismatch: String?,
         val footer: String,
+        val form: FormState? = null,
+        val toast: String? = null,
     ) : AccountsUiState
 }
 
-interface AccountsActions {
+interface AccountsActions : FormActions {
     fun back() {}
+    fun addAccount() {}
+    fun editAccount(id: String) {}
     fun addCash() {}
     fun fixBalance() {}
 }
 
 class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private val mismatch: String? = null) :
     Presenter<AccountsUiState>(repo, scope, AccountsUiState.Loading), AccountsActions {
-    override fun errorState(e: Throwable) = AccountsUiState.Empty
+    private var toast: String? = null
+    val forms = FormHost(repo, ::refresh) { toast = it }
+    override fun errorState(e: Throwable) = AccountsUiState.Empty(forms.state)
+
+    override fun addAccount() = forms.openAccount()
+    override fun editAccount(id: String) = forms.openAccount(id)
+    override fun addCash() = forms.openAccount(kind = "cash", name = "Cash")
+    override fun fixBalance() = forms.openBalance()
+    override fun editForm(f: FormState) = forms.editForm(f)
+    override fun saveForm() = forms.saveForm()
+    override fun deleteForm() = forms.deleteForm()
+    override fun closeForm() = forms.closeForm()
+    fun clearToast() { toast = null; refresh() }
 
     override fun build(): AccountsUiState {
         val accounts = repo.accounts().filterNot { it.archived }
-        if (accounts.isEmpty()) return AccountsUiState.Empty
+        if (accounts.isEmpty()) return AccountsUiState.Empty(forms.state, toast)
         val balances = repo.balances()
         val now = repo.now()
         val txns = repo.transactions()
-        val rows = accounts.filter { it.kind != AccountKind.CASH }.map { a ->
+        val rows = accounts.map { a ->
             val ev = txns.filter { it.accountId == a.id }.flatMap { repo.evidenceOf(it.id) }
             val cov = HashMap<Char, Boolean>()
             for (e in ev) {
@@ -94,11 +116,16 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
                 if ('B' in cov) "statement" else null,
             )
             AccountRow(
-                a.id, a.name.split(' ').let { w -> if (w.size > 1) (w[0].take(1) + w[1].take(1)) else a.name.take(2) }.uppercase(),
+                a.id, if (a.kind == AccountKind.CASH) "₹" else a.name.split(' ').let { w -> if (w.size > 1) (w[0].take(1) + w[1].take(1)) else a.name.take(2) }.uppercase(),
                 a.name,
                 listOfNotNull(a.last4?.let { "XX$it" }, words.joinToString(", ").ifEmpty { null }).joinToString(" · "),
                 balances[a.id], a.spendable, cov,
-                if (!a.spendable) "Card dues · not counted as spendable" else if ('B' !in cov) "No statement link" else null,
+                when {
+                    !a.spendable -> "Card dues · not counted as spendable"
+                    a.kind == AccountKind.CASH -> "Cash · add spends by voice or quick add"
+                    'B' !in cov -> "No statement link"
+                    else -> null
+                },
             )
         }
         val lastStatement = txns.flatMap { repo.evidenceOf(it.id) }.filter { it.source == Source.ACCOUNT_AGGREGATOR && it.seenAt <= now }.maxByOrNull { it.seenAt }
@@ -110,6 +137,8 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
             cashTracked = accounts.any { it.kind == AccountKind.CASH },
             mismatch = mismatch,
             footer = footer,
+            form = forms.state,
+            toast = toast,
         )
     }
 }
@@ -118,11 +147,12 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
 fun AccountsScreen(state: AccountsUiState, actions: AccountsActions) {
     val c = Ledger.colors
     val t = Ledger.type
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
-        Header("Accounts", onBack = actions::back)
+        Header("Accounts", onBack = actions::back) { if (state !is AccountsUiState.Loading) TextAction("+ Add", actions::addAccount) }
         when (state) {
             AccountsUiState.Loading -> { Spacer(Modifier.height(30.dp)); Rule(); repeat(4) { EmptyLine(height = 76.dp) } }
-            AccountsUiState.Empty -> EmptyState("No accounts yet", "Add the accounts you pay from. I only need a name and the last 4 digits to match payments.", action = "Add an account")
+            is AccountsUiState.Empty -> EmptyState("No accounts yet", "Add the accounts you pay from. I only need a name and the last 4 digits to match payments.", action = "Add an account", onAction = actions::addAccount, primary = true)
             is AccountsUiState.Content -> {
                 Spacer(Modifier.height(20.dp))
                 Text("SPENDABLE NOW", style = t.caps, modifier = Modifier.padding(horizontal = Space.margin))
@@ -138,8 +168,8 @@ fun AccountsScreen(state: AccountsUiState, actions: AccountsActions) {
                 }
                 Rule()
                 state.rows.forEach { r ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(horizontal = Space.margin, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Stamp(r.stamp)
+                    Row(Modifier.fillMaxWidth().clickable { actions.editAccount(r.id) }.heightIn(min = 76.dp).padding(horizontal = Space.margin, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Stamp(r.stamp, mono = r.stamp == "₹")
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(r.name, style = t.subtitle)
@@ -170,7 +200,7 @@ fun AccountsScreen(state: AccountsUiState, actions: AccountsActions) {
                     Spacer(Modifier.weight(1f))
                     listOf('S', 'N', 'E', 'B').forEach { Text(it.toString(), style = t.numS, modifier = Modifier.width(32.dp), textAlign = TextAlign.Center) }
                 }
-                state.rows.forEach { r ->
+                state.rows.filter { it.stamp != "₹" }.forEach { r ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(r.name, style = t.body, modifier = Modifier.weight(1f))
                         listOf('S', 'N', 'E', 'B').forEach { l ->
@@ -187,10 +217,12 @@ fun AccountsScreen(state: AccountsUiState, actions: AccountsActions) {
                 Spacer(Modifier.height(8.dp))
                 Text(state.footer, style = t.label, modifier = Modifier.padding(horizontal = Space.margin))
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.padding(horizontal = 14.dp)) { TextAction("Fix a balance", actions::fixBalance) }
+                Row(Modifier.padding(horizontal = Space.margin)) { TextAction("Fix a balance", actions::fixBalance, flushEnd = false, flushStart = true) }
                 Spacer(Modifier.height(40.dp))
             }
         }
+    }
+    FormSheet(when (state) { is AccountsUiState.Content -> state.form; is AccountsUiState.Empty -> state.form; else -> null }, actions)
     }
 }
 

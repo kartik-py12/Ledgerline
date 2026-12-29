@@ -28,7 +28,9 @@ sealed interface AskBlock {
 sealed interface AskMessage {
     data class Question(val text: String, val at: Long) : AskMessage
     data class Answer(val outcome: AskOutcome.Answer, val spokenOpen: Boolean = false) : AskMessage
-    data class Added(val outcome: AskOutcome.QuickAdded) : AskMessage
+    data class Added(val outcome: AskOutcome.QuickAdded, val undone: Boolean = false, val canUndo: Boolean = false) : AskMessage
+    /** A local write the owner made from an answer ("Started a goal…", "Added to your wishlist"). */
+    data class Note(val text: String) : AskMessage
     data class Held(val text: String, val until: Long?) : AskMessage
     data class Failed(val text: String) : AskMessage
 }
@@ -67,7 +69,15 @@ interface AskActions {
     fun setUpMac() {}
     fun copy(text: String) {}
     fun turnOnMac() {}
+    fun undoQuickAdd(index: Int) {}
+    /** "Start setting aside": a goal for the item with the answer's daily amount and date. */
+    fun startSettingAside(answer: AskOutcome.Answer) {}
+    fun addToWishlist(answer: AskOutcome.Answer) {}
+    /** Answers worked out on the phone while the Mac can't ("Today's room", "Goals"). */
+    fun localAnswer(kind: LocalAsk) {}
 }
+
+enum class LocalAsk(val label: String) { Room("Today's room"), Goals("Goals") }
 
 /**
  * The Ask flow: listening (levels and live transcript come from the platform recogniser), thinking
@@ -101,7 +111,7 @@ class AskPresenter(
         HubState.USAGE_LIMITED -> AskBlock.Resting(h.resumeAt, daily = false)
         HubState.BUDGET_PAUSED -> AskBlock.Resting(null, daily = true)
         HubState.AUTH_NEEDED -> AskBlock.Command("Your Mac needs a Claude sign-in. On the Mac run:", "wristline ledger account")
-        HubState.VERSION_MISMATCH -> AskBlock.Command("The Mac worker needs an update. On the Mac run:", "wristline apps update ledgerline")
+        HubState.VERSION_MISMATCH -> AskBlock.Command("Ledgerline on your Mac needs an update. On the Mac run:", "wristline apps update ledgerline")
         HubState.AGENT_ERROR -> AskBlock.Command("The assistant stopped on your Mac. The hub log has details:", "wristline logs ledgerline")
         HubState.REVOKED -> AskBlock.Revoked
         HubState.OFF -> AskBlock.Off(h.receipt)
@@ -153,7 +163,7 @@ class AskPresenter(
             phase = AskPhase.Idle
             messages = messages + when (outcome) {
                 is AskOutcome.Answer -> { speak(outcome.speech); speaking = true; AskMessage.Answer(outcome) }
-                is AskOutcome.QuickAdded -> AskMessage.Added(outcome)
+                is AskOutcome.QuickAdded -> AskMessage.Added(outcome, canUndo = repo.quickAddUndoable)
                 is AskOutcome.Held -> { queueOffered = outcome.state == HubState.AWAY_LAN_ONLY; AskMessage.Held(heldText(outcome.state), now + 6 * 3_600_000L) }
                 is AskOutcome.Failed -> AskMessage.Failed(outcome.message)
             }
@@ -207,4 +217,53 @@ class AskPresenter(
     }
 
     fun heldUntilLabel(m: AskMessage.Held) = m.until?.let { Fmt.time(it) }
+
+    override fun undoQuickAdd(index: Int) {
+        val m = messages.getOrNull(index) as? AskMessage.Added ?: return
+        if (m.undone || !m.canUndo) return
+        repo.removeQuickAdd(m.outcome.txnId)
+        messages = messages.mapIndexed { i, x -> if (i == index) m.copy(undone = true) else x }
+        refresh()
+    }
+
+    override fun startSettingAside(answer: AskOutcome.Answer) {
+        val w = answer.wish ?: return
+        val before = repo.goals().map { it.id }.toSet()
+        repo.addGoal(w.name, w.pricePaise, w.readyByIso, null)
+        val goal = repo.goals().firstOrNull { it.id !in before }
+        // Link the wish to its new goal so the wishlist counts what's put aside.
+        val wish = if (w.onList) repo.wishPlans().firstOrNull { it.wish.name.equals(w.name, true) }?.wish else null
+        if (wish != null && goal != null) repo.updateWish(wish.id, wish.name, wish.pricePaise, wish.wantLevel, goal.id, wish.link)
+        val daily = w.dailyPaise?.let { " ${Fmt.whole(it)} a day" } ?: ""
+        val by = w.readyByIso?.let { " to ${Fmt.shortDate(kotlinx.datetime.LocalDate.parse(it))}" } ?: ""
+        messages = messages + AskMessage.Note("Started a goal for the ${w.name.lowercase()}:$daily$by. It's on Goals.")
+        refresh()
+    }
+
+    override fun addToWishlist(answer: AskOutcome.Answer) {
+        val w = answer.wish ?: return
+        if (w.onList) return
+        repo.addWish(w.name, w.pricePaise, 3, null, null)
+        messages = messages + AskMessage.Note("Added the ${w.name.lowercase()} to your wishlist at ${Fmt.whole(w.pricePaise)}.")
+        refresh()
+    }
+
+    override fun localAnswer(kind: LocalAsk) {
+        val t = repo.today()
+        val now = repo.now()
+        val outcome = when (kind) {
+            LocalAsk.Room -> AskOutcome.Answer(kind.label,
+                "You can spend about ${Fmt.whole(t.leftTodayPaise.coerceAtLeast(0))} more today.",
+                "Safe to spend today is ${Fmt.money(t.safeToSpendTodayPaise)}; you've spent ${Fmt.money(t.spentTodayPaise)} so far.",
+                listOf(app.ledgerline.ui.data.InsightNumber("Left today", t.leftTodayPaise.coerceAtLeast(0))), fromMac = false, asOf = now)
+            LocalAsk.Goals -> {
+                val goals = repo.goals()
+                val lines = goals.joinToString(" ") { g -> "${g.name}: ${Fmt.whole(g.savedPaise)} of ${Fmt.whole(g.targetPaise)} (${Fmt.percent(g.savedPaise, g.targetPaise)}%)." }
+                AskOutcome.Answer(kind.label, lines.ifEmpty { "No goals yet." }, lines.ifEmpty { "No goals yet. Add one on Goals." },
+                    goals.take(1).map { app.ledgerline.ui.data.InsightNumber(it.name, it.savedPaise) }, fromMac = false, asOf = now)
+            }
+        }
+        messages = messages + AskMessage.Question(kind.label, now) + AskMessage.Answer(outcome)
+        refresh()
+    }
 }

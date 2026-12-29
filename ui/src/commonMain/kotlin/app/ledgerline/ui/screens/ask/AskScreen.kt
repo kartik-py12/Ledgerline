@@ -51,6 +51,11 @@ import app.ledgerline.ui.components.ButtonKind
 import app.ledgerline.ui.components.Chip
 import app.ledgerline.ui.components.LButton
 import app.ledgerline.ui.components.MicMark
+import app.ledgerline.ui.components.HighlightNumber
+import app.ledgerline.ui.components.MarginNote
+import app.ledgerline.ui.components.NoteKind
+import app.ledgerline.ui.components.Tag
+import androidx.compose.runtime.getValue
 import app.ledgerline.ui.components.Rule
 import app.ledgerline.ui.components.StatusChip
 import app.ledgerline.ui.components.TextAction
@@ -58,13 +63,19 @@ import app.ledgerline.ui.data.HubState
 import app.ledgerline.ui.theme.Ledger
 import app.ledgerline.ui.theme.Space
 
-/** The Ask sheet (design.md 3.10): 92% height over whatever screen opened it. */
+/**
+ * The Ask sheet (design.md 3.10). It opens at about 60% height (idle, listening, a blocked state) so the
+ * screen behind stays in view, and grows to 92% once there is a conversation to read.
+ */
 @Composable
 fun BoxScope.AskSheet(state: AskUiState, actions: AskActions) {
     val c = Ledger.colors
+    val tall = state.messages.isNotEmpty() || state.phase is AskPhase.Thinking
+    val frac by androidx.compose.animation.core.animateFloatAsState(if (tall) 0.92f else 0.62f,
+        if (Ledger.motion.reduced) tween(0) else tween(420, easing = app.ledgerline.ui.components.Ease.emphasis), label = "askHeight")
     Box(Modifier.matchParentSize().background(c.ink.copy(alpha = 0.32f)).clickable(onClick = actions::close))
     Column(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.92f)
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(frac)
             .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(c.sheet).clickable(enabled = false) {},
     ) {
         Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
@@ -79,32 +90,32 @@ fun AskContent(state: AskUiState, actions: AskActions) {
     val c = Ledger.colors
     val t = Ledger.type
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = Space.margin, end = 16.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = Space.margin, end = Space.margin, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Ask", style = t.title, modifier = Modifier.weight(1f))
             state.chip?.let { StatusChip(it.text, it.dot, pulse = it.pulse) }
         }
+        // A blocked state leads: what's wrong and the way forward, right under the header.
+        if (state.block != null) { BlockView(state.block, actions); Rule() }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(app.ledgerline.ui.components.screenScroll()), verticalArrangement = if (state.messages.isEmpty()) Arrangement.Top else Arrangement.Bottom) {
             if (state.messages.isEmpty() && state.phase is AskPhase.Idle) {
-                Spacer(Modifier.height(20.dp))
-                Text("Ask about your money, out loud or typed. Your Mac works out the answer from your ledger and says it back.", style = t.body.copy(color = c.ink2), modifier = Modifier.padding(horizontal = Space.margin))
-                Spacer(Modifier.height(24.dp))
-                Text("FOR EXAMPLE", style = t.caps, modifier = Modifier.padding(horizontal = Space.margin))
-                Spacer(Modifier.height(6.dp))
-                Rule()
-                val blocked = state.block != null
-                (state.suggestions + "250 chai from Slice").forEach { q ->
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !blocked || q.first().isDigit()) { actions.send(q) }.heightIn(min = 52.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
-                        Text(q, style = t.body.copy(color = if (blocked && !q.first().isDigit()) c.ink3 else c.ink), modifier = Modifier.weight(1f))
-                        if (q.first().isDigit()) Text("adds a payment", style = t.label)
-                    }
+                if (state.block == null) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Ask about your money, out loud or typed. Your Mac works out the answer from your ledger and says it back.", style = t.body.copy(color = c.ink2), modifier = Modifier.padding(horizontal = Space.margin))
+                    Spacer(Modifier.height(20.dp))
+                    Text("FOR EXAMPLE", style = t.caps, modifier = Modifier.padding(horizontal = Space.margin))
+                    Spacer(Modifier.height(6.dp))
                     Rule()
+                    (state.suggestions + QUICK_ADD_EXAMPLE).forEach { q -> ExampleRow(q, enabled = true, actions) }
+                } else {
+                    Spacer(Modifier.height(14.dp))
+                    Text("STILL WORKS", style = t.caps, modifier = Modifier.padding(horizontal = Space.margin))
+                    Spacer(Modifier.height(6.dp))
+                    Rule()
+                    ExampleRow(QUICK_ADD_EXAMPLE, enabled = true, actions)
                 }
                 if (state.stillWorks != null) {
-                    Spacer(Modifier.height(18.dp))
-                    Row(Modifier.padding(horizontal = Space.margin), verticalAlignment = Alignment.Top) {
-                        Box(Modifier.padding(top = 6.dp).size(10.dp).background(c.lime)); Spacer(Modifier.width(10.dp))
-                        Text(state.stillWorks, style = t.body)
-                    }
+                    Spacer(Modifier.height(16.dp))
+                    MarginNote(state.stillWorks, kind = NoteKind.Info, maxLines = 4)
                 }
             }
             state.messages.forEachIndexed { i, m -> MessageView(m, i, state, actions) }
@@ -115,11 +126,25 @@ fun AskContent(state: AskUiState, actions: AskActions) {
         val ph = state.phase
         when {
             ph is AskPhase.Listening -> ListeningPanel(ph, actions)
-            state.block != null -> BlockView(state.block, actions)
+            state.block is AskBlock.Off || state.block is AskBlock.NotSetUp || state.block is AskBlock.Revoked -> InputBar(state, actions, hint = "Add a payment: 250 chai from Slice")
+            state.block != null -> InputBar(state, actions, hint = "Add a payment, or ask for later")
             else -> InputBar(state, actions)
         }
         Spacer(Modifier.height(12.dp))
     }
+}
+
+private const val QUICK_ADD_EXAMPLE = "250 chai from Slice"
+
+@Composable
+private fun ExampleRow(q: String, enabled: Boolean, actions: AskActions) {
+    val c = Ledger.colors
+    val t = Ledger.type
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { actions.send(q) }.heightIn(min = 52.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
+        Text(q, style = t.body.copy(color = if (enabled) c.ink else c.ink3), modifier = Modifier.weight(1f))
+        if (q.first().isDigit()) Text("adds a payment", style = t.label)
+    }
+    Rule()
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -138,14 +163,25 @@ private fun MessageView(m: AskMessage, index: Int, state: AskUiState, actions: A
             val a = m.outcome
             Spacer(Modifier.height(14.dp))
             Box(Modifier.fillMaxWidth().padding(horizontal = Space.margin).height(2.dp).background(c.ink))
-            Column(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 14.dp)) {
+                // The answer's hierarchy: verdict stamp, the one figure highlighted, then the words.
+                if (a.verdict != null) { VerdictStamp(a.verdict); Spacer(Modifier.height(10.dp)) }
+                val key = a.keyFigure ?: a.numbers.firstOrNull()
+                if (key != null) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        HighlightNumber(key.paise, t.numL, showPaise = false)
+                        if (key.suffix.isNotEmpty()) Text(key.suffix, style = t.subtitle, modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
                 Text(a.display, style = t.body)
-                if (a.numbers.isNotEmpty()) {
+                val rest = a.numbers.filterNot { it == key }
+                if (rest.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        a.numbers.forEach { n ->
+                        rest.forEach { n ->
                             Row(Modifier.border(1.dp, c.rule2, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(Fmt.whole(n.paise), style = t.numS.copy(color = c.ink, fontWeight = FontWeight.SemiBold))
+                                Text(Fmt.whole(n.paise) + n.suffix, style = t.numS.copy(color = c.ink, fontWeight = FontWeight.SemiBold))
                                 Spacer(Modifier.width(6.dp))
                                 Text(n.label, style = t.label)
                             }
@@ -156,27 +192,32 @@ private fun MessageView(m: AskMessage, index: Int, state: AskUiState, actions: A
                     Spacer(Modifier.height(8.dp))
                     Text("Couldn't check prices online; used your wishlist price.", style = t.label)
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PlayButton(state.speaking && index == state.messages.lastIndex, { if (state.speaking) actions.stopSpeaking() else actions.play(a) })
-                    Spacer(Modifier.width(10.dp))
-                    TextAction(if (m.spokenOpen) "Hide spoken" else "Spoken", { actions.toggleSpoken(index) }, color = c.ink2)
+                    Spacer(Modifier.width(4.dp))
+                    TextAction(if (m.spokenOpen) "Hide spoken words" else "Show spoken words", { actions.toggleSpoken(index) }, color = c.ink2, flushEnd = false)
                 }
-                Spacer(Modifier.height(6.dp))
-                Text("as of ${Fmt.time(a.asOf)} · ${if (a.fromMac) "from your Mac" else "on this phone"}", style = t.numS.copy(fontSize = t.numS.fontSize * 0.9f))
-                if (m.spokenOpen) Text("“${a.speech}”", style = t.body.copy(color = c.ink2), modifier = Modifier.padding(top = 4.dp))
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LButton("Start setting aside", {}, compact = true)
-                    LButton("Add to wishlist", {}, kind = ButtonKind.Outline, compact = true)
+                if (m.spokenOpen) Text("“${a.speech}”", style = t.body.copy(color = c.ink2), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+                Text("as of ${Fmt.time(a.asOf)} · ${if (a.fromMac) "from your Mac" else "worked out on this phone"}", style = t.numS.copy(fontSize = t.numS.fontSize * 0.9f))
+                val w = a.wish
+                if (w != null && a.verdict != "BUY NOW") {
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (w.dailyPaise != null) LButton("Start setting aside", { actions.startSettingAside(a) }, compact = true)
+                        if (!w.onList) LButton("Add to wishlist", { actions.addToWishlist(a) }, kind = ButtonKind.Outline, compact = true)
+                    }
                 }
             }
             Rule()
         }
-        is AskMessage.Added -> Row(Modifier.padding(horizontal = Space.margin, vertical = 12.dp), verticalAlignment = Alignment.Top) {
-            Box(Modifier.padding(top = 6.dp).size(10.dp).background(c.lime)); Spacer(Modifier.width(10.dp))
-            Text("Added ${Fmt.money(m.outcome.amountPaise)} · ${m.outcome.what}" + (m.outcome.account?.let { " · $it" } ?: "") + ". No Mac needed for that.", style = t.body)
+        is AskMessage.Added -> Row(Modifier.fillMaxWidth().padding(start = Space.margin, end = Space.margin, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).let { if (m.undone) it.border(1.5.dp, c.rule2) else it.background(c.lime) }); Spacer(Modifier.width(10.dp))
+            val line = "${Fmt.money(m.outcome.amountPaise)} · ${m.outcome.what}" + (m.outcome.account?.let { " · $it" } ?: "")
+            Text(if (m.undone) "Took out $line." else "Added $line. No Mac needed for that.", style = t.body, modifier = Modifier.weight(1f))
+            if (m.canUndo && !m.undone) TextAction("Undo", { actions.undoQuickAdd(index) })
         }
+        is AskMessage.Note -> Box(Modifier.padding(vertical = 10.dp)) { MarginNote(m.text, maxLines = 3) }
         is AskMessage.Held -> Column(Modifier.padding(horizontal = Space.margin, vertical = 12.dp)) {
             Text(m.text, style = t.body)
             if (state.queueOffered && state.hub.state == HubState.AWAY_LAN_ONLY) {
@@ -189,6 +230,17 @@ private fun MessageView(m: AskMessage, index: Int, state: AskUiState, actions: A
             }
         }
         is AskMessage.Failed -> Text(m.text, style = t.body.copy(color = c.tangerineInk), modifier = Modifier.padding(horizontal = Space.margin, vertical = 12.dp))
+    }
+}
+
+/** The lane word as a caps stamp, the same component as the Goals afford result. */
+@Composable
+fun VerdictStamp(verdict: String) {
+    val c = Ledger.colors
+    when (verdict) {
+        "BUY NOW" -> Tag(verdict, filled = c.lime, color = c.ink)
+        "SOMEDAY" -> Tag(verdict, color = c.ink2)
+        else -> Tag(verdict, color = c.ink)
     }
 }
 
@@ -220,23 +272,25 @@ private fun PlayButton(speaking: Boolean, onClick: () -> Unit) {
     }
 }
 
+/**
+ * "Thinking on your Mac" with three 4dp ink squares pulsing in sequence (design.md 3.10). With reduced
+ * motion the squares hold still at stepped strengths, so the line still reads as waiting.
+ */
 @Composable
 private fun ThinkingLine(p: AskPhase.Thinking) {
     val c = Ledger.colors
     val t = Ledger.type
-    Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (Ledger.motion.reduced) {
-            Text("…", style = t.body)
-        } else {
-            val tr = rememberInfiniteTransition(label = "think")
-            val ph = tr.animateFloat(0f, 3f, infiniteRepeatable(tween(1600)), label = "t").value
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                repeat(3) { i -> Box(Modifier.size(4.dp).alpha(if (ph.toInt() == i) 1f else 0.3f).background(c.ink)) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 16.dp).semantics { contentDescription = p.line }, verticalAlignment = Alignment.CenterVertically) {
+        val ph = if (Ledger.motion.reduced) -1f else rememberInfiniteTransition(label = "think").animateFloat(0f, 3f, infiniteRepeatable(tween(1600)), label = "t").value
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            repeat(3) { i ->
+                val a = if (ph < 0f) 1f - i * 0.3f else if (ph.toInt() == i) 1f else 0.3f
+                Box(Modifier.size(4.dp).alpha(a).background(c.ink))
             }
         }
         Spacer(Modifier.width(10.dp))
         Text(p.line, style = t.body, modifier = Modifier.weight(1f))
-        Text("${p.seconds} s", style = t.numS)
+        Text(Fmt.seconds(p.seconds), style = t.numS)
     }
 }
 
@@ -269,13 +323,16 @@ private fun ListeningPanel(l: AskPhase.Listening, actions: AskActions) {
 }
 
 @Composable
-private fun InputBar(state: AskUiState, actions: AskActions) {
+private fun InputBar(state: AskUiState, actions: AskActions, hint: String = "Ask about your money") {
     val c = Ledger.colors
     val t = Ledger.type
     Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(12.dp)).background(c.paper2).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-            if (state.input.isEmpty()) Text("Ask about your money", style = t.body.copy(color = c.ink3))
-            BasicTextField(state.input, actions::editInput, textStyle = t.body, singleLine = true, cursorBrush = SolidColor(c.ink), modifier = Modifier.fillMaxWidth())
+            if (state.input.isEmpty()) Text(hint, style = t.body.copy(color = c.ink3), maxLines = 1)
+            BasicTextField(state.input, actions::editInput, textStyle = t.body, singleLine = true, cursorBrush = SolidColor(c.ink),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { actions.send(state.input) }),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
+                modifier = Modifier.fillMaxWidth())
         }
         Spacer(Modifier.width(10.dp))
         Box(Modifier.size(56.dp).clip(CircleShape).background(c.ink).clickable(role = Role.Button, onClick = actions::startListening).semantics { contentDescription = "Hold to talk" }, contentAlignment = Alignment.Center) {
@@ -288,15 +345,15 @@ private fun InputBar(state: AskUiState, actions: AskActions) {
 private fun BlockView(b: AskBlock, actions: AskActions) {
     val c = Ledger.colors
     val t = Ledger.type
-    Rule()
-    Column(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 18.dp)) {
+    val alert = b is AskBlock.Command
+    Spacer(Modifier.height(4.dp))
+    Box(Modifier.fillMaxWidth().padding(horizontal = Space.margin).height(2.dp).background(if (alert) c.tangerine else c.ink))
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 16.dp)) {
         when (b) {
             AskBlock.NotSetUp -> {
                 Text("Connect your Mac to ask questions out loud. Your Mac runs the assistant; nothing leaves your network unless you turn on the relay.", style = t.body)
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { LButton("Set up", actions::setUpMac, compact = true); LButton("Not now", actions::close, kind = ButtonKind.Outline, compact = true) }
-                Spacer(Modifier.height(14.dp))
-                Text("Quick add by voice still works: say “250 chai from Slice” to add a payment.", style = t.label)
             }
             is AskBlock.MacAsleep -> {
                 Text("Your Mac is asleep or off. I can ask as soon as it's back and send the answer as a notification.", style = t.body)
@@ -307,12 +364,12 @@ private fun BlockView(b: AskBlock, actions: AskActions) {
                 Text(if (b.daily) "The assistant reached today's limit and is back tomorrow. Local answers still work:"
                     else "The assistant hit its usage limit and is back${b.until?.let { " at ${Fmt.time(it)}" } ?: " soon"}. Local answers still work:", style = t.body)
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("Today's room", false, { actions.send("today's room") }); Chip("Goals", false, {}) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { LocalAsk.entries.forEach { k -> Chip(k.label, false, { actions.localAnswer(k) }) } }
             }
             is AskBlock.Command -> {
                 Text(b.lead, style = t.body)
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.paper2).padding(start = 14.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.paper2).padding(start = 14.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(b.command, style = t.numS.copy(color = c.ink), modifier = Modifier.weight(1f).padding(vertical = 14.dp))
                     TextAction("Copy", { actions.copy(b.command) })
                 }

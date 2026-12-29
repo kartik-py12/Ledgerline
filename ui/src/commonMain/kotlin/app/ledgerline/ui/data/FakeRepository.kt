@@ -332,6 +332,8 @@ class FakeRepository(
 
     override fun unseparate(evidenceId: String) { book.unseparate(evidenceId); bump() }
 
+    override val quickAddUndoable: Boolean get() = true
+
     override fun removeQuickAdd(txnId: String) {
         val manual = book.ledger.evidenceOf(txnId).filter { it.source == Source.MANUAL }.map { it.id }.toSet()
         if (manual.isEmpty()) return

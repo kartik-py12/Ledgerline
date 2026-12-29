@@ -245,7 +245,7 @@ object PreviewCatalog {
             Phone(null) { AccountsScreen(s, NoAccounts) }
         },
         PreviewScreen("accounts-loading") { Phone(null) { AccountsScreen(AccountsUiState.Loading, NoAccounts) } },
-        PreviewScreen("accounts-empty") { Phone(null) { AccountsScreen(AccountsUiState.Empty, NoAccounts) } },
+        PreviewScreen("accounts-empty") { Phone(null) { AccountsScreen(AccountsUiState.Empty(), NoAccounts) } },
     )
 
     private fun group(id: String, setup: (GroupPresenter, FakeRepository) -> Unit = { _, _ -> }): GroupUiState {

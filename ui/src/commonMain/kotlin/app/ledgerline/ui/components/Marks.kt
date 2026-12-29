@@ -56,6 +56,7 @@ fun DrawScope.highlighterStroke(
     left: Dp = 6.dp,
     right: Dp = 10.dp,
     cover: Float = 0.55f,
+    hollow: Boolean = false,
 ) {
     if (progress <= 0f) return
     val cap = fontSizePx * 0.70f
@@ -81,7 +82,7 @@ fun DrawScope.highlighterStroke(
             path.lineTo(x, bottom + wob * (0.45f * sin(i * 2.3f + 0.4f) + 0.3f * sin(i * 0.9f)))
         }
         path.close()
-        drawPath(path, color)
+        if (hollow) drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())) else drawPath(path, color)
     }
 }
 
@@ -107,6 +108,8 @@ fun HighlightText(
     modifier: Modifier = Modifier,
     stroke: Color = Ledger.colors.lime,
     drawStroke: Boolean = true,
+    /** An outline stroke: something is only partly true ("Partly capturing"). */
+    hollow: Boolean = false,
 ) {
     var baseline by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableFloatStateOf(0f) }
@@ -114,7 +117,7 @@ fun HighlightText(
     Text(
         text, style = style, maxLines = 1,
         onTextLayout = { baseline = it.firstBaseline; width = it.size.width.toFloat() },
-        modifier = modifier.drawBehind { if (drawStroke) highlighterStroke(stroke, baseline, style.fontSize.toPx(), width, p) },
+        modifier = modifier.drawBehind { if (drawStroke) highlighterStroke(stroke, baseline, style.fontSize.toPx(), width, p, hollow = hollow) },
     )
 }
 

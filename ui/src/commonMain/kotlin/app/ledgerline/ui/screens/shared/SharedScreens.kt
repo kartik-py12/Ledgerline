@@ -81,7 +81,7 @@ fun SharedScreen(state: SharedUiState, actions: SharedActions) {
                     }
                     Rule()
                 }
-                Spacer(Modifier.height(96.dp))
+                Spacer(Modifier.height(32.dp))
             }
         }
     }
@@ -172,7 +172,7 @@ private fun androidx.compose.foundation.layout.BoxScope.SettleSheetView(s: Settl
                 if (tr.mine) {
                     LButton("Pay ${Fmt.whole((GroupPresenter.parseAmount(s.amountText) ?: tr.amountPaise))} with UPI", actions::payWithUpi, Modifier.fillMaxWidth().padding(horizontal = Space.margin))
                     Spacer(Modifier.height(4.dp))
-                    Row(Modifier.padding(horizontal = 14.dp)) { TextAction("Mark settled (cash)", { actions.markSettled(true) }) }
+                    Row(Modifier.padding(horizontal = Space.margin)) { TextAction("Mark settled (cash)", { actions.markSettled(true) }, flushEnd = false, flushStart = true) }
                     Text("Your UPI app asks for your PIN. Ledgerline never sees it and never moves money itself.", style = t.label, modifier = Modifier.padding(horizontal = Space.margin))
                 } else {
                     LButton("Mark settled", { actions.markSettled(false) }, Modifier.fillMaxWidth().padding(horizontal = Space.margin))

@@ -1,5 +1,11 @@
 package app.ledgerline.ui.screens.goals
 
+import app.ledgerline.ui.screens.forms.FormActions
+import app.ledgerline.ui.screens.forms.FormHost
+import app.ledgerline.ui.screens.forms.FormState
+import app.ledgerline.ui.screens.forms.WishDraft
+import app.ledgerline.ui.state.AffordCopy
+
 import app.ledgerline.core.goals.AffordAnswer
 import app.ledgerline.core.goals.Lane
 import app.ledgerline.core.money.WinKind
@@ -52,10 +58,14 @@ sealed interface GoalsUiState {
         val sheetGoal: GoalRow? = null,
         val sheetHistory: List<Pair<String, Long>> = emptyList(),
         val toast: String? = null,
+        val form: FormState? = null,
+        /** The verdict and words for the afford answer, from the shared [AffordCopy]. */
+        val affordVerdict: String? = null,
+        val affordReason: String? = null,
     ) : GoalsUiState
 }
 
-interface GoalsActions {
+interface GoalsActions : FormActions {
     fun setLane(l: Lane) {}
     fun openGoal(id: String) {}
     fun closeSheet() {}
@@ -65,6 +75,12 @@ interface GoalsActions {
     fun checkAfford() {}
     fun startPlan(wishId: String) {}
     fun markBought(wishId: String) {}
+    fun addAffordToWishlist() {}
+    fun editGoal(goalId: String) {}
+    fun addGoal() {}
+    fun addWish() {}
+    fun editWish(wishId: String) {}
+    fun notNow(wishId: String) {}
 }
 
 class GoalsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<GoalsUiState>(repo, scope, GoalsUiState.Loading), GoalsActions {
@@ -73,6 +89,8 @@ class GoalsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
     private var sheet = GoalsSheet.None
     private var sheetGoalId: String? = null
     private var toast: String? = null
+    private var hidden = setOf<String>()
+    val forms = FormHost(repo, ::refresh) { toast = it }
 
     override fun errorState(e: Throwable) = GoalsUiState.Error(e.message ?: "Couldn't load goals")
 
@@ -88,28 +106,24 @@ class GoalsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
                 add(if (d > 0) "${Fmt.money(d)} a day" else "adds when there's room")
                 if (passed != null) add("passed $passed% today") else g.reason?.let { add("‘$it’") }
             }
-            GoalRow(g.id, g.name, g.savedPaise, g.targetPaise, g.percent / 100f, parts.joinToString(" · "), passed?.div(100f), g.isFunded, null, d)
+            GoalRow(g.id, g.name, g.savedPaise, g.targetPaise, Fmt.percent(g.savedPaise, g.targetPaise) / 100f, parts.joinToString(" · "), passed?.div(100f), g.isFunded, null, d)
         }
-        val plans = repo.wishPlans()
+        val plans = repo.wishPlans().filterNot { it.wish.id in hidden }
         val counts = Lane.entries.associateWith { l -> plans.count { it.answer.lane == l } }
         val selected = lane ?: Lane.entries.firstOrNull { (counts[it] ?: 0) > 0 } ?: Lane.BUY_NOW
         val firstPlan = plans.firstOrNull { it.answer.lane == Lane.PLAN }
         val wishes = plans.filter { it.answer.lane == selected }.map { p ->
             val a = p.answer
-            val months = Regex("about (\\d+) months").find(a.reason)?.groupValues?.get(1)?.toIntOrNull()
-            val reason = when {
-                a.lane == Lane.SOMEDAY && months != null && months > 60 -> "Years away at today's pace."
-                a.lane == Lane.SOMEDAY && firstPlan != null -> "After the ${firstPlan.wish.name.lowercase()} plan: " + a.reason.replaceFirstChar { it.lowercase() }
-                a.lane == Lane.PLAN -> "Today's room would go from ${Fmt.whole(a.safeToSpendBeforePaise)} to ${Fmt.whole(a.safeToSpendAfterPaise)}."
-                else -> a.reason
-            }
-            WishRow(p.wish.id, p.wish.name, p.wish.pricePaise, p.wish.wantLevel, a.lane, reason,
-                if (a.lane == Lane.PLAN) "${Fmt.whole(a.dailySetAsidePaise ?: 0)} a day → yours by ${a.readyBy?.let { Fmt.shortDate(it) }}" else null)
+            val standalone = if (a.lane == Lane.SOMEDAY) repo.canIAfford(p.wish.name, p.wish.pricePaise) else null
+            val reason = AffordCopy.reason(a, today.safeToSpendTodayPaise, today.date, standalone, firstPlan?.answer, firstPlan?.wish?.name)
+            WishRow(p.wish.id, p.wish.name, p.wish.pricePaise, p.wish.wantLevel, a.lane, reason, AffordCopy.planLine(a))
         }
         val setAside = if (today.saveTodayPaise > 0) SetAsideLine(today.saveTodayPaise, today.saveBreakdown.map { it.name.substringBefore(' ') to it.dailyPaise }, today.saveMet) else null
         val sg = goals.firstOrNull { it.id == sheetGoalId }
         val history = if (sg != null) repo.inputs().contributions.filter { it.goalId == sg.id }.sortedByDescending { it.at }.take(8).map { "${Fmt.shortDate(Fmt.date(it.at))} · ${it.note ?: "Set aside"}" to it.amountPaise } else emptyList()
-        return GoalsUiState.Content(setAside, goals, selected, counts, wishes, afford, sheet, sg, history, toast)
+        val aa = afford.answer
+        return GoalsUiState.Content(setAside, goals, selected, counts, wishes, afford, sheet, sg, history, toast, forms.state,
+            aa?.let { AffordCopy.verdict(it.lane) }, aa?.let { AffordCopy.reason(it, today.safeToSpendTodayPaise, today.date, it, firstPlan?.answer, firstPlan?.wish?.name) })
     }
 
     override fun setLane(l: Lane) { lane = l; refresh() }
@@ -125,8 +139,38 @@ class GoalsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
         val price = parseRupees(afford.priceText) ?: return
         afford = afford.copy(answer = repo.canIAfford(afford.name.ifBlank { "It" }, price)); refresh()
     }
-    override fun startPlan(wishId: String) { toast = "Setting aside started"; refresh() }
-    override fun markBought(wishId: String) { toast = "Marked bought"; refresh() }
+    /** "Start setting aside": a goal for the wish with the plan's date; the wish is linked to it. */
+    override fun startPlan(wishId: String) {
+        val p = repo.wishPlans().firstOrNull { it.wish.id == wishId } ?: return
+        val before = repo.goals().map { it.id }.toSet()
+        repo.addGoal(p.wish.name, p.wish.pricePaise, p.answer.readyBy?.toString(), null)
+        val goal = repo.goals().firstOrNull { it.id !in before }
+        if (goal != null) repo.updateWish(p.wish.id, p.wish.name, p.wish.pricePaise, p.wish.wantLevel, goal.id, p.wish.link)
+        toast = "Started: ${p.answer.dailySetAsidePaise?.let { "${Fmt.whole(it)} a day for " } ?: ""}${p.wish.name.lowercase()}"
+        refresh()
+    }
+
+    override fun markBought(wishId: String) {
+        val name = repo.wishPlans().firstOrNull { it.wish.id == wishId }?.wish?.name ?: return
+        repo.markWishBought(wishId)
+        toast = "Marked $name bought"; refresh()
+    }
+
+    override fun notNow(wishId: String) { hidden = hidden + wishId; toast = "Hidden until you open Goals again"; refresh() }
+    override fun addGoal() { sheet = GoalsSheet.None; forms.openGoal() }
+    override fun addWish() { sheet = GoalsSheet.None; forms.openWish() }
+    override fun editGoal(goalId: String) { sheet = GoalsSheet.None; forms.openGoal(goalId) }
+    override fun editWish(wishId: String) = forms.openWish(wishId)
+    override fun addAffordToWishlist() {
+        val price = parseRupees(afford.priceText) ?: return
+        forms.openWish(prefill = WishDraft(name = afford.name.trim(), price = app.ledgerline.ui.screens.forms.FormRules.amountText(price)))
+    }
+    override fun editForm(f: FormState) = forms.editForm(f)
+    override fun saveForm() = forms.saveForm()
+    override fun deleteForm() = forms.deleteForm()
+    override fun closeForm() = forms.closeForm()
+    override fun markFormWishBought() = forms.markFormWishBought()
+    fun clearToast() { toast = null; refresh() }
 
     companion object {
         /** "44,300" / "₹1,200.50" -> paise; null when it isn't a positive amount. */

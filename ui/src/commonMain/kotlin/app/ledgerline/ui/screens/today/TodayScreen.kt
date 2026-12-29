@@ -121,7 +121,8 @@ private fun TodayContent(s: TodayUiState.Content, actions: TodayActions) {
                 Spacer(Modifier.height(10.dp))
                 HighlightNumber(s.safePaise, t.hero, contentDescription = "Safe to spend today, ${app.ledgerline.ui.components.spokenAmount(s.safePaise)}")
                 Spacer(Modifier.height(10.dp))
-                Text(s.heroCopy, style = t.body.copy(color = c.ink2))
+                if (s.overspent) Text("${Fmt.money(-s.leftPaise)} over today's room", style = t.body.copy(color = c.tangerineInk, fontWeight = FontWeight.SemiBold))
+                else Text(s.heroCopy, style = t.body.copy(color = c.ink2))
             }
             Spacer(Modifier.height(22.dp))
             Box(Modifier.padding(horizontal = Space.margin)) {
@@ -140,11 +141,11 @@ private fun TodayContent(s: TodayUiState.Content, actions: TodayActions) {
                 }
             }
             AnimatedVisibility(s.arrival != null, enter = fadeIn() + expandVertically(), exit = fadeOut()) {
-                Column { Spacer(Modifier.height(14.dp)); MarginNote(s.arrival?.note ?: "", mark = if (s.overspent) c.tangerine else c.lime) }
+                Column { Spacer(Modifier.height(14.dp)); MarginNote(s.arrival?.note ?: "", kind = if (s.overspent) app.ledgerline.ui.components.NoteKind.Over else app.ledgerline.ui.components.NoteKind.Win) }
             }
-            if (s.overspent && s.arrival == null && s.tomorrowRoomPaise != null) {
+            if (s.overNote != null && s.arrival == null) {
                 Spacer(Modifier.height(14.dp))
-                MarginNote("${Fmt.money(-s.leftPaise)} over today. Tomorrow's room is ${Fmt.money(s.tomorrowRoomPaise)} to make up for it.", mark = c.tangerine)
+                MarginNote(s.overNote, kind = app.ledgerline.ui.components.NoteKind.Over)
             }
             Spacer(Modifier.height(28.dp))
             // Save today row
@@ -167,9 +168,10 @@ private fun TodayContent(s: TodayUiState.Content, actions: TodayActions) {
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Tally(s.streakDays)
+                    Tally(s.streakDays, preview = s.nextMilestone != null)
                     Spacer(Modifier.height(4.dp))
                     Text(if (s.streakDays == 0) "New run starts today" else "${s.streakDays} days in a row", style = t.label)
+                    if (s.nextMilestone != null) Text(s.nextMilestone, style = t.label.copy(color = c.limeInk, fontWeight = FontWeight.SemiBold))
                 }
             }
             Rule()
@@ -203,7 +205,7 @@ private fun TodayContent(s: TodayUiState.Content, actions: TodayActions) {
                 Glyph(G.Arrow, size = 16.dp)
             }
             Rule()
-            Spacer(Modifier.height(96.dp))
+            Spacer(Modifier.height(32.dp))
         }
         TodaySheets(s, actions)
     }
@@ -216,16 +218,19 @@ private fun BoxScope.TodaySheets(s: TodayUiState.Content, actions: TodayActions)
     when (s.sheet) {
         TodaySheet.None -> {}
         TodaySheet.HowWeGot -> Sheet(onDismiss = { actions.openSheet(TodaySheet.None) }, title = "How we got ${Fmt.money(s.safePaise)}") {
+            Text("You have ${Fmt.money(s.spendableNowPaise)} right now. Today's number starts from the morning:", style = t.label, modifier = Modifier.padding(horizontal = Space.margin))
             Spacer(Modifier.height(8.dp))
-            s.howWeGot.forEach { line ->
-                if (line.total) Box(Modifier.fillMaxWidth().padding(horizontal = Space.margin).height(1.dp).background(c.ink))
+            val last = s.howWeGot.lastIndex
+            s.howWeGot.forEachIndexed { i, line ->
+                if (line.total && i != last) Box(Modifier.fillMaxWidth().padding(horizontal = Space.margin).height(1.dp).background(c.ink))
                 Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(line.op, style = t.num.copy(color = c.ink2), modifier = Modifier.width(18.dp))
+                    Text(line.op.replace("−", Fmt.MINUS), style = t.num.copy(color = c.ink2), modifier = Modifier.width(18.dp))
                     Column(Modifier.weight(1f)) {
                         Text(line.label, style = if (line.total) t.body.copy(fontWeight = FontWeight.SemiBold) else t.body)
                         if (line.note != null) Text(line.note, style = t.numS)
                     }
-                    Text(Fmt.money(line.paise), style = t.num.copy(fontWeight = if (line.total) FontWeight.SemiBold else FontWeight.Medium))
+                    if (i == last) HighlightNumber(line.paise, t.num.copy(fontWeight = FontWeight.SemiBold))
+                    else Text(Fmt.money(line.paise), style = t.num.copy(fontWeight = if (line.total) FontWeight.SemiBold else FontWeight.Medium))
                 }
                 if (!line.total) app.ledgerline.ui.components.Rule()
             }
@@ -308,7 +313,7 @@ private fun TodayEmpty(s: TodayUiState.Empty, actions: TodayActions) {
         HeaderBlock(s.header, actions)
         Spacer(Modifier.height(40.dp))
         Column(Modifier.padding(horizontal = Space.margin)) {
-            Text("SAFE TO SPEND TODAY", style = t.caps)
+            Text("SET UP", style = t.caps)
             Spacer(Modifier.height(12.dp))
             Text("Tell me when money comes in", style = t.display)
             Spacer(Modifier.height(10.dp))
@@ -322,6 +327,6 @@ private fun TodayEmpty(s: TodayUiState.Empty, actions: TodayActions) {
         Caps("Today")
         Spacer(Modifier.height(4.dp))
         EmptyState("Nothing yet today.", "Payments you make in Slice, SBI or any UPI app show up here within seconds.")
-        Spacer(Modifier.height(96.dp))
+        Spacer(Modifier.height(32.dp))
     }
 }
