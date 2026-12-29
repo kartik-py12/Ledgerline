@@ -19,9 +19,20 @@ data class GmailSyncState(
     val recentIds: List<String> = emptyList(),
     val consecutiveFailures: Int = 0,
     val v: Int = 1,
+    /**
+     * Ids already listed (so covered by the stored historyId) but not fetched yet because a run hit
+     * its fetch cap. They are fetched first next run, so a busy inbox never loses a message.
+     */
+    val backlog: List<String> = emptyList(),
 ) {
-    companion object { const val MAX_RECENT = 1000 }
+    companion object {
+        const val MAX_RECENT = 1000
+        const val MAX_BACKLOG = 5000
+    }
 }
+
+/** What one run fetches ([fetch]) and what waits for the next ([rest]). */
+data class GmailBatch(val fetch: List<String>, val rest: List<String>)
 
 data class GmailSyncConfig(
     val senders: List<String> = GmailQuery.DEFAULT_SENDERS,
@@ -52,14 +63,40 @@ object GmailSyncPlanner {
         return ids.filter { seen.add(it) }
     }
 
-    /** After a successful run. [newHistoryId] is the largest historyId Gmail reported. */
-    fun afterSuccess(state: GmailSyncState, handled: List<String>, newHistoryId: String?, now: Long): GmailSyncState =
-        state.copy(
-            historyId = maxHistoryId(state.historyId, newHistoryId),
+    /**
+     * Splits the backlog plus the newly [listed] ids (oldest first) into this run's [max] fetches and
+     * the rest, skipping ids already handled.
+     */
+    fun batch(state: GmailSyncState, listed: List<String>, max: Int): GmailBatch {
+        require(max > 0)
+        val all = newIds(state, state.backlog + listed)
+        return GmailBatch(all.take(max), all.drop(max))
+    }
+
+    /**
+     * After a successful run. [newHistoryId] is the largest historyId Gmail reported.
+     * [rest]: listed ids this run did not fetch (kept as the backlog, so advancing the historyId
+     * loses nothing). [listComplete] false: the listing itself stopped early (page cap), so the
+     * historyId must not move past what was listed; the next run lists again from the old one.
+     */
+    fun afterSuccess(
+        state: GmailSyncState,
+        handled: List<String>,
+        newHistoryId: String?,
+        now: Long,
+        rest: List<String> = emptyList(),
+        listComplete: Boolean = true,
+    ): GmailSyncState {
+        val recent = (state.recentIds + handled.filter { it !in state.recentIds }).takeLast(GmailSyncState.MAX_RECENT)
+        val done = handled.toHashSet()
+        return state.copy(
+            historyId = if (listComplete) maxHistoryId(state.historyId, newHistoryId) else state.historyId,
             lastSuccessAt = now,
-            recentIds = (state.recentIds + handled.filter { it !in state.recentIds }).takeLast(GmailSyncState.MAX_RECENT),
+            recentIds = recent,
             consecutiveFailures = 0,
+            backlog = rest.filter { it !in done }.distinct().take(GmailSyncState.MAX_BACKLOG),
         )
+    }
 
     /** Gmail said the stored historyId is too old (HTTP 404): fall back to a full search next run. */
     fun afterHistoryExpired(state: GmailSyncState): GmailSyncState = state.copy(historyId = null)
