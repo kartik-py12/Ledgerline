@@ -1,7 +1,6 @@
 package app.ledgerline.core.store
 
 import app.ledgerline.core.Account
-import app.ledgerline.core.CaptureState
 import app.ledgerline.core.Category
 import app.ledgerline.core.Evidence
 import app.ledgerline.core.LedgerChanges
@@ -31,6 +30,8 @@ interface LedgerStore {
     fun insertEvidence(e: Evidence): Boolean
     /** Replaces the stored copy that has the same (source, sourceRef) with [e]. */
     fun replaceEvidence(e: Evidence)
+    /** Only for evidence the owner typed in and took back ([LedgerBook.removeManual]); captured evidence is never deleted. */
+    fun deleteEvidence(id: String)
     fun evidence(): List<Evidence>
     fun evidenceByKey(source: Source, sourceRef: String): Evidence?
 
@@ -81,9 +82,7 @@ interface LedgerStore {
     fun deleteIncome(id: String)
     fun incomes(): List<Income>
 
-    // switches and settings
-    fun captureState(): CaptureState
-    fun setCaptureState(s: CaptureState)
+    // settings (the capture switch lives in the capture module, not in the ledger)
     fun moneySettings(): MoneySettings
     fun setMoneySettings(s: MoneySettings)
 }
@@ -103,7 +102,6 @@ class InMemoryLedgerStore : LedgerStore {
     private val contributions = LinkedHashMap<String, GoalContribution>()
     private val bills = LinkedHashMap<String, Bill>()
     private val incomes = LinkedHashMap<String, Income>()
-    private var capture = CaptureState()
     private var settings = MoneySettings()
 
     override fun <T> inTransaction(block: () -> T): T = block()
@@ -119,6 +117,7 @@ class InMemoryLedgerStore : LedgerStore {
         evidenceById[e.id] = e
     }
 
+    override fun deleteEvidence(id: String) { evidenceById.remove(id) }
     override fun evidence(): List<Evidence> = evidenceById.values.toList()
     override fun evidenceByKey(source: Source, sourceRef: String): Evidence? =
         evidenceById.values.firstOrNull { it.source == source && it.sourceRef == sourceRef }
@@ -171,8 +170,6 @@ class InMemoryLedgerStore : LedgerStore {
     override fun deleteIncome(id: String) { incomes.remove(id) }
     override fun incomes(): List<Income> = incomes.values.sortedBy { it.id }
 
-    override fun captureState(): CaptureState = capture
-    override fun setCaptureState(s: CaptureState) { capture = s }
     override fun moneySettings(): MoneySettings = settings
     override fun setMoneySettings(s: MoneySettings) { settings = s }
 

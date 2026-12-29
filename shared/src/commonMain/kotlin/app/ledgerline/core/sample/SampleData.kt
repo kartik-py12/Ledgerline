@@ -50,6 +50,7 @@ data class SampleMonth(
     val group: SplitGroup,
     val expenses: List<Expense>,
     val settlements: List<Settlement>,
+    /** The capture switch as the sample shows it (the capture module stores the real one). */
     val captureState: CaptureState,
     val settings: MoneySettings,
 ) {
@@ -63,7 +64,6 @@ data class SampleMonth(
             goals.forEach { store.upsertGoal(it) }
             contributions.forEach { store.insertContribution(it) }
             wishes.forEach { store.upsertWish(it) }
-            store.setCaptureState(captureState)
             store.setMoneySettings(settings)
         }
         val book = LedgerBook(store)

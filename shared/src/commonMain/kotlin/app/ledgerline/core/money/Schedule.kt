@@ -34,6 +34,10 @@ sealed interface Schedule {
         init { require(month in 1..12 && dayOfMonth in 1..31) }
     }
 
+    /** Every 14 days on [anchor]'s rhythm, before and after it (a fortnightly stipend or wage). */
+    @Serializable @SerialName("fortnightly")
+    data class Fortnightly(val anchor: LocalDate) : Schedule
+
     @Serializable @SerialName("once")
     data class Once(val date: LocalDate) : Schedule
 
@@ -48,6 +52,10 @@ sealed interface Schedule {
             fun inYear(y: Int) = LocalDate(y, month, 1).withDayClamped(dayOfMonth)
             val here = inYear(from.year)
             if (here >= from) here else inYear(from.year + 1)
+        }
+        is Fortnightly -> {
+            val off = ((anchor.daysTo(from) % 14) + 14) % 14
+            if (off == 0) from else from.plusDays(14 - off)
         }
         is Once -> if (date >= from) date else null
     }
@@ -67,6 +75,7 @@ sealed interface Schedule {
     val per30Days: Double get() = when (this) {
         is Monthly -> 1.0
         is Weekly -> 30.0 / 7.0
+        is Fortnightly -> 30.0 / 14.0
         is Yearly -> 30.0 / 365.0
         is Once -> 0.0
     }

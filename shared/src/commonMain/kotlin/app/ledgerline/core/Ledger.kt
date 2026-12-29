@@ -228,6 +228,23 @@ class Ledger(
         if (separated.remove(evidenceId)) { recluster(bucketKey(e), e); refreshTransfers() }
     }
 
+    /**
+     * Takes evidence back out of the ledger (only for evidence the owner typed in; [LedgerBook.removeManual]
+     * enforces that). Its transaction goes if nothing else holds it up; if other evidence shares it, the
+     * transaction stays with that evidence and keeps its id. Returns false for unknown evidence.
+     */
+    fun retract(evidenceId: String): Boolean {
+        val e = evidenceById[evidenceId] ?: return false
+        val rest = txnOfEvidence[evidenceId]?.let { clusters[it] }?.members?.filter { it.id != evidenceId }.orEmpty()
+        removeEvidence(e)
+        separated.remove(evidenceId)
+        // The id stays with what is left of the payment: hand the founder's identity to the next anchor.
+        if (evidenceId in identities && rest.isNotEmpty() && rest.none { it.id in identities }) moveIdentity(evidenceId, rest.minWith(ANCHOR).id)
+        recluster(bucketKey(e), rest.firstOrNull() ?: e)
+        refreshTransfers()
+        return true
+    }
+
     /** Replaces the categorizer (e.g. after rules learned something) and re-derives categories. */
     fun recategorize(newCategorizer: Categorizer = categorizer) {
         categorizer = newCategorizer

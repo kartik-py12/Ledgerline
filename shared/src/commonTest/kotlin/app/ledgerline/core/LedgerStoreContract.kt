@@ -140,13 +140,6 @@ abstract class LedgerStoreContract {
         assertEquals(listOf(b2), s.bills())
         assertTrue(s.incomes().isEmpty())
 
-        assertEquals(CaptureState(), s.captureState())
-        val paused = CaptureState().pause(T0, HOUR).quiet("com.example.bank")
-        s.setCaptureState(paused)
-        assertEquals(paused, s.captureState())
-        s.setCaptureState(paused.turnOff())
-        assertEquals(CaptureMode.Off, s.captureState().mode)
-
         assertEquals(MoneySettings(), s.moneySettings())
         s.setMoneySettings(MoneySettings(safetyBufferPaise = 5_000_00, defaultAccountId = "acc_sbi"))
         assertEquals(5_000_00, s.moneySettings().safetyBufferPaise)
@@ -237,19 +230,40 @@ abstract class LedgerStoreContract {
     }
 
     @Test
-    fun bookCaptureGateAndMoneyViews() {
+    fun bookMoneyViewsOnAnEmptyBook() {
         val s = newStore()
         val book = LedgerBook(s)
-        assertTrue(book.shouldCapture("com.phonepe.app", T0))
-        book.setCaptureState(CaptureState().pause(T0, HOUR).quiet("com.example.bank"))
-        assertFalse(book.shouldCapture("com.phonepe.app", T0 + MIN))
-        assertTrue(book.shouldCapture("com.phonepe.app", T0 + HOUR))
-        assertFalse(book.shouldCapture("COM.EXAMPLE.BANK", T0 + 2 * HOUR))
         val v = book.today(T0)
         assertEquals(0, v.spentTodayPaise)
         assertTrue(book.canIAfford("Lamp", 100, T0).reason.isNotEmpty())
         assertTrue(book.wishlistPlan(T0).isEmpty())
         assertTrue(s.categories().isNotEmpty()) // defaults seeded on first open
+    }
+
+    // Quick-add Undo and a fortnightly income, through a real store and a reopen.
+    @Test
+    fun removedManualEntryStaysGoneAfterReopening() {
+        val s = newStore()
+        val book = LedgerBook(s)
+        val manual = ev("manual_1", Source.MANUAL, at = T0, amount = 250_00, cp = "chai")
+        book.ingest(manual)
+        val id = book.ledger.transactionForEvidence("manual_1")!!.id
+        book.ingest(ev("other", at = T0 + HOUR, amount = 99_00, cp = "Shop"))
+        assertIs<app.ledgerline.core.store.SaveResult.Ok<Unit>>(book.removeManual(id))
+        assertNull(s.transaction(id))
+        assertEquals(listOf("other"), s.evidence().map { it.id })
+        val reopened = LedgerBook(s)
+        assertNull(reopened.ledger.resolve(id))
+        assertEquals(s.transactions(), reopened.ledger.transactions())
+    }
+
+    @Test
+    fun fortnightlyIncomeSurvivesReopening() {
+        val s = newStore()
+        val book = LedgerBook(s)
+        val i = book.setIncome(app.ledgerline.core.store.IncomeDraft(12_000_00, app.ledgerline.core.store.Cadence.FORTNIGHTLY, LocalDate(2026, 12, 18)), T0).getOrThrow()
+        assertEquals(Schedule.Fortnightly(LocalDate(2026, 12, 18)), i.schedule)
+        assertEquals(listOf(i), LedgerBook(s).store.incomes())
     }
 }
 

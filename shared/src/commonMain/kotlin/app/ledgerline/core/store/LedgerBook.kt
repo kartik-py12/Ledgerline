@@ -2,12 +2,12 @@ package app.ledgerline.core.store
 
 import app.ledgerline.core.Account
 import app.ledgerline.core.AccountKind
-import app.ledgerline.core.CaptureState
 import app.ledgerline.core.Evidence
 import app.ledgerline.core.IngestResult
 import app.ledgerline.core.Ledger
 import app.ledgerline.core.LedgerChanges
 import app.ledgerline.core.MatchConfig
+import app.ledgerline.core.Source
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.TxnFields
 import app.ledgerline.core.category.Categories
@@ -53,9 +53,6 @@ class LedgerBook(
         }
     }
 
-    /** Whether capture should read [app] right now (pause, off and the quiet list). */
-    fun shouldCapture(app: String?, now: Long): Boolean = store.captureState().isCapturing(app, now)
-
     fun ingest(e: Evidence): IngestResult = store.inTransaction {
         val r = ledger.ingest(e)
         if (r is IngestResult.Duplicate) {
@@ -70,6 +67,25 @@ class LedgerBook(
     }
 
     fun ingestAll(evidence: Iterable<Evidence>): List<IngestResult> = evidence.map { ingest(it) }
+
+    /**
+     * Takes back what the owner typed in for a payment (Undo on a quick add): its [Source.MANUAL]
+     * evidence is deleted. A payment only typed in goes; one that capture has also seen stays, under
+     * the same id, with just the captured evidence. Captured evidence is never removed, so a payment
+     * with no manual evidence is refused.
+     */
+    fun removeManual(txnId: String): SaveResult<Unit> = store.inTransaction {
+        val t = ledger.resolve(txnId) ?: return@inTransaction SaveResult.Invalid(listOf(Problem("txnId", "That payment no longer exists.")))
+        val manual = ledger.evidenceOf(t.id).filter { it.source == Source.MANUAL }
+        if (manual.isEmpty()) return@inTransaction SaveResult.Invalid(listOf(Problem("txnId", "Only a payment you added yourself can be removed.")))
+        for (e in manual) {
+            ledger.retract(e.id)
+            store.deleteEvidence(e.id)
+            store.setSeparated(e.id, false)
+        }
+        store.applyChanges(ledger.drainChanges())
+        SaveResult.Ok(Unit)
+    }
 
     /** Applies a user edit; a category change also teaches the category rules. */
     fun edit(txnId: String, changes: Map<String, String?>, at: Long = 0): Transaction = store.inTransaction {
@@ -373,8 +389,6 @@ class LedgerBook(
         store.applyChanges(ledger.drainChanges())
         SaveResult.Ok(ledger.transaction(t.id)!!)
     }
-
-    fun setCaptureState(s: CaptureState) = store.setCaptureState(s)
 
     fun moneyInputs(): MoneyInputs = MoneyInputs(
         accounts = store.accounts(), transactions = ledger.transactions(), bills = store.bills(),

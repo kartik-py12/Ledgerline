@@ -26,7 +26,7 @@ sealed interface SaveResult<out T> {
 data class Problem(val field: String, val message: String)
 
 /** How often an income or a bill comes. The day comes from the next date. */
-enum class Cadence { MONTHLY, WEEKLY, YEARLY, ONCE }
+enum class Cadence { MONTHLY, FORTNIGHTLY, WEEKLY, YEARLY, ONCE }
 
 /**
  * An account as the owner describes it.

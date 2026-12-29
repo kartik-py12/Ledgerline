@@ -112,6 +112,7 @@ internal object Validate {
     /** The schedule whose next occurrence is [next]. */
     fun schedule(c: Cadence, next: LocalDate): Schedule = when (c) {
         Cadence.MONTHLY -> Schedule.Monthly(next.day)
+        Cadence.FORTNIGHTLY -> Schedule.Fortnightly(next)
         Cadence.WEEKLY -> Schedule.Weekly(next.dayOfWeek.isoDayNumber)
         Cadence.YEARLY -> Schedule.Yearly(next.month.number, next.day)
         Cadence.ONCE -> Schedule.Once(next)

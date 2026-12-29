@@ -2,8 +2,6 @@ package app.ledgerline.core.store
 
 import app.ledgerline.core.Account
 import app.ledgerline.core.AccountKind
-import app.ledgerline.core.CaptureMode
-import app.ledgerline.core.CaptureState
 import app.ledgerline.core.Category
 import app.ledgerline.core.CategoryKind
 import app.ledgerline.core.Direction
@@ -27,7 +25,6 @@ import app.ledgerline.db.LedgerDb
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
-import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -45,7 +42,6 @@ import app.ledgerline.db.Wish as WishRow
 class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val strings = ListSerializer(String.serializer())
-    private val stringSet = SetSerializer(String.serializer())
     private val changesSer = MapSerializer(String.serializer(), String.serializer().nullable)
 
     override fun <T> inTransaction(block: () -> T): T = db.transactionWithResult { block() }
@@ -66,6 +62,8 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
         db.evidenceQueries.deleteEvidence(e.id)
         insertEvidence(e)
     }
+
+    override fun deleteEvidence(id: String) { db.evidenceQueries.deleteEvidence(id) }
 
     override fun evidence(): List<Evidence> = db.evidenceQueries.allEvidence().executeAsList().map { it.toDomain() }
 
@@ -209,32 +207,13 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
     override fun deleteIncome(id: String) { db.scheduleQueries.deleteIncome(id) }
     override fun incomes(): List<Income> = db.scheduleQueries.allIncomes().executeAsList().map { json.decodeFromString(Income.serializer(), it) }
 
-    // ---- switches ----------------------------------------------------------------------------
-
-    override fun captureState(): CaptureState {
-        val row = db.captureStateQueries.getCaptureState().executeAsOneOrNull() ?: return CaptureState()
-        val mode = when (row.mode) {
-            "PAUSED" -> CaptureMode.PausedUntil(row.paused_until ?: 0)
-            "OFF" -> CaptureMode.Off
-            else -> CaptureMode.On
-        }
-        return CaptureState(mode, json.decodeFromString(stringSet, row.quiet_apps))
-    }
-
-    override fun setCaptureState(s: CaptureState) {
-        val (mode, until) = when (val m = s.mode) {
-            CaptureMode.On -> "ON" to null
-            CaptureMode.Off -> "OFF" to null
-            is CaptureMode.PausedUntil -> "PAUSED" to m.untilMillis
-        }
-        db.captureStateQueries.putCaptureState(mode, until, json.encodeToString(stringSet, s.quietApps.sorted().toSet()))
-    }
+    // ---- settings ----------------------------------------------------------------------------
 
     override fun moneySettings(): MoneySettings =
-        db.captureStateQueries.getSetting(KEY_MONEY).executeAsOneOrNull()?.let { json.decodeFromString(MoneySettings.serializer(), it) } ?: MoneySettings()
+        db.settingQueries.getSetting(KEY_MONEY).executeAsOneOrNull()?.let { json.decodeFromString(MoneySettings.serializer(), it) } ?: MoneySettings()
 
     override fun setMoneySettings(s: MoneySettings) {
-        db.captureStateQueries.putSetting(KEY_MONEY, json.encodeToString(MoneySettings.serializer(), s))
+        db.settingQueries.putSetting(KEY_MONEY, json.encodeToString(MoneySettings.serializer(), s))
     }
 
     companion object {
