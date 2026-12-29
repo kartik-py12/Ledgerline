@@ -131,7 +131,8 @@ object SampleData {
             if (screen) ev += Evidence("$k-a11y", Source.ACCESSIBILITY, "a11y:$app:$at", dir, amount, "INR", null, name.uppercase(), vpa, if (r.nextBoolean()) u else null, at, at + 2_000, status, app, null, "sample-1")
             ev += Evidence("$k-notif", Source.NOTIFICATION, "notif:$app:$k", dir, amount, "INR", hint, name, null, null, at + 6_000, at + 6_000, status, app, null, "sample-1")
             if (email) ev += Evidence("$k-mail", Source.GMAIL, "gmail:$k", dir, amount, "INR", hint.substringAfter(' '), vpa ?: name, null, u, at + 30_000, at + 35 * 60_000, status, "gmail", null, "sample-1")
-            if (statement && status == TxnStatus.CONFIRMED) ev += Evidence("$k-aa", Source.ACCOUNT_AGGREGATOR, "aa:$u", dir, amount, "INR", hint.substringAfter(' '), "UPI/$u/${name.uppercase()}", null, u, days.at(d.plusDays(1), 9), days.at(d.plusDays(1), 9) + 1, status, null, null, "sample-1")
+            // A statement line appears the next morning, so only for days before today.
+            if (statement && status == TxnStatus.CONFIRMED && d < TODAY) ev += Evidence("$k-aa", Source.ACCOUNT_AGGREGATOR, "aa:$u", dir, amount, "INR", hint.substringAfter(' '), "UPI/$u/${name.uppercase()}", null, u, days.at(d.plusDays(1), 9), days.at(d.plusDays(1), 9) + 1, status, null, null, "sample-1")
             return k
         }
 
