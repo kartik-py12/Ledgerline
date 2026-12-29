@@ -95,6 +95,14 @@ class WatchAckAndPrivacyTest {
     }
 
     @Test
+    fun theBridgedPaymentNotificationTitleIsScrubbedToo() {
+        // The title bridges to the watch as notification content; it gets the same scrub as Recent rows.
+        assertEquals("₹40 · CHAI WALA", PaymentNotificationContract.title(40_00, "CHAI WALA chai.wala@okaxis"))
+        assertEquals("₹40", PaymentNotificationContract.title(40_00, "ravi.k@okicici"))
+        assertEquals("₹40 · Rent", PaymentNotificationContract.title(40_00, "Rent A/c XX1234"))
+    }
+
+    @Test
     fun watchRowsCarryTheScrubbedPayeeAndTheIdTheCallerChose() {
         val t = Transaction(
             "txn_ev_123", Direction.DEBIT, 40_00, null, "CHAI WALA chai.wala@okaxis", "chai.wala@okaxis", null, now,
