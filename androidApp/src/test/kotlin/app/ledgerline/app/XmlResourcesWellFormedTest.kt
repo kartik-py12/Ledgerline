@@ -12,7 +12,7 @@ import kotlin.test.fail
  * build), and those only run on the Android CI job, so this catches it on the JVM build too.
  */
 class XmlResourcesWellFormedTest {
-    private val root: File = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
+    private val root: File = generateSequence(File(System.getProperty("user.dir") ?: ".").absoluteFile) { it.parentFile }
         .first { File(it, "settings.gradle.kts").isFile }
 
     @Test

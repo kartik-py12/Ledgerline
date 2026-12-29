@@ -2,9 +2,11 @@
 # runs here for real; the JVM job reproduces exactly what builders run locally (docs/BUILD.md).
 name: CI
 
+# Feature branches are built through their pull requests; building their pushes too ran every job
+# twice on the same commit.
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -29,6 +31,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # gradle.properties keeps the daemon small for 4-core local sandboxes; the full Android build ran out
+      # of heap while packaging. The user-level file wins over the project's.
+      - name: Give Gradle a CI-sized heap
+        run: mkdir -p ~/.gradle && echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
       - uses: gradle/actions/setup-gradle@v4
       # Android OFF = the same Maven-Central-only graph (with the AndroidX shim) builders use locally.
       # :shared covers the domain, parsers, store and the sharing-server client (Ktor MockEngine);
@@ -66,6 +72,10 @@ jobs:
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" || true
+      # gradle.properties keeps the daemon small for 4-core local sandboxes; the full Android build ran out
+      # of heap while packaging. The user-level file wins over the project's.
+      - name: Give Gradle a CI-sized heap
+        run: mkdir -p ~/.gradle && echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
       - uses: gradle/actions/setup-gradle@v4
       # Optional build switches come from repository variables (never secrets in the APK by accident:
       # both are public identifiers). Empty = the feature is off in the app.
