@@ -35,7 +35,8 @@ Design: `docs/hub-architecture.md` §3.2, 4, 6-10. Wire interface: [`docs/worker
 - **Encrypted log and notes**: monthly JSONL files of sealed lines, 12 months kept. The phone can
   page the log and read or clear the notes.
 - **Off switch**: the phone's "Turn off Mac AI" (or `ledgerline-worker wipe`) stops the assistant,
-  deletes `~/.wristline/apps/ledgerline/` and both Keychain items, and returns a receipt. It stays
+  deletes its data folder (and `~/.wristline/apps/ledgerline/` if an older build left one) and both
+  Keychain items, and returns a receipt. It stays
   off until the phone turns it back on, which starts from a full resync.
 - **State** (`src/state.ts`): `agent.state` for the §10 matrix, with phone and watch copy for all 19 states.
 
@@ -104,6 +105,10 @@ If the hub's own Node is older than 22.13, point it at a newer one instead:
 wristline apps add ledgerline "$(which node)" ~/code/ledgerline/hub-worker/dist/src/main.js
 ```
 
+Data folder: the hub's private app folder it passes as `WRISTLINE_APP_DATA` (normally
+`~/.claude-watch/apps/ledgerline`; Wristline never shows sessions whose config lives under
+`~/.claude-watch/apps`). Without it the worker uses that same path; `LEDGERLINE_HOME` overrides both.
+
 Optional settings go in the app's `env` in `~/.claude-watch/apps.json`:
 `LEDGERLINE_MODEL` (default `opus`), `LEDGERLINE_EFFORT` (default `low`), `LEDGERLINE_JOB_MODEL`,
 `LEDGERLINE_CLAUDE_BIN` (a specific `claude` binary).
@@ -122,7 +127,7 @@ Scan the QR code with the Ledgerline phone app on the same Wi-Fi.
 ### 6. Check FileVault
 
 The replica, log, notes and saved conversation are encrypted with a key in your Keychain, but the
-Claude CLI keeps a plaintext copy of the live conversation in `~/.wristline/apps/ledgerline/claude`
+Claude CLI keeps a plaintext copy of the live conversation in `~/.claude-watch/apps/ledgerline/claude`
 while a session runs (folder mode 0700; deleted when the session ends). FileVault covers that copy:
 
 ```sh
