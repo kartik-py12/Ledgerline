@@ -12,14 +12,14 @@ export class AccessTokenGuard implements CanActivate {
     private readonly tokens: TokensService,
   ) {}
 
-  canActivate(ctx: ExecutionContext): boolean {
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
     if (isPublic) return true;
     const req = ctx.switchToHttp().getRequest<{ headers: Record<string, string | undefined>; user?: AuthUser }>();
     const header = req.headers['authorization'] ?? '';
     const match = /^Bearer\s+(.+)$/i.exec(header);
     if (!match) throw unauthorized();
-    req.user = { userId: this.tokens.verifyAccess(match[1].trim()) };
+    req.user = await this.tokens.verifyAccess(match[1].trim());
     return true;
   }
 }

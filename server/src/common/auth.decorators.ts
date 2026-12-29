@@ -6,6 +6,8 @@ export const Public = () => SetMetadata(IS_PUBLIC, true);
 
 export interface AuthUser {
   userId: string;
+  /** The caller's session (refresh-token family). */
+  sessionId: string;
 }
 
 /** The authenticated caller, set by AccessTokenGuard. */

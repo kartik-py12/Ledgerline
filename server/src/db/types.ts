@@ -174,6 +174,8 @@ export interface DeviceTokensTable {
   userId: string;
   token: string;
   platform: 'android' | 'wear' | 'ios' | 'web';
+  /** The session (refresh-token family) that registered it; null on rows from before 0004. */
+  sessionId: string | null;
   createdAt: Ts;
   lastSeenAt: Ts;
 }
