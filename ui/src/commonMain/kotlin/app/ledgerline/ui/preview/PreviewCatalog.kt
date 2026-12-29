@@ -141,7 +141,7 @@ object PreviewCatalog {
     }
 
     private fun todayEntry(id: String, toast: String? = null, state: () -> TodayUiState) =
-        PreviewScreen(id) { val s = state(); Phone(Tab.Today, toast = toast ?: (s as? TodayUiState.Content)?.toast, timelineBadge = !id.endsWith("empty"), askConnected = !id.endsWith("mac-asleep")) { TodayScreen(s, NoTodayActions) } }
+        PreviewScreen(id) { val s = state(); Phone(Tab.Today, toast = toast ?: (s as? TodayUiState.Content)?.toast, timelineBadge = !(id.endsWith("empty") || id.endsWith("loading")), askConnected = !id.endsWith("mac-asleep")) { TodayScreen(s, NoTodayActions) } }
 
     private fun today(): List<PreviewScreen> = listOf(
         todayEntry("today-content") { todayState(repo()) },

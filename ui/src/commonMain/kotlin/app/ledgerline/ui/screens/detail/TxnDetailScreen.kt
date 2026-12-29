@@ -81,7 +81,7 @@ private fun DetailContent(s: TxnDetailUiState.Content, actions: TxnDetailActions
     val r = s.row
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
-            Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 10.dp, end = Space.margin), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(actions::back)
                 Spacer(Modifier.weight(1f))
                 TextAction(if (s.editing) "Done" else "Edit", actions::toggleEdit)
