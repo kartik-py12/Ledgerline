@@ -34,8 +34,9 @@ object MacStatusModel {
             HubState.MAC_UNREACHABLE -> MacStatus("Mac asleep", true, true, MacStatus.Dot.HOLLOW)
             HubState.AGENT_STARTING -> MacStatus("One sec", true, true, MacStatus.Dot.HOLLOW)
             HubState.BUSY -> MacStatus(if (m.queue > 0) "Answering ${m.queue} first" else "Busy", true, true, MacStatus.Dot.HOLLOW)
-            HubState.USAGE_LIMITED -> MacStatus(untilText("AI resting"), true, false, MacStatus.Dot.ALERT)
-            HubState.BUDGET_PAUSED -> MacStatus("Daily AI limit reached", true, false, MacStatus.Dot.ALERT)
+            // Resting is a fact, not a fault (design.md §1.2, ui-review.md finding 30): hollow, not tangerine.
+            HubState.USAGE_LIMITED -> MacStatus(untilText("AI resting"), true, false, MacStatus.Dot.HOLLOW)
+            HubState.BUDGET_PAUSED -> MacStatus("Daily AI limit reached", true, false, MacStatus.Dot.HOLLOW)
             HubState.AUTH_NEEDED -> MacStatus("Fix on Mac", true, false, MacStatus.Dot.ALERT)
             HubState.VERSION_MISMATCH -> MacStatus("Update needed", true, false, MacStatus.Dot.ALERT)
             // A newer phone sent a state this watch doesn't know: keep Ask, let the phone decide.

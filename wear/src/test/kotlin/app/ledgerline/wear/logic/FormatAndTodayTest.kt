@@ -117,7 +117,7 @@ class TodayModelTest {
         val ui = TodayModel.of(dto, NOW, true, pendingSpent = 300_00, pendingCount = 2)
         assertEquals("₹290", TodayModel.of(dto, NOW, true).hero.rupees)
         assertTrue(ui.leftFraction < 0.01f && ui.leftFraction >= 0f)
-        assertEquals("₹300 waiting for phone", ui.pendingNote)
+        assertEquals("₹300 not synced yet", ui.pendingNote)
         val over = TodayModel.of(dto, NOW, true, pendingSpent = 400_00, pendingCount = 1)
         assertEquals(TodayUi.State.OVER, over.state)
     }

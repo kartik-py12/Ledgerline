@@ -17,20 +17,27 @@ object QuickAddModel {
         QuickPick("Canteen", Categories.FOOD, "Canteen"),
         QuickPick("Cab", Categories.TRANSPORT, "Cab"),
         QuickPick("Groceries", Categories.GROCERIES, null),
-        QuickPick("Shopping", Categories.SHOPPING, null),
-        QuickPick("Other", Categories.OTHER, null),
     )
 
+    /** Quick add is for small everyday spends: at most this many picks (one bezel row)... */
+    const val MAX_PICKS: Int = 4
+    /** ...and a payee only becomes a pick when it is small-ticket... */
+    const val SMALL_TICKET_MAX_PAISE: Long = 500_00
+    /** ...and recurring (a one-off big merchant is never a quick pick: ui-review.md finding 29). */
+    const val MIN_REPEATS: Int = 2
+
     /**
-     * Picks from history first: the most frequent recent debit payees that have a category
-     * (ties by most recent), then the defaults, without repeating a label, at most [max].
+     * Picks from history first: payees paid at least [MIN_REPEATS] times, every time for at most
+     * [SMALL_TICKET_MAX_PAISE], that have a category, most frequent first (ties by most recent); then
+     * the defaults, without repeating a label, at most [max].
      */
-    fun picks(recent: RecentDto?, max: Int = 6): List<QuickPick> {
+    fun picks(recent: RecentDto?, max: Int = MAX_PICKS): List<QuickPick> {
         val debits = recent?.items.orEmpty().filter { it.direction == WatchDirection.DEBIT && it.category != null && !it.counterparty.isNullOrBlank() }
         val fromHistory = debits.groupBy { RecentModel.titleCase(it.counterparty!!) }
+            .filterValues { rows -> rows.size >= MIN_REPEATS && rows.all { it.amount <= SMALL_TICKET_MAX_PAISE } }
             .entries.sortedWith(compareByDescending<Map.Entry<String, List<app.ledgerline.sync.TxnDto>>> { it.value.size }.thenByDescending { e -> e.value.maxOf { it.time } })
             .map { (name, rows) -> QuickPick(shortLabel(name), rows.first().category!!, name) }
-        return (fromHistory.take(3) + DEFAULT_PICKS).distinctBy { it.label.lowercase() }.take(max)
+        return (fromHistory.take(max - 1) + DEFAULT_PICKS).distinctBy { it.label.lowercase() }.take(max)
     }
 
     private fun shortLabel(name: String): String = if (name.length <= 12) name else name.split(' ').first().take(12)
@@ -44,7 +51,8 @@ object QuickAddModel {
         return all[(i + 1).mod(all.size)]
     }
 
-    fun accountLabel(a: AccountChoiceDto?): String = a?.name ?: "Default account"
+    /** The account chip reads as a source, not a payee: "from Slice". */
+    fun accountLabel(a: AccountChoiceDto?): String = "from " + (a?.name ?: "default")
 
     /** A client id unique enough for one owner's watch: time plus 48 random bits. */
     fun newClientId(now: Long, random: Random = Random.Default): String =

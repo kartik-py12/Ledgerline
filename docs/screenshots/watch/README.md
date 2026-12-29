@@ -24,4 +24,4 @@ Rendered from the real watch faces (`wear/src/main/kotlin/app/ledgerline/wear/fa
 - `watch-20-insights-preview.png`: Insights from the Mac
 - `watch-21-settings-preview.png`: Settings
 - `watch-22-tile-preview.png`: Tile: Ledgerline today
-- `watch-23-complication-preview.png`: Complications on a watch face
+- `watch-23-complication-preview.png`: Complications on a watch face: RANGED_VALUE (left) and SHORT_TEXT (right)

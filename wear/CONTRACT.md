@@ -19,9 +19,9 @@ The phone writes each as raw bytes: `PutDataRequest.create(path).setData(WatchCo
 
 | Path | DTO | Built with | Limit / trimming |
 |---|---|---|---|
-| `/ledgerline/today` | `TodayDto` (safeToSpend, spent, left, saveToday, savedToday, streak, smallWin, captureState, macState, daysLeft, nextIncome, needsReview, accounts, asOf) | `WatchMapper.today(book.today(now), captureState, now, mac, needsReview, accounts, defaultAccountId)` | 100 KB; drops free text |
-| `/ledgerline/recent` | `RecentDto` (last 10: id, direction, amount, counterparty, category, categoryName, account, time, status, needsReview, fromWatch) | `WatchMapper.recent(txns, now, categories, accounts, watchTxnIds)` | 10 rows; oldest dropped first |
-| `/ledgerline/goals` | `GoalsDto` (goals + top 5 wishes with lane, reason, dailySetAside, readyBy) | `WatchMapper.goals(goals, book.wishlistPlan(now), today, now)` | wishes dropped before goals |
+| `/ledgerline/today` | `TodayDto` (safeToSpend, spent, left, saveToday, savedToday, streak, smallWin, captureState, macState, daysLeft, nextIncome, needsReview, accounts, asOf, reflectedQuickAdds) | `WatchMapper.today(book.today(now), captureState, now, mac, needsReview, accounts, defaultAccountId, reflectedQuickAdds = WatchMapper.reflectedQuickAdds(book.ledger.evidence(), now))` | 100 KB; drops free text |
+| `/ledgerline/recent` | `RecentDto` (last 10: id, direction, amount, counterparty, category, categoryName, account, time, status, needsReview, fromWatch) | `WatchMapper.recent(txns, now, categories, accounts, watchTxnIds, idOf)`: counterparty through `PayeeScrub`; `idOf` = an opaque (HMAC) id, never the ledger id | 10 rows; oldest dropped first |
+| `/ledgerline/goals` | `GoalsDto` (goals + top 5 wishes with lane, reason, dailySetAside, readyBy; Buy now first, then Plan, Someday, cut after ordering) | `WatchMapper.goals(goals, book.wishlistPlan(now), today, now)` | wishes dropped before goals |
 | `/ledgerline/insights` | `InsightsDto` (cards: id, kind, title, body, speech, createdAt, asOf, stale) | from the hub's `insights.push` | top 5, fresh first, ≤ 8 KB |
 
 Publish `/today` on every ledger change, capture change and Mac-state change; the others when they change.
@@ -45,13 +45,20 @@ Quick add, phone side: `WatchMapper.validate(req, accounts, categories)`; if val
 `book.ingest(WatchMapper.quickAddEvidence(req, now))` then `book.edit(txnId, WatchMapper.quickAddEdits(req))`.
 The evidence is `(MANUAL, "watch:<clientId>")`, so a retried send is a `Duplicate` (reply `duplicate`), and the
 real payment captured later from a notification attaches to it by the usual fuzzy match. Reply `saved` with
-the txn id, then republish `/today` (the watch keeps the amount on its ring until a `/today` with a newer
-`asOf` arrives, so the ring never jumps back).
+the txn id (mapped with the same `idOf` as `/recent`), then republish `/today`. The watch keeps the amount on
+its ring until a `/today` lists the quick add's client id in `reflectedQuickAdds`, so the ring never jumps
+back and never counts it twice: no watch time is compared with a phone time, and the list changes the bytes
+even when the quick add merged into an already captured payment (totals unchanged), so the phone's
+unchanged-bytes skip still republishes. A `/today` without the field (older phone) falls back to `asOf`.
 
 Ask, phone side: map the hub's `ledger.answer` to `AskReply(status=answer, speech, title=display.title,
 lines=display.lines, followUp, unverified)`; `ledger.answer.progress` to `progress` with `stage`;
 `ledger.ask.queued` to `queued` with `position`; hub states to `failed` with `AskFailure`
-(`mac_unreachable` → `mac_asleep`, `away_lan_only` → `away`, `usage_limited` with `until`, ...). With
+(`mac_unreachable` → `mac_asleep`, `away_lan_only` → `away`, `usage_limited` with `until`, `revoked` → `revoked`,
+...). The phone sends the final reply within `WatchPaths.ASK_PHONE_DEADLINE_MS` (180 s, the hub client's ask
+timeout: on it, cancel on the Mac and reply `failed` + `timeout`). The watch waits that plus
+`ASK_TRANSIT_GRACE_MS` (it shows "Still working on your Mac" after 45 s of quiet) and, if it gives up first
+(phone unreachable), sends `/ledgerline/ask/cancel` itself. With
 `queueIfAway` and the Mac away, keep the ask (TTL 6 h), reply `failed` + `queuedForLater=true`, and post the
 answer as a notification later.
 

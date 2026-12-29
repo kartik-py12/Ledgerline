@@ -94,7 +94,9 @@ class WatchMapperTest {
         val dto = WatchMapper.goals(book.store.goals(), plans, month.today, now)
         assertEquals(book.store.goals().count { !it.archived }, dto.goals.size)
         assertEquals(minOf(5, plans.size), dto.wishes.size)
-        dto.wishes.zip(plans).forEach { (w, p) ->
+        // Buy now first, then Plan, then Someday; the planner's order within a lane (WatchGoalsOrderTest).
+        val rank = mapOf(Lane.BUY_NOW to 0, Lane.PLAN to 1, Lane.SOMEDAY to 2)
+        dto.wishes.zip(plans.sortedBy { rank.getValue(it.answer.lane) }).forEach { (w, p) ->
             assertEquals(p.wish.id, w.id)
             assertEquals(WatchMapper.lane(p.answer.lane), w.lane)
             assertEquals(p.answer.reason, w.reason)

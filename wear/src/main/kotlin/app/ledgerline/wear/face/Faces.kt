@@ -139,11 +139,17 @@ fun RecentLineItem(line: RecentLine, modifier: Modifier = Modifier, onRow: ((Rec
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    T(line.payee, WatchType.body(), maxLines = 1)
+                    T(line.payee, WatchType.body(), maxLines = 2)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        T(line.time, WatchType.numS())
+                        if (line.waiting) {
+                            // Not on the phone yet: a hollow dot, then the short tag.
+                            Dot(WatchColors.Paper2, hollow = true)
+                            Spacer(Modifier.width(4.dp))
+                        } else {
+                            T(line.time, WatchType.numS())
+                        }
                         line.tag?.let {
-                            Spacer(Modifier.width(5.dp))
+                            if (!line.waiting) Spacer(Modifier.width(5.dp))
                             T(it, WatchType.label(if (line.needsReview || line.struck) WatchColors.Tangerine else WatchColors.Paper2), maxLines = 1)
                         }
                     }
@@ -163,9 +169,10 @@ fun RecentDetailFace(row: RecentLine.Row, modifier: Modifier = Modifier) {
         Monogram(row.monogram)
         VSpace(6.dp)
         T(row.amount, WatchType.hero(if (row.credit) WatchColors.Credit else WatchColors.Paper).copy(fontSize = 32.sp, lineHeight = 34.sp), struck = row.struck)
-        T(row.payee, WatchType.body(), maxLines = 2)
+        T(row.payee, WatchType.body().copy(textAlign = TextAlign.Center), maxLines = 2)
         VSpace(4.dp)
-        T(row.detail, WatchType.label().copy(textAlign = TextAlign.Center))
+        // One item per line (time, category, account): a wrapped "a · b · c" leaves a dangling "·".
+        row.detailParts.forEach { T(it, WatchType.label().copy(textAlign = TextAlign.Center), maxLines = 1) }
         row.tag?.let { VSpace(4.dp); T(it, WatchType.label(WatchColors.Tangerine)) }
     }
 }
@@ -199,7 +206,7 @@ fun QuickAddFace(
             Spacer(Modifier.width(8.dp))
             NudgeButton(true, onClick = onPlus)
         }
-        T(note ?: "Turn the bezel", WatchType.numS(), maxLines = 1)
+        T(note ?: "Turn the bezel", WatchType.label(), maxLines = 1)
         VSpace(6.dp)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             picks.forEach { p -> SmallChip(p.label, selected = p == selected, onClick = { onPick(p) }) }
@@ -207,7 +214,7 @@ fun QuickAddFace(
         }
         VSpace(6.dp)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SmallChip(accountLabel, onClick = onAccount)
+            SmallChip(accountLabel, source = true, onClick = onAccount)
             Spacer(Modifier.width(8.dp))
             CheckButton(size = 48.dp, onClick = onAdd)
         }
@@ -233,9 +240,24 @@ fun QuickAddDoneFace(line: String, waitingNote: String?, modifier: Modifier = Mo
 // Goals and wishes (design.md §4.4)
 // ================================================================================================
 
+/** A goal: the percent sits inside the arc, so the name and figures get the full row (two lines each). */
 @Composable
-fun GoalItem(g: GoalsModel.GoalLine, modifier: Modifier = Modifier) {
-    WatchChip(g.name, modifier, secondary = g.detail, trailing = "${g.percent}%", leading = { MiniArc(g.fraction) })
+fun GoalItem(g: GoalsModel.GoalLine, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    Row(
+        modifier.fillMaxWidth().background(WatchColors.Night2, RoundedCornerShape(26.dp))
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
+            .semantics { contentDescription = "${g.name}, ${g.percent} percent, ${g.detail}" + (g.dateLine?.let { ", $it" } ?: "") },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MiniArc(g.fraction, label = g.percentText, size = 40.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            T(g.name, WatchType.body(), maxLines = 2)
+            T(g.detailWrapping, WatchType.numS(), maxLines = 2)
+            g.dateLine?.let { T(it, WatchType.label(), maxLines = 1) }
+        }
+    }
 }
 
 @Composable
@@ -252,11 +274,12 @@ fun WishItem(w: GoalsModel.WishLine, modifier: Modifier = Modifier, onClick: (()
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            T(w.name, WatchType.body(), maxLines = 1)
+            T(w.name, WatchType.body(), maxLines = 2)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 T(w.priceText, WatchType.numS())
-                Spacer(Modifier.width(5.dp))
-                T("· " + w.laneText, WatchType.label(laneColor), maxLines = 1)
+                Spacer(Modifier.width(6.dp))
+                if (w.lane == WatchLane.BUY_NOW) Stamp(w.stamp, WatchColors.Lime)
+                else T(w.laneText, WatchType.label(laneColor), maxLines = 1)
             }
         }
     }
@@ -291,9 +314,8 @@ fun AffordFace(state: AffordState, modifier: Modifier = Modifier, fmt: WatchForm
                 VSpace(6.dp)
                 T(ui.headline, WatchType.title().copy(textAlign = TextAlign.Center, fontSize = 17.sp), maxLines = 3)
                 VSpace(4.dp)
-                T(ui.roomLine, WatchType.numS(WatchColors.Paper))
-                VSpace(6.dp)
-                T(ui.reason, WatchType.label().copy(textAlign = TextAlign.Center), maxLines = 4)
+                T(ui.roomLine, WatchType.label(WatchColors.Paper))
+                ui.reason?.let { VSpace(6.dp); T(it, WatchType.label().copy(textAlign = TextAlign.Center), maxLines = 4) }
             }
             is AffordState.Failed -> {
                 T(state.item, WatchType.title(), maxLines = 2)
@@ -321,6 +343,9 @@ fun AskFace(
     onMic: () -> Unit = {},
     onAgain: () -> Unit = {},
     onAskLater: (() -> Unit)? = null,
+    /** Answers without the Mac, offered when it is resting (null hides them). */
+    onTodayRoom: (() -> Unit)? = null,
+    onGoals: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         T("ASK", WatchType.caps())
@@ -368,13 +393,19 @@ fun AskFace(
             }
             is AskState.Failed -> {
                 state.question?.let { T("“$it”", WatchType.label().copy(textAlign = TextAlign.Center), maxLines = 2); VSpace(6.dp) }
-                T(state.message, WatchType.body(WatchColors.Tangerine).copy(textAlign = TextAlign.Center), maxLines = 3)
+                // Tangerine only for real problems; a resting Mac is just a fact (design.md §1.2).
+                T(state.message, WatchType.body(if (state.alert) WatchColors.Tangerine else WatchColors.Paper2).copy(textAlign = TextAlign.Center), maxLines = 3)
                 VSpace(8.dp)
                 if (state.canAskLater && onAskLater != null) {
                     SmallChip("Ask when it's back", selected = true, onClick = onAskLater)
                     VSpace(6.dp)
                 }
-                SmallChip("Try again", onClick = onAgain)
+                if (state.offersLocal) {
+                    // Stacked: side by side they don't fit the round screen without wrapping a word.
+                    onTodayRoom?.let { SmallChip("Today's room", onClick = it); VSpace(6.dp) }
+                    onGoals?.let { SmallChip("Goals", onClick = it); VSpace(6.dp) }
+                }
+                if (state.canRetry) SmallChip("Try again", onClick = onAgain)
             }
         }
     }
@@ -412,6 +443,6 @@ fun InsightItem(title: String, body: String, meta: String, stale: Boolean, modif
 }
 
 @Composable
-fun SettingRow(label: String, value: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
-    WatchChip(label, modifier, secondary = value, onClick = onClick)
+fun SettingRow(label: String, value: String, modifier: Modifier = Modifier, mono: Boolean = false, onClick: (() -> Unit)? = null) {
+    WatchChip(label, modifier, secondary = value, secondaryMono = mono, onClick = onClick)
 }
