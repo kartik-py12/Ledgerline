@@ -1,5 +1,9 @@
 package app.ledgerline.ui.screens.today
 
+import app.ledgerline.ui.screens.forms.FormActions
+import app.ledgerline.ui.screens.forms.FormHost
+import app.ledgerline.ui.screens.forms.FormState
+
 import app.ledgerline.core.CategoryKind
 import app.ledgerline.core.Direction
 import app.ledgerline.core.MoneyFormat
@@ -41,7 +45,7 @@ sealed interface TodayUiState {
     data class Error(val message: String) : TodayUiState
 
     /** Set up, but no income known and no payments: ask for the income date. */
-    data class Empty(val header: TodayHeader) : TodayUiState
+    data class Empty(val header: TodayHeader, val form: FormState? = null, val toast: String? = null) : TodayUiState
 
     data class Content(
         val header: TodayHeader,
@@ -63,13 +67,19 @@ sealed interface TodayUiState {
         val monthNote: String?,
         val howWeGot: List<HowLine>,
         val tomorrowRoomPaise: Long?,
+        /** Under the save row when the next set-aside lands a round number: "Tomorrow makes 10". */
+        val nextMilestone: String? = null,
+        /** The over-spend sentence (also the arrival note when a payment tips the day over). */
+        val overNote: String? = null,
+        /** "You have ₹12,680 right now", above the how-we-got table (which starts at the start of today). */
+        val spendableNowPaise: Long = 0,
         val arrival: Arrival? = null,
         val sheet: TodaySheet = TodaySheet.None,
         val toast: String? = null,
     ) : TodayUiState
 }
 
-interface TodayActions {
+interface TodayActions : FormActions {
     fun openSheet(sheet: TodaySheet) {}
     fun setAsideNow() {}
     fun resumeCapture() {}
@@ -92,6 +102,11 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
     private var arrival: Arrival? = null
     private var sheet = TodaySheet.None
     private var toast: String? = null
+    val forms = FormHost(repo, ::refresh) { toast = it }
+    override fun addIncome() = forms.openIncome()
+    override fun editForm(f: FormState) = forms.editForm(f)
+    override fun saveForm() = forms.saveForm()
+    override fun closeForm() = forms.closeForm()
 
     override fun errorState(e: Throwable) = TodayUiState.Error(e.message ?: "Couldn't open your ledger")
 
@@ -110,7 +125,7 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
             degradedSource = Chips.degraded(capture)?.let(Chips::sourceName),
         )
         val all = repo.transactions()
-        if (all.isEmpty() && repo.inputs().incomes.isEmpty()) return TodayUiState.Empty(header)
+        if (all.isEmpty() && repo.inputs().incomes.isEmpty()) return TodayUiState.Empty(header, forms.state, toast)
 
         val dayStart = repo.model.days.startOf(date)
         val todays = all.filter { it.occurredAt >= dayStart && it.occurredAt < repo.model.days.endOf(date) }.sortedByDescending { it.occurredAt }
@@ -123,7 +138,7 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
             val fresh = todays.firstOrNull { it.id !in prev && it.direction == Direction.DEBIT && ctx.isDayToDay(it) }
             if (fresh != null) {
                 val name = ctx.displayName(fresh)
-                arrival = Arrival(fresh.id, arrivalNote(fresh.amountPaise, name, today.leftTodayPaise, tomorrowRoom(today)))
+                arrival = Arrival(fresh.id, if (today.leftTodayPaise >= 0) "${Fmt.money(fresh.amountPaise)} at $name. Still ${Fmt.money(today.leftTodayPaise)} for today." else overNote(today))
             }
         }
         known = ids
@@ -142,14 +157,13 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
         val setAside = today.balanceAtDayStartPaise - today.billsBeforeIncomePaise - today.bufferPaise - today.freeCashPaise - today.earmarkedPaise
         val billNames = today.billsBeforeIncome.joinToString(", ") { it.name.substringBefore(' ') }
         val how = listOf(
-            HowLine("Spendable now", today.spendableBalancePaise, ""),
             HowLine("At start of today", today.balanceAtDayStartPaise, ""),
             HowLine("Bills before $until" + if (billNames.isNotEmpty()) " ($billNames)" else "", today.billsBeforeIncomePaise, "−"),
             HowLine("Safety buffer", today.bufferPaise, "−"),
             HowLine("Savings set-asides to $until", setAside, "−", if (today.saveTodayPaise > 0) "${Fmt.money(today.saveTodayPaise)} × ${today.daysLeft}" else null),
         ) + (if (today.earmarkedPaise > 0) listOf(HowLine("Already saved in goals", today.earmarkedPaise, "−")) else emptyList()) + listOf(
             HowLine("Free until $until", today.freeCashPaise, "=", total = true),
-            HowLine("÷ ${today.daysLeft} days", today.safeToSpendTodayPaise, "", total = true),
+            HowLine("Over ${today.daysLeft} days", today.safeToSpendTodayPaise, "÷", total = true),
         )
         return TodayUiState.Content(
             header = header,
@@ -171,6 +185,9 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
             monthNote = if (rent > 0) "Rent ${Fmt.whole(rent)} is in there." else null,
             howWeGot = how,
             tomorrowRoomPaise = if (today.overspent) tomorrowRoom(today) else null,
+            nextMilestone = nextMilestone(today),
+            overNote = if (today.overspent) overNote(today) else null,
+            spendableNowPaise = today.spendableBalancePaise,
             arrival = arrival,
             sheet = sheet,
             toast = toast,
@@ -183,15 +200,31 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
         return if (d <= 0 || free <= 0) 0 else free / d
     }
 
-    private fun arrivalNote(amount: Long, name: String, left: Long, tomorrow: Long): String =
-        if (left >= 0) "${Fmt.money(amount)} at $name. Still ${Fmt.money(left)} for today."
-        else "${Fmt.money(-left)} over today. Tomorrow's room is ${Fmt.money(tomorrow)} to make up for it."
+    /** design.md 5: information plus a way forward. "₹59.41 over today. Tomorrow's room is ₹479.19 instead of ₹484.59." */
+    private fun overNote(t: app.ledgerline.core.money.TodayView): String =
+        "${Fmt.money(-t.leftTodayPaise)} over today. Tomorrow's room is ${Fmt.money(tomorrowRoom(t))} instead of ${Fmt.money(t.safeToSpendTodayPaise)}."
 
+    /** "Tomorrow makes 10" when the next met day lands on a multiple of five (the tally's cross-stroke). */
+    private fun nextMilestone(t: app.ledgerline.core.money.TodayView): String? {
+        if (t.saveTodayPaise <= 0) return null
+        val next = t.streakDays + if (t.saveMet) 1 else 0
+        if (next <= 0) return null
+        return when {
+            t.saveMet && next % 5 == 0 -> "Tomorrow makes $next"
+            !t.saveMet && (t.streakDays + 1) % 5 == 0 -> "Today makes ${t.streakDays + 1}"
+            else -> null
+        }
+    }
+
+    /**
+     * The motivation lines under the save row. The save row already says "Done · 9 days in a row", so a
+     * met day never repeats the streak here: the slots go to the next real wins (a goal milestone, a
+     * no-spend day, a category under pace). Late in the evening an unmet day gets the nudge instead.
+     */
     private fun notes(t: app.ledgerline.core.money.TodayView, now: Long): List<String> {
         val out = ArrayList<String>()
         val hour = ((now - repo.model.days.startOf(t.date)) / 3_600_000L).toInt()
-        if (t.saveMet) out += "Saved ${Fmt.money(t.savedTodayPaise)} today: ${t.streakDays} days in a row."
-        else if (t.saveTodayPaise > 0 && hour >= 21) {
+        if (!t.saveMet && t.saveTodayPaise > 0 && hour >= 21) {
             val toGo = t.saveTodayPaise - t.savedTodayPaise
             out += "${Fmt.money(toGo)} to set aside before midnight keeps your ${t.streakDays}-day run going."
         }

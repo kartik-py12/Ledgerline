@@ -49,6 +49,9 @@ data class CaptureStatus(
     val capturedToday: Int,
 )
 
+/** The item an afford answer is about. [onList]: already on the wishlist. */
+data class WishRef(val name: String, val pricePaise: Long, val onList: Boolean, val dailyPaise: Long? = null, val readyByIso: String? = null)
+
 enum class AskStage { READING_LEDGER, SEARCHING_WEB, WRITING }
 
 sealed interface AskOutcome {
@@ -61,6 +64,12 @@ sealed interface AskOutcome {
         val fromMac: Boolean,
         val asOf: Long,
         val webChecked: Boolean = true,
+        /** Caps verdict stamp ("PLAN FOR IT"), the same words as the Goals afford result. */
+        val verdict: String? = null,
+        /** The one figure the answer turns on; drawn highlighted ("₹261 a day"). Defaults to numbers.first(). */
+        val keyFigure: InsightNumber? = null,
+        /** Set when the answer is about buying something, so the sheet can offer the wishlist actions. */
+        val wish: WishRef? = null,
     ) : AskOutcome
 
     /** Parsed on the phone with no AI ("250 chai from Slice"). */
@@ -128,6 +137,45 @@ interface LedgerRepository {
     fun turnOffMacAi() {
         setHubState(HubStatus(HubState.OFF, receipt = ForgetReceipt(12, 3_250_000, now() + 10 * 60_000L)))
     }
+
+    // ---- Money facts the owner enters (first-run setup and the management forms) ----
+    // The Android app implements these over its LedgerBook; FakeRepository implements them for previews
+    // and tests. Defaults throw so an app that hasn't wired one yet fails loudly instead of silently
+    // dropping what the owner typed. Amounts are paise; dates are ISO yyyy-mm-dd in the owner's zone;
+    // schedule is "monthly" | "weekly" | "biweekly" (anchored on nextDateIso).
+
+    /** kind: "bank" | "wallet" | "cash" | "card" (lowercase AccountKind). Cards are not spendable. */
+    fun addAccount(name: String, kind: String, openingPaise: Long, last4: String?): Unit = throw NotImplementedError("app")
+    fun updateAccount(id: String, name: String, kind: String, openingPaise: Long, last4: String?): Unit = throw NotImplementedError("app")
+    /** Archives the account: its past payments stay, it drops out of balances and pickers. */
+    fun deleteAccount(id: String): Unit = throw NotImplementedError("app")
+
+    /** Sets the main income (replaces the one before it). */
+    fun setIncome(amountPaise: Long, schedule: String, nextDateIso: String): Unit = throw NotImplementedError("app")
+
+    fun addBill(name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?): Unit = throw NotImplementedError("app")
+    fun updateBill(id: String, name: String, amountPaise: Long, schedule: String, nextDateIso: String, accountId: String?): Unit = throw NotImplementedError("app")
+    fun removeBill(id: String): Unit = throw NotImplementedError("app")
+
+    fun addGoal(name: String, targetPaise: Long, dateIso: String?, reason: String?): Unit = throw NotImplementedError("app")
+    /** Keeps what is already saved. */
+    fun updateGoal(id: String, name: String, targetPaise: Long, dateIso: String?, reason: String?): Unit = throw NotImplementedError("app")
+
+    /** wantLevel 1..5. */
+    fun addWish(name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?): Unit = throw NotImplementedError("app")
+    fun updateWish(id: String, name: String, pricePaise: Long, wantLevel: Int, goalId: String?, link: String?): Unit = throw NotImplementedError("app")
+    /** Takes the wish out of planning (kept in history). */
+    fun markWishBought(id: String): Unit = throw NotImplementedError("app")
+
+    /** Undoes [separate]: the evidence may match its payment again. No-op until the app wires it. */
+    fun unseparate(evidenceId: String) {}
+
+    /**
+     * Undo for a quick add: removes the manual payment [txnId] the owner just added. Not part of the
+     * money-facts list above; the Ask sheet offers Undo only where [quickAddUndoable] says the app wired it.
+     */
+    val quickAddUndoable: Boolean get() = false
+    fun removeQuickAdd(txnId: String) {}
 
     /** Asks the assistant; [onStage] reports progress while the Mac works. */
     suspend fun ask(question: String, onStage: (AskStage) -> Unit): AskOutcome

@@ -81,7 +81,7 @@ private fun DetailContent(s: TxnDetailUiState.Content, actions: TxnDetailActions
     val r = s.row
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
-            Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 10.dp, end = Space.margin), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(actions::back)
                 Spacer(Modifier.weight(1f))
                 TextAction(if (s.editing) "Done" else "Edit", actions::toggleEdit)
@@ -96,9 +96,13 @@ private fun DetailContent(s: TxnDetailUiState.Content, actions: TxnDetailActions
             }
             Spacer(Modifier.height(18.dp))
             Box(Modifier.padding(horizontal = Space.margin)) {
-                HighlightNumber(
-                    r.amountPaise, t.hero.copy(color = if (r.credit) c.credit else c.ink), showPaise = r.amountPaise % 100 != 0L, struck = r.struck,
-                )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    // Credits always carry their "+" (design.md 1.1), on the hero too.
+                    if (r.credit && !r.ownTransfer) Text("+", style = t.hero.copy(color = c.credit))
+                    HighlightNumber(
+                        r.amountPaise, t.hero.copy(color = if (r.credit && !r.ownTransfer) c.credit else c.ink), showPaise = r.amountPaise % 100 != 0L, struck = r.struck,
+                    )
+                }
             }
             if (s.statusCaps != null) {
                 Spacer(Modifier.height(6.dp))
@@ -143,10 +147,10 @@ private fun DetailContent(s: TxnDetailUiState.Content, actions: TxnDetailActions
                     Modifier.fillMaxWidth().clickable { actions.askSeparate(e.evidenceId) }.heightIn(min = 52.dp).padding(horizontal = Space.margin, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(e.time, style = t.numS.copy(color = c.ink), modifier = Modifier.width(96.dp), maxLines = 2)
+                    Text(e.time, style = t.numS.copy(color = c.ink), modifier = Modifier.width(104.dp), maxLines = 2, softWrap = false)
                     Column(Modifier.weight(1f)) {
                         Text(e.source, style = t.label.copy(color = c.ink, fontWeight = FontWeight.SemiBold), maxLines = 1)
-                        Text(e.excerpt, style = t.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(e.excerpt, style = t.label, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false)
                     }
                     if (e.delta != null) Text(e.delta, style = t.numS)
                 }
@@ -176,11 +180,12 @@ private fun BoxScope.DetailSheets(s: TxnDetailUiState.Content, actions: TxnDetai
         DetailSheet.Category -> Sheet(close, title = "Category", heightFraction = 0.78f) {
             Column(Modifier.weight(1f).verticalScroll(app.ledgerline.ui.components.screenScroll())) {
                 s.categories.forEach { cat ->
+                    // Monogram stamps (no meaningless grey squares); the current one carries an ink check.
                     Row(Modifier.fillMaxWidth().clickable { actions.pickCategory(cat.id) }.heightIn(min = 52.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(10.dp).background(if (cat.selected) c.lime else c.rule2))
+                        Stamp(app.ledgerline.ui.components.initials(cat.name), size = 28.dp, fill = if (cat.selected) c.lime else c.paper2)
                         Spacer(Modifier.width(14.dp))
                         Text(cat.name, style = t.body.copy(fontWeight = if (cat.selected) FontWeight.SemiBold else FontWeight.Normal), modifier = Modifier.weight(1f))
-                        if (cat.selected) Text("Current", style = t.label)
+                        if (cat.selected) app.ledgerline.ui.components.Glyph(app.ledgerline.ui.components.G.Check, size = 18.dp, color = c.ink, stroke = 2.4f)
                     }
                     Rule()
                 }

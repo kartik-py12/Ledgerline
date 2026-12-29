@@ -1,5 +1,7 @@
 package app.ledgerline.ui.screens.goals
 
+import app.ledgerline.ui.screens.forms.FormSheet
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,9 +60,9 @@ fun GoalsScreen(state: GoalsUiState, actions: GoalsActions) {
                 is GoalsUiState.Error -> EmptyState("Couldn't load goals", state.message, action = "Try again")
                 is GoalsUiState.Content -> GoalsContent(state, actions)
             }
-            Spacer(Modifier.height(96.dp))
+            Spacer(Modifier.height(32.dp))
         }
-        if (state is GoalsUiState.Content) GoalsSheets(state, actions)
+        if (state is GoalsUiState.Content) { GoalsSheets(state, actions); FormSheet(state.form, actions) }
     }
 }
 
@@ -92,7 +94,8 @@ private fun GoalsContent(s: GoalsUiState.Content, actions: GoalsActions) {
             Column(Modifier.fillMaxWidth().clickable { actions.openGoal(g.id) }.heightIn(min = 112.dp).padding(horizontal = Space.margin, vertical = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(g.name, style = t.subtitle, modifier = Modifier.weight(1f))
-                    Text("${Fmt.whole(g.savedPaise)} / ${Fmt.whole(g.targetPaise)}", style = t.num)
+                    Text(Fmt.whole(g.savedPaise), style = t.num)
+                    Text(" / ${Fmt.whole(g.targetPaise)}", style = t.num.copy(color = c.ink2))
                 }
                 Spacer(Modifier.height(10.dp))
                 ProgressBar(g.fraction, milestoneAt = g.milestoneAt, full = g.reached)
@@ -106,10 +109,11 @@ private fun GoalsContent(s: GoalsUiState.Content, actions: GoalsActions) {
     Caps("Wishlist")
     SegmentedFilter(Lane.entries.map { it.label to (s.laneCounts[it] ?: 0) }, s.lane.ordinal, { actions.setLane(Lane.entries[it]) })
     if (s.wishes.isEmpty()) {
-        EmptyState("Keep a list of things you want.", "I'll tell you which ones fit now and which need a plan.")
+        if (s.laneCounts.values.sum() == 0) EmptyState("Keep a list of things you want.", "I'll tell you which ones fit now and which need a plan.", action = "Add a wish", onAction = actions::addWish)
+        else EmptyState("Nothing in ${s.lane.label.lowercase()}.", "Your other wishes are in the next lane.")
     }
     s.wishes.forEach { w ->
-        Column(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 16.dp)) {
+        Column(Modifier.fillMaxWidth().clickable { actions.editWish(w.id) }.padding(horizontal = Space.margin, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Text(w.name, style = t.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(12.dp))
@@ -122,7 +126,7 @@ private fun GoalsContent(s: GoalsUiState.Content, actions: GoalsActions) {
             Text(w.reason, style = t.label)
             when (w.lane) {
                 Lane.BUY_NOW -> { Spacer(Modifier.height(12.dp)); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LButton("Mark bought", { actions.markBought(w.id) }, compact = true); LButton("Not now", {}, kind = ButtonKind.Outline, compact = true) } }
+                    LButton("Mark bought", { actions.markBought(w.id) }, compact = true); LButton("Not now", { actions.notNow(w.id) }, kind = ButtonKind.Outline, compact = true) } }
                 Lane.PLAN -> { Spacer(Modifier.height(12.dp)); LButton("Start setting aside", { actions.startPlan(w.id) }, compact = true) }
                 Lane.SOMEDAY -> {}
             }
@@ -130,7 +134,7 @@ private fun GoalsContent(s: GoalsUiState.Content, actions: GoalsActions) {
         Rule()
     }
     Spacer(Modifier.height(32.dp))
-    AffordBlock(s.afford, actions)
+    AffordBlock(s.afford, s.affordVerdict, s.affordReason, actions)
 }
 
 @Composable
@@ -142,7 +146,7 @@ private fun WantSquares(n: Int) {
 }
 
 @Composable
-private fun AffordBlock(f: AffordForm, actions: GoalsActions) {
+private fun AffordBlock(f: AffordForm, verdict: String?, reason: String?, actions: GoalsActions) {
     val c = Ledger.colors
     val t = Ledger.type
     Column(Modifier.fillMaxWidth().background(c.paper2)) {
@@ -152,22 +156,18 @@ private fun AffordBlock(f: AffordForm, actions: GoalsActions) {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Field(f.name, "What is it?", { actions.editAfford(it, f.priceText) }, Modifier.weight(1.6f))
-                Field(f.priceText, "₹ amount", { actions.editAfford(f.name, it) }, Modifier.weight(1f), number = true)
+                Field(f.priceText, "amount", { actions.editAfford(f.name, it) }, Modifier.weight(1f), number = true)
             }
             Spacer(Modifier.height(10.dp))
             LButton("Check", actions::checkAfford, Modifier.fillMaxWidth(), compact = true)
             val a = f.answer
-            if (a != null) {
+            if (a != null && verdict != null) {
                 Spacer(Modifier.height(16.dp))
-                when (a.lane) {
-                    Lane.BUY_NOW -> Tag("Buy now", filled = c.lime, color = c.ink)
-                    Lane.PLAN -> Tag("Plan for it", color = c.ink)
-                    Lane.SOMEDAY -> Tag("Someday")
-                }
+                app.ledgerline.ui.screens.ask.VerdictStamp(verdict)
                 Spacer(Modifier.height(8.dp))
-                Text(a.reason, style = t.body)
+                Text(reason ?: a.reason, style = t.body)
                 Spacer(Modifier.height(8.dp))
-                TextAction("Add to wishlist", {})
+                TextAction("Add to wishlist", actions::addAffordToWishlist, flushEnd = false, flushStart = true)
             }
         }
         Rule(full = true)
@@ -178,10 +178,14 @@ private fun AffordBlock(f: AffordForm, actions: GoalsActions) {
 private fun Field(value: String, hint: String, onChange: (String) -> Unit, modifier: Modifier, number: Boolean = false) {
     val c = Ledger.colors
     val t = Ledger.type
-    Box(modifier.height(48.dp).clip(RoundedCornerShape(12.dp)).background(c.sheet).border(1.dp, c.rule2, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-        if (value.isEmpty()) Text(hint, style = t.body.copy(color = c.ink3))
-        BasicTextField(value, onChange, textStyle = if (number) t.num else t.body, singleLine = true, cursorBrush = SolidColor(c.ink),
-            keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text), modifier = Modifier.fillMaxWidth())
+    Row(modifier.height(48.dp).clip(RoundedCornerShape(12.dp)).background(c.sheet).border(1.dp, c.rule2, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // A persistent ₹ prefix for amounts: it stays once the field is filled.
+        if (number) { Text("₹", style = t.num.copy(color = c.ink2)); Spacer(Modifier.width(6.dp)) }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) Text(hint, style = (if (number) t.num else t.body).copy(color = c.ink3))
+            BasicTextField(value, onChange, textStyle = if (number) t.num else t.body, singleLine = true, cursorBrush = SolidColor(c.ink),
+                keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text), modifier = Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -192,7 +196,7 @@ private fun androidx.compose.foundation.layout.BoxScope.GoalsSheets(s: GoalsUiSt
         GoalsSheet.None -> {}
         GoalsSheet.Goal -> s.sheetGoal?.let { g ->
             Sheet(actions::closeSheet, title = g.name) {
-                Text("${Fmt.whole(g.savedPaise)} of ${Fmt.whole(g.targetPaise)} · ${(g.fraction * 100).toInt()}%", style = t.num, modifier = Modifier.padding(horizontal = Space.margin))
+                Text("${Fmt.whole(g.savedPaise)} of ${Fmt.whole(g.targetPaise)} · ${Fmt.percent(g.savedPaise, g.targetPaise)}%", style = t.num, modifier = Modifier.padding(horizontal = Space.margin))
                 Spacer(Modifier.height(10.dp))
                 Box(Modifier.padding(horizontal = Space.margin)) { ProgressBar(g.fraction, milestoneAt = g.milestoneAt) }
                 Spacer(Modifier.height(18.dp))
@@ -209,15 +213,15 @@ private fun androidx.compose.foundation.layout.BoxScope.GoalsSheets(s: GoalsUiSt
                 Spacer(Modifier.height(16.dp))
                 if (g.dailyPaise > 0) LButton("Set aside ${Fmt.money(g.dailyPaise)} now", { actions.setAsideNow(g.id, g.dailyPaise) }, Modifier.fillMaxWidth().padding(horizontal = Space.margin))
                 else LButton("Set aside ₹500 now", { actions.setAsideNow(g.id, 500_00) }, Modifier.fillMaxWidth().padding(horizontal = Space.margin))
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) { TextAction("Edit target or date", {}); Spacer(Modifier.weight(1f)); TextAction("Archive", {}, color = Ledger.colors.ink2) }
+                Row(Modifier.padding(horizontal = Space.margin, vertical = 6.dp)) { TextAction("Edit target or date", { actions.editGoal(g.id) }, flushEnd = false, flushStart = true) }
             }
         }
         GoalsSheet.Add -> Sheet(actions::closeSheet, title = "Add") {
             Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(Modifier.weight(1f).border(1.dp, Ledger.colors.rule2, RoundedCornerShape(12.dp)).padding(16.dp)) {
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).border(1.dp, Ledger.colors.rule2, RoundedCornerShape(12.dp)).clickable(onClick = actions::addGoal).padding(16.dp)) {
                     Text("A goal", style = t.subtitle); Text("Something to save toward, with or without a date.", style = t.label)
                 }
-                Column(Modifier.weight(1f).border(1.dp, Ledger.colors.rule2, RoundedCornerShape(12.dp)).padding(16.dp)) {
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).border(1.dp, Ledger.colors.rule2, RoundedCornerShape(12.dp)).clickable(onClick = actions::addWish).padding(16.dp)) {
                     Text("A wish", style = t.subtitle); Text("Something you'd like to buy. I'll say when it fits.", style = t.label)
                 }
             }

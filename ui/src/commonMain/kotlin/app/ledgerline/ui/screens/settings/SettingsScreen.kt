@@ -1,5 +1,10 @@
 package app.ledgerline.ui.screens.settings
 
+import app.ledgerline.ui.screens.forms.FormActions
+import app.ledgerline.ui.screens.forms.FormHost
+import app.ledgerline.ui.screens.forms.FormSheet
+import app.ledgerline.ui.screens.forms.FormState
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -47,9 +52,9 @@ data class SettingGroup(val title: String, val rows: List<SettingRow>)
 
 enum class SettingsSheet { None, TurnOffMac, Receipt }
 
-data class SettingsUiState(val groups: List<SettingGroup>, val sheet: SettingsSheet, val receipt: ForgetReceipt?, val macName: String)
+data class SettingsUiState(val groups: List<SettingGroup>, val sheet: SettingsSheet, val receipt: ForgetReceipt?, val macName: String, val form: FormState? = null, val toast: String? = null)
 
-interface SettingsActions {
+interface SettingsActions : FormActions {
     fun back() {}
     fun open(key: String) {}
     fun toggle(key: String, on: Boolean) {}
@@ -60,6 +65,12 @@ interface SettingsActions {
 class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
     Presenter<SettingsUiState>(repo, scope, SettingsUiState(emptyList(), SettingsSheet.None, null, "")), SettingsActions {
     private var sheet = SettingsSheet.None
+    private var toast: String? = null
+    val forms = FormHost(repo, ::refresh) { toast = it }
+    override fun editForm(f: FormState) = forms.editForm(f)
+    override fun saveForm() = forms.saveForm()
+    override fun closeForm() = forms.closeForm()
+    fun clearToast() { toast = null; refresh() }
 
     override fun errorState(e: Throwable) = SettingsUiState(emptyList(), SettingsSheet.None, null, "")
 
@@ -68,13 +79,21 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
         val s = repo.settings()
         val hub = repo.hub()
         val income = inputs.incomes.firstOrNull()
-        val incomeText = income?.let { i -> "${Fmt.whole(i.amountPaise)}" + ((i.schedule as? Schedule.Monthly)?.let { " on the ${ordinal(it.dayOfMonth)}" } ?: "") } ?: "Not set"
+        val incomeText = income?.let { i ->
+            Fmt.whole(i.amountPaise) + when (val sc = i.schedule) {
+                is Schedule.Monthly -> " on the ${ordinal(sc.dayOfMonth)}"
+                is Schedule.Weekly -> " weekly"
+                is Schedule.Once -> if (inputs.incomes.size > 1) " every 2 weeks" else ""
+                else -> ""
+            }
+        } ?: "Not set"
         val macOn = hub.state != HubState.OFF && hub.state != HubState.NOT_SET_UP
         val groups = listOf(
             SettingGroup("Money", listOf(
                 SettingRow("income", "Income", incomeText),
                 SettingRow("buffer", "Safety buffer", Fmt.whole(inputs.settings.safetyBufferPaise)),
-                SettingRow("bills", "Bills", "${inputs.bills.size}"),
+                SettingRow("bills", "Bills and autopay", if (inputs.bills.isEmpty()) "None yet" else "${inputs.bills.size}"),
+                SettingRow("accounts", "Accounts", "${repo.accounts().count { !it.archived }}"),
                 SettingRow("budgets", "Category budgets", "${inputs.categories.count { (it.monthlyBudgetPaise ?: 0) > 0 }}"),
             )),
             SettingGroup("Capture", listOf(
@@ -99,12 +118,17 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
                 SettingRow("about", "About and licences", "v0.1"),
             )),
         )
-        return SettingsUiState(groups, sheet, hub.receipt, hub.macName)
+        return SettingsUiState(groups, sheet, hub.receipt, hub.macName, forms.state, toast)
     }
 
     private fun ordinal(n: Int) = "$n" + when { n in 11..13 -> "th"; n % 10 == 1 -> "st"; n % 10 == 2 -> "nd"; n % 10 == 3 -> "rd"; else -> "th" }
 
-    override fun open(key: String) { if (key == "turnoff") { sheet = SettingsSheet.TurnOffMac; refresh() } }
+    override fun open(key: String) {
+        when (key) {
+            "turnoff" -> { sheet = SettingsSheet.TurnOffMac; refresh() }
+            "income" -> forms.openIncome()
+        }
+    }
     override fun closeSheet() { sheet = SettingsSheet.None; refresh() }
     override fun toggle(key: String, on: Boolean) {
         val s = repo.settings()
@@ -146,6 +170,7 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
             Spacer(Modifier.height(48.dp))
         }
         SettingsSheets(state, actions)
+        FormSheet(state.form, actions)
     }
 }
 

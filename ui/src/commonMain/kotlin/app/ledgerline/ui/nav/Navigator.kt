@@ -11,6 +11,7 @@ sealed interface Route {
     data class Txn(val id: String) : Route
     data class Group(val id: String) : Route
     data object Accounts : Route
+    data object Bills : Route
     data object Capture : Route
     data object Settings : Route
     data object Onboarding : Route

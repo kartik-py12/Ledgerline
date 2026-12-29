@@ -40,6 +40,8 @@ data class RowModel(
     val person: Boolean,
     val occurredAt: Long,
     val countsAsSpend: Boolean,
+    /** Money moved between your own accounts: ink2, "⇄", no "+", left out of In and Out. */
+    val ownTransfer: Boolean = false,
 )
 
 /** Lookups shared by every row in one build. */
@@ -65,6 +67,8 @@ class RowContext(val repo: LedgerRepository) {
     fun isPerson(name: String?): Boolean = name != null && Names.normalise(name) in people
 
     fun isDayToDay(t: Transaction): Boolean = repo.model.isDayToDaySpend(t, inputs, billIds)
+
+    fun isOwnTransfer(t: Transaction): Boolean = categories[t.categoryId]?.kind == CategoryKind.TRANSFER
 
     fun row(t: Transaction, showDate: Boolean = false): RowModel {
         val evidence = repo.evidenceOf(t.id)
@@ -94,6 +98,7 @@ class RowContext(val repo: LedgerRepository) {
             struck = struck, statusTag = statusTag, sources = sources, confidence = t.confidence, needsReview = t.needsReview,
             tagLine = tagLine(t), stamp = stamp, stampMono = mono, person = isPerson(title), occurredAt = t.occurredAt,
             countsAsSpend = isDayToDay(t),
+            ownTransfer = isOwnTransfer(t),
         )
     }
 

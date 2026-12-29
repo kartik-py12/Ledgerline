@@ -59,7 +59,8 @@ data class HubStatus(
 enum class InsightKind { DIGEST, TREND, ALERT, GOAL, WISH, TIP, ANSWER }
 enum class Confidence { HIGH, MEDIUM, LOW }
 
-data class InsightNumber(val label: String, val paise: Long)
+/** A figure an insight or answer turns on; [suffix] follows the amount when drawn (" a day"). */
+data class InsightNumber(val label: String, val paise: Long, val suffix: String = "")
 
 /** An insight card from the Mac (hub-architecture.md section 8), already checked by the phone. */
 data class InsightCard(

@@ -98,7 +98,7 @@ class GroupPresenter(
         val members = g.group.members.sortedBy { it.isMe }.map { m ->
             val bal = g.summary.balances[m.id] ?: 0
             val text = when {
-                m.isMe -> if (bal >= 0) "+${Fmt.whole(bal)}" else "you owe ${Fmt.whole(-bal)}"
+                m.isMe -> if (bal > 0) "+${Fmt.whole(bal)}" else if (bal == 0L) "settled" else "you owe ${Fmt.whole(-bal)}"
                 bal == 0L -> "settled"
                 bal < 0 -> owesText(g.summary.transfers, m.id, first)
                 else -> "is owed ${Fmt.whole(bal)}"

@@ -96,11 +96,11 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
                 TxnStatus.REVERSED -> "Reversed · not counted"
             }, tone = if (t.status == TxnStatus.FAILED || t.status == TxnStatus.REVERSED || t.needsReview) FactTone.Alert else FactTone.Normal))
             val ways = ev.map { it.source }.distinct().size
-            val level = when { t.confidence >= 0.99 -> "locked by UTR"; t.confidence >= 0.85 -> "high"; else -> "medium" }
+            val level = when { t.needsReview -> "needs a look"; t.confidence >= 0.99 -> "locked by UTR"; t.confidence >= 0.85 -> "high"; else -> "medium" }
             add(Fact("Confidence", "Seen $ways ${if (ways == 1) "way" else "ways"} · $level"))
             if (expense != null && group != null) {
                 val share = Splits.allocate(expense.totalPaise, expense.members, expense.method).firstOrNull { it.memberId == "me" }?.paise ?: 0
-                add(Fact("Split", "${group.group.name} · your share ${Fmt.whole(share)} · ${expense.members.size - 1} others owe ${Fmt.whole(expense.totalPaise - share)}"))
+                add(Fact("Split", "${group.group.name}\nyour share ${Fmt.whole(share)}\n${expense.members.size - 1} others owe ${Fmt.whole(expense.totalPaise - share)}"))
             }
             t.goalId?.let { gid -> repo.goals().firstOrNull { it.id == gid }?.let { add(Fact("Goal", it.name)) } }
             t.note?.let { add(Fact("Note", it)) }
@@ -109,7 +109,7 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
             val showDay = Fmt.date(e.occurredAt) != Fmt.date(t.occurredAt)
             val time = (if (showDay) Fmt.shortDate(Fmt.date(e.occurredAt)) + "\n" else "") + Fmt.time(e.occurredAt)
             val d = (e.occurredAt - first) / 1000
-            val delta = when { e == ev.first() -> null; d < 60 -> "+$d s"; d < 3600 -> "+${d / 60} min"; d < 86_400 -> "+${d / 3600} h"; else -> "+${d / 86_400} d" }
+            val delta = when { e == ev.first() -> null; d < 60 -> "+${d}s"; d < 3600 -> "+${d / 60}m"; d < 86_400 -> "+${d / 3600}h"; else -> "+${d / 86_400}d" }
             EvidenceLine(e.id, time, RowContext.sourceWord(e.source), excerpt(e, row.title), delta, e.status == TxnStatus.FAILED)
         }
         val reviewNote = if (t.needsReview) "This may be the same as another ${Fmt.money(t.amountPaise)} payment." else null

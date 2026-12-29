@@ -1,0 +1,462 @@
+package app.ledgerline.ui
+
+import app.ledgerline.core.Source
+import app.ledgerline.core.goals.Lane
+import app.ledgerline.core.sample.SampleData
+import app.ledgerline.ui.components.DotStyle
+import app.ledgerline.ui.data.AskOutcome
+import app.ledgerline.ui.data.FakeRepository
+import app.ledgerline.ui.data.HubState
+import app.ledgerline.ui.data.HubStatus
+import app.ledgerline.ui.data.InsightKind
+import app.ledgerline.ui.data.Permission
+import app.ledgerline.ui.data.PermissionStatus
+import app.ledgerline.ui.screens.accounts.AccountsPresenter
+import app.ledgerline.ui.screens.accounts.AccountsUiState
+import app.ledgerline.ui.screens.ask.AskMessage
+import app.ledgerline.ui.screens.ask.AskPresenter
+import app.ledgerline.ui.screens.ask.LocalAsk
+import app.ledgerline.ui.screens.capture.CapturePresenter
+import app.ledgerline.ui.screens.capture.CaptureUiState
+import app.ledgerline.ui.screens.detail.DetailSheet
+import app.ledgerline.ui.screens.detail.TxnDetailPresenter
+import app.ledgerline.ui.screens.detail.TxnDetailUiState
+import app.ledgerline.ui.screens.forms.AccountDraft
+import app.ledgerline.ui.screens.forms.BalanceDraft
+import app.ledgerline.ui.screens.forms.BillDraft
+import app.ledgerline.ui.screens.forms.FormHost
+import app.ledgerline.ui.screens.forms.FormRules
+import app.ledgerline.ui.screens.forms.FormState
+import app.ledgerline.ui.screens.forms.GoalDraft
+import app.ledgerline.ui.screens.forms.IncomeDraft
+import app.ledgerline.ui.screens.forms.WishDraft
+import app.ledgerline.ui.screens.goals.GoalsPresenter
+import app.ledgerline.ui.screens.goals.GoalsUiState
+import app.ledgerline.ui.screens.insights.InsightsPresenter
+import app.ledgerline.ui.screens.insights.InsightsUiState
+import app.ledgerline.ui.screens.onboarding.OnboardingPresenter
+import app.ledgerline.ui.screens.onboarding.OnboardingStep
+import app.ledgerline.ui.screens.timeline.TimelineFilter
+import app.ledgerline.ui.screens.timeline.TimelineItem
+import app.ledgerline.ui.screens.timeline.TimelinePresenter
+import app.ledgerline.ui.screens.timeline.TimelineUiState
+import app.ledgerline.ui.screens.today.TodayPresenter
+import app.ledgerline.ui.screens.today.TodayUiState
+import app.ledgerline.ui.state.Chips
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private val scope = CoroutineScope(Dispatchers.Unconfined)
+
+private fun goals(r: FakeRepository) = GoalsPresenter(r, scope).also { it.refresh() }
+private fun goalsState(p: GoalsPresenter) = p.state.value as GoalsUiState.Content
+
+private fun askAnswer(r: FakeRepository, q: String = "Can I buy the smart glasses right now?"): AskOutcome.Answer = kotlinx.coroutines.runBlocking { r.ask(q) {} as AskOutcome.Answer }
+
+/** Review finding 2: one dataset, one formatter, so the same fact reads the same on every screen. */
+class FiguresAgreeTest {
+    @Test fun smartGlassesPriceDailyAndDateAgreeAcrossGoalsAskAndInsights() {
+        val r = FakeRepository()
+        val g = goals(r).also { it.setLane(Lane.PLAN) }
+        val glasses = goalsState(g).wishes.first { it.name == "Smart glasses" }
+        val ask = askAnswer(r)
+        val card = r.insights().first { it.kind == InsightKind.WISH }
+
+        // One price: the Mac's price check is the wishlist price, the Ask price and the Insights card's.
+        assertEquals(glasses.pricePaise, ask.wish!!.pricePaise)
+        assertEquals(glasses.pricePaise, card.numbers.first { it.label == "New price" }.paise)
+        // One plan: the Goals plan line quotes the daily figure and date the Ask answer turns on.
+        val plan = r.wishPlans().first { it.wish.name == "Smart glasses" }.answer
+        assertEquals(plan.dailySetAsidePaise, ask.keyFigure!!.paise)
+        assertEquals(plan.readyBy.toString(), ask.wish!!.readyByIso)
+        assertEquals("${Fmt.whole(plan.dailySetAsidePaise!!)} a day → yours by ${Fmt.shortDate(plan.readyBy!!)}", glasses.planLine)
+        // Same words on both screens, and the room is stated against Today's hero number.
+        assertEquals(glasses.reason, ask.display)
+        val safe = r.today().safeToSpendTodayPaise
+        assertTrue(glasses.reason.contains("instead of ${Fmt.money(safe)}"), glasses.reason)
+        assertEquals("PLAN FOR IT", ask.verdict)
+        assertEquals(" a day", ask.keyFigure!!.suffix)
+    }
+
+    @Test fun goalPercentIsFlooredTheSameOnGoalsAndDetail() {
+        val r = FakeRepository()
+        val goa = r.goals().first { it.id == "goal_goa" }
+        val expected = (goa.savedPaise * 100 / goa.targetPaise).toInt()
+        val g = goals(r).also { it.openGoal("goal_goa") }
+        val sheet = goalsState(g).sheetGoal!!
+        assertEquals(expected, Fmt.percent(sheet.savedPaise, sheet.targetPaise))
+        assertEquals(expected, Fmt.percentOf(sheet.fraction))
+        val txn = r.transactions().first { (it.counterparty ?: "").contains("Campus Canteen", true) }
+        val d = TxnDetailPresenter(r, scope, txn.id).also { it.refresh(); it.openSheet(DetailSheet.AddToGoal) }.state.value as TxnDetailUiState.Content
+        assertEquals(expected, d.goals.first { it.id == "goal_goa" }.percent)
+        // 8,039 of 15,000 is 53.59%: floor, never round.
+        assertEquals(53, Fmt.percent(8_039_00, 15_000_00))
+    }
+
+    @Test fun hubChipTimeIsTheSameOnInsightsAndAsk() {
+        val r = FakeRepository(hub = HubStatus(HubState.USAGE_LIMITED, resumeAt = SampleData.days.at(SampleData.TODAY, 21, 30)))
+        val ins = InsightsPresenter(r, scope).also { it.refresh() }.state.value as InsightsUiState.Content
+        val ask = AskPresenter(r, scope).also { it.refresh() }.state.value
+        assertEquals(ins.macChip, ask.chip)
+        assertTrue(ask.chip!!.text.contains("9:30 PM"), ask.chip!!.text)
+    }
+
+    @Test fun noEvidenceIsFromTheFuture() {
+        val r = FakeRepository()
+        r.transactions().flatMap { r.evidenceOf(it.id) }.forEach { assertTrue(it.seenAt <= r.now(), "${it.id} seen after now") }
+    }
+}
+
+class TodayFixesTest {
+    @Test fun metDayGivesTheNextWinNotTheStreakAgainAndPreviewsTheMilestone() {
+        val r = FakeRepository()
+        val s = TodayPresenter(r, scope).also { it.refresh() }.state.value as TodayUiState.Content
+        assertTrue(s.saveMet)
+        assertTrue(s.notes.none { it.contains("days in a row") }, "streak repeated: ${s.notes}")
+        assertEquals(9, s.streakDays)
+        assertEquals("Tomorrow makes 10", s.nextMilestone)
+    }
+
+    @Test fun overSpendSaysByHowMuchAndWhatTomorrowBecomes() {
+        val r = FakeRepository()
+        val p = TodayPresenter(r, scope).also { it.refresh() }
+        r.setNow(SampleData.NOW + 60_000)
+        r.simulateIncoming(app.ledgerline.ui.preview.chaiAt(1, 350, "Swiggy", "swiggy.sample@ybl"))
+        p.refresh()
+        val s = p.state.value as TodayUiState.Content
+        assertTrue(s.overspent)
+        val note = assertNotNull(s.overNote)
+        assertEquals("${Fmt.money(-s.leftPaise)} over today. Tomorrow's room is ${Fmt.money(s.tomorrowRoomPaise!!)} instead of ${Fmt.money(s.safePaise)}.", note)
+        // The arrival note is the same sentence.
+        assertEquals(note, s.arrival?.note)
+    }
+
+    @Test fun howWeGotStartsAtTheStartOfTodayAndEndsAtTheHero() {
+        val s = TodayPresenter(FakeRepository(), scope).also { it.refresh() }.state.value as TodayUiState.Content
+        assertEquals("At start of today", s.howWeGot.first().label)
+        assertTrue(s.howWeGot.none { it.label == "Spendable now" })
+        assertEquals(s.safePaise, s.howWeGot.last().paise)
+    }
+}
+
+class InsightsEmptyTest {
+    @Test fun zeroPaymentsIsAnEmptyStateNotOnlyZeroPayments() {
+        val s = InsightsPresenter(FakeRepository(empty = true), scope).also { it.refresh() }.state.value as InsightsUiState.Content
+        assertEquals(0, s.count)
+        assertNull(s.emptyNote, "no 'Only 0 payments' line")
+    }
+}
+
+class CaptureWordsTest {
+    @Test fun pausedNeverClaimsHealthySourcesAndDegradedIsPartly() {
+        val paused = FakeRepository().also { it.pauseCapture(60 * 60_000L) }
+        val p = CapturePresenter(paused, scope).also { it.refresh() }.state.value as CaptureUiState.Content
+        assertFalse(p.summary.contains("healthy"), p.summary)
+        assertTrue(p.summary.startsWith("Nothing is read until"), p.summary)
+
+        val degraded = FakeRepository().also { it.setPermissions(Permission.entries.map { x -> PermissionStatus(x, x != Permission.NOTIFICATIONS) }) }
+        val d = CapturePresenter(degraded, scope).also { it.refresh() }.state.value as CaptureUiState.Content
+        assertEquals("Partly capturing", d.stateWord)
+        assertTrue(d.partial)
+        assertTrue(d.summary.contains("notifications off"), d.summary)
+    }
+
+    @Test fun statementsComeFromTheSameSourceListAsAccounts() {
+        val r = FakeRepository()
+        val cap = CapturePresenter(r, scope).also { it.refresh() }.state.value as CaptureUiState.Content
+        val statements = cap.sources.single { it.name == "Bank statements" }
+        val acc = AccountsPresenter(r, scope).also { it.refresh() }.state.value as AccountsUiState.Content
+        val anyB = acc.rows.any { 'B' in it.coverage }
+        assertEquals(anyB, statements.status == "On", "Capture says ${statements.detail}, Accounts grid B=$anyB")
+        assertEquals(1, cap.sources.count { it.name == "Bank statements" }, "no second, hard-coded statements row")
+    }
+
+    @Test fun aFreshInstallIsNotDegradedJustBecauseGmailAndStatementsAreNotConnected() {
+        val r = FakeRepository(empty = true)
+        r.setPermissions(Permission.entries.map { PermissionStatus(it, it != Permission.GMAIL) })
+        assertNull(Chips.degraded(r.capture()))
+        assertTrue(Chips.capture(r.capture(), r.now()).text.startsWith("Capturing"))
+    }
+
+    @Test fun transitionalHubStatesUseANeutralPulsingDot() {
+        for (st in listOf(HubState.BUSY, HubState.SYNCING, HubState.AGENT_STARTING)) {
+            val chip = Chips.hub(HubStatus(st))!!
+            assertEquals(DotStyle.Ink2, chip.dot, "$st")
+            assertTrue(chip.pulse, "$st")
+        }
+    }
+}
+
+class UndoTest {
+    @Test fun samePaymentWaitsForItsToastAndUndoBringsTheCardBack() {
+        val r = FakeRepository()
+        val p = TimelinePresenter(r, scope).also { it.refresh() }
+        val review = (p.state.value as TimelineUiState.Content).review!!
+        p.samePayment(review.txnId)
+        val s = p.state.value as TimelineUiState.Content
+        assertNull(s.review)
+        assertTrue(s.toastUndo)
+        assertTrue(r.transaction(review.txnId)!!.needsReview, "not written yet")
+        p.undo()
+        assertNotNull((p.state.value as TimelineUiState.Content).review)
+        // Without undo the decision is written when the toast ends.
+        p.samePayment(review.txnId)
+        p.clearToast()
+        assertFalse(r.transaction(review.txnId)!!.needsReview)
+    }
+
+    @Test fun undoAfterTwoPaymentsPutsTheEvidenceBack() {
+        val r = FakeRepository()
+        val p = TimelinePresenter(r, scope).also { it.refresh() }
+        val before = r.transactions().size
+        val review = (p.state.value as TimelineUiState.Content).review!!
+        p.twoPayments(review.lines.last().evidenceId)
+        assertEquals(before + 1, r.transactions().size)
+        p.undo()
+        assertEquals(before, r.transactions().size)
+    }
+
+    @Test fun quickAddCanBeUndone() = runTest {
+        val r = FakeRepository()
+        val before = r.transactions().size
+        val p = AskPresenter(r, CoroutineScope(StandardTestDispatcher(testScheduler)))
+        p.send("250 chai from Slice")
+        advanceUntilIdle()
+        val idx = p.state.value.messages.indexOfLast { it is AskMessage.Added }
+        assertTrue((p.state.value.messages[idx] as AskMessage.Added).canUndo)
+        assertEquals(before + 1, r.transactions().size)
+        p.undoQuickAdd(idx)
+        assertEquals(before, r.transactions().size)
+        assertTrue((p.state.value.messages[idx] as AskMessage.Added).undone)
+    }
+}
+
+class OwnTransferTest {
+    @Test fun aTopUpFromYourOwnBankIsNotMoneyIn() {
+        val r = FakeRepository()
+        val p = TimelinePresenter(r, scope).also { it.refresh(); it.setFilter(TimelineFilter.In) }
+        val rows = (p.state.value as TimelineUiState.Content).items.filterIsInstance<TimelineItem.Day>().flatMap { it.group.rows }
+        assertTrue(rows.none { it.title.contains("Top-up", true) }, rows.map { it.title }.toString())
+        val all = TimelinePresenter(r, scope).also { it.refresh() }.state.value as TimelineUiState.Content
+        val topUp = all.items.filterIsInstance<TimelineItem.Day>().flatMap { it.group.rows }.first { it.title.contains("Top-up", true) }
+        assertTrue(topUp.ownTransfer)
+    }
+}
+
+class AskFixesTest {
+    @Test fun blockedStatesLeadWithTheStateAndOfferLocalAnswers() {
+        val r = FakeRepository(hub = HubStatus(HubState.USAGE_LIMITED))
+        val p = AskPresenter(r, scope).also { it.refresh() }
+        assertNotNull(p.state.value.block)
+        p.localAnswer(LocalAsk.Room)
+        val a = assertIs<AskMessage.Answer>(p.state.value.messages.last()).outcome
+        assertFalse(a.fromMac)
+        assertTrue(a.display.contains(Fmt.money(r.today().safeToSpendTodayPaise)))
+    }
+
+    @Test fun startSettingAsideMakesAGoalLinkedToTheWish() {
+        val r = FakeRepository()
+        val p = AskPresenter(r, scope)
+        val a = askAnswer(r)
+        val before = r.goals().size
+        p.startSettingAside(a)
+        assertEquals(before + 1, r.goals().size)
+        val goal = r.goals().first { it.name == "Smart glasses" }
+        assertEquals(a.wish!!.readyByIso, goal.targetDate.toString())
+        assertEquals(goal.id, r.wishes().first { it.name == "Smart glasses" }.goalId)
+    }
+
+    @Test fun versionMismatchSpeaksPlainly() {
+        val p = AskPresenter(FakeRepository(hub = HubStatus(HubState.VERSION_MISMATCH)), scope).also { it.refresh() }
+        val b = p.state.value.block as app.ledgerline.ui.screens.ask.AskBlock.Command
+        assertFalse(b.lead.contains("worker"))
+    }
+}
+
+class DetailFixesTest {
+    @Test fun flaggedPaymentSaysItNeedsALookAndDeltasAreTight() {
+        val r = FakeRepository()
+        val t = r.transactions().first { it.needsReview }
+        val s = TxnDetailPresenter(r, scope, t.id).also { it.refresh() }.state.value as TxnDetailUiState.Content
+        assertTrue(s.facts.first { it.label == "Confidence" }.value.contains("needs a look"))
+        s.evidence.mapNotNull { it.delta }.forEach { assertFalse(it.contains(' '), it) }
+    }
+}
+
+/** The new money-facts forms: parsing, field errors, and every save going through the repository. */
+class FormsTest {
+    private val today = SampleData.TODAY
+
+    @Test fun amountsParseTheWayPeopleTypeThem() {
+        assertEquals(25_000_00, FormRules.parseAmount("25,000"))
+        assertEquals(1_200_50, FormRules.parseAmount("₹1,200.50"))
+        assertEquals(-500_00, FormRules.parseAmount("-500", allowNegative = true))
+        assertNull(FormRules.parseAmount("-500"))
+        assertNull(FormRules.parseAmount("2,50o"))
+        assertEquals(25_000_00, FormRules.parseAmount("25k"))
+        assertEquals(1_50_000_00, FormRules.parseAmount("1.5 lakh"))
+        assertNull(FormRules.parseAmount("1.234"))
+        assertNull(FormRules.parseAmount(""))
+    }
+
+    @Test fun datesParseWithAndWithoutAYear() {
+        assertEquals(LocalDate(2027, 1, 1), FormRules.parseDate("1 Jan", today))
+        assertEquals(LocalDate(2026, 12, 28), FormRules.parseDate("28 dec", today))
+        assertEquals(LocalDate(2027, 5, 18), FormRules.parseDate("2027-05-18", today))
+        assertEquals(LocalDate(2027, 5, 18), FormRules.parseDate("18/5/2027", today))
+        assertEquals(LocalDate(2027, 2, 14), FormRules.parseDate("Feb 14", today))
+        assertNull(FormRules.parseDate("31 Feb", today))
+        assertNull(FormRules.parseDate("soon", today))
+    }
+
+    @Test fun fieldErrorsNameTheFieldAndSayHowToFixIt() {
+        val e = FormRules.check(AccountDraft(name = "", opening = "2,50o", last4 = "12"))
+        assertEquals(setOf("name", "opening", "last4"), e.keys)
+        assertTrue(FormRules.check(IncomeDraft("", "monthly", "31 Feb"), today).keys.containsAll(setOf("amount", "nextDate")))
+        assertTrue("nextDate" in FormRules.check(BillDraft(name = "Gym", amount = "100", nextDate = "1 Dec 2026"), today))
+        assertTrue("date" in FormRules.check(GoalDraft(name = "Bike", target = "1", date = "1 Jan 2020"), today))
+        assertTrue("link" in FormRules.check(WishDraft(name = "Lamp", price = "100", link = "shop.example")))
+    }
+
+    @Test fun accountFormAddsEditsFixesAndRemoves() {
+        val r = FakeRepository()
+        val p = AccountsPresenter(r, scope).also { it.refresh() }
+        p.addAccount()
+        p.editForm(FormState.Account(AccountDraft(name = "", opening = "x")))
+        p.saveForm()
+        val err = (p.state.value as AccountsUiState.Content).form!!
+        assertTrue("name" in err.errors && "opening" in err.errors)
+        p.editForm(FormState.Account(AccountDraft(name = "HDFC Millennia", kind = "card", opening = "3,240", last4 = "4321")))
+        p.saveForm()
+        val card = r.accounts().first { it.name == "HDFC Millennia" }
+        assertFalse(card.spendable)
+        assertEquals(-3_240_00, card.openingBalancePaise)
+        assertNull((p.state.value as AccountsUiState.Content).form)
+        assertEquals("Added HDFC Millennia", (p.state.value as AccountsUiState.Content).toast)
+
+        p.editAccount(SampleData.SBI)
+        val f = (p.state.value as AccountsUiState.Content).form as FormState.Account
+        assertEquals("5678", f.d.last4)
+        p.editForm(f.copy(d = f.d.copy(name = "SBI Salary")))
+        p.saveForm()
+        assertEquals("SBI Salary", r.accounts().first { it.id == SampleData.SBI }.name)
+
+        p.fixBalance()
+        val b = (p.state.value as AccountsUiState.Content).form as FormState.Balance
+        p.editForm(b.copy(d = BalanceDraft(SampleData.SBI, "10,194")))
+        p.saveForm()
+        assertEquals(10_194_00, r.balances()[SampleData.SBI])
+
+        p.editAccount(card.id)
+        p.deleteForm()
+        assertTrue(r.accounts().first { it.id == card.id }.archived)
+        assertTrue((p.state.value as AccountsUiState.Content).rows.none { it.id == card.id })
+    }
+
+    @Test fun incomeBillsGoalsAndWishesSaveThroughTheRepository() {
+        val r = FakeRepository()
+        var toast = ""
+        val h = FormHost(r, {}) { toast = it }
+        h.openIncome()
+        h.editForm(FormState.Income(IncomeDraft("30,000", "monthly", "1 Jan"), today = today))
+        h.saveForm()
+        assertEquals(30_000_00, r.inputs().incomes.single().amountPaise)
+        assertEquals(LocalDate(2027, 1, 1), r.today().nextIncome!!.date)
+
+        h.openBill()
+        h.editForm(FormState.Bill(BillDraft(name = "Jio recharge", amount = "299", schedule = "monthly", nextDate = "28 Dec"), today = today))
+        h.saveForm()
+        val bill = r.inputs().bills.first { it.name == "Jio recharge" }
+        h.openBill(bill.id)
+        h.editForm((h.state as FormState.Bill).let { it.copy(d = it.d.copy(amount = "349")) })
+        h.saveForm()
+        assertEquals(349_00, r.inputs().bills.first { it.id == bill.id }.amountPaise)
+        h.openBill(bill.id); h.deleteForm()
+        assertTrue(r.inputs().bills.none { it.id == bill.id })
+
+        h.openGoal()
+        h.editForm(FormState.Goal(GoalDraft(name = "New phone", target = "35,000", date = "15 Aug 2027"), today = today))
+        h.saveForm()
+        val goal = r.goals().first { it.name == "New phone" }
+        assertEquals(LocalDate(2027, 8, 15), goal.targetDate)
+        h.openGoal(goal.id)
+        h.editForm((h.state as FormState.Goal).let { it.copy(d = it.d.copy(target = "40,000")) })
+        h.saveForm()
+        assertEquals(40_000_00, r.goals().first { it.id == goal.id }.targetPaise)
+
+        h.openWish()
+        h.editForm(FormState.Wish(WishDraft(name = "Desk lamp", price = "1,299", want = 2)))
+        h.saveForm()
+        val wish = r.wishPlans().first { it.wish.name == "Desk lamp" }.wish
+        h.openWish(wish.id)
+        h.markFormWishBought()
+        assertTrue(r.wishPlans().none { it.wish.id == wish.id })
+        assertEquals("Marked Desk lamp bought", toast)
+    }
+}
+
+class GoalsDeadButtonsTest {
+    @Test fun markBoughtStartPlanAndAddToWishlistDoSomething() {
+        val r = FakeRepository()
+        val g = goals(r)
+        val buyNow = goalsState(g).wishes.first { it.lane == Lane.BUY_NOW }
+        g.markBought(buyNow.id)
+        assertTrue(r.wishPlans().none { it.wish.id == buyNow.id })
+
+        g.setLane(Lane.PLAN)
+        val plan = goalsState(g).wishes.first()
+        g.startPlan(plan.id)
+        val goal = r.goals().first { it.name == plan.name }
+        assertEquals(goal.id, r.wishes().first { it.id == plan.id }.goalId)
+
+        g.editAfford("Smart watch strap", "1,499")
+        g.checkAfford()
+        g.addAffordToWishlist()
+        val f = goalsState(g).form as FormState.Wish
+        assertEquals("Smart watch strap", f.d.name)
+        assertEquals("1,499", f.d.price)
+    }
+
+    @Test fun somedayNeverShowsRawMonthsAndSaysWhatUnlocksIt() {
+        val g = goals(FakeRepository()).also { it.setLane(Lane.SOMEDAY) }
+        goalsState(g).wishes.forEach { w ->
+            assertFalse(Regex("\\d+ months").containsMatchIn(w.reason), w.reason)
+        }
+        assertTrue(goalsState(g).wishes.any { it.reason.startsWith("After the smart glasses") }, goalsState(g).wishes.map { it.reason }.toString())
+    }
+}
+
+class OnboardingSetupTest {
+    @Test fun incomeAndAccountsStepsWriteTheMoneyFacts() {
+        val r = FakeRepository(empty = true)
+        val p = OnboardingPresenter(OnboardingStep.Income, repo = r)
+        val f = assertNotNull(p.state.value.income)
+        p.editIncome(f.copy(d = IncomeDraft("lots", "monthly", "")))
+        p.next()
+        assertEquals(OnboardingStep.Income, p.state.value.step, "a field error keeps the step")
+        assertTrue(p.state.value.income!!.errors.keys.containsAll(setOf("amount", "nextDate")))
+        p.editIncome(p.state.value.income!!.copy(d = IncomeDraft("25,000", "monthly", "1 Jan")))
+        p.next()
+        assertEquals(OnboardingStep.Accounts, p.state.value.step)
+        assertEquals(25_000_00, r.inputs().incomes.single().amountPaise)
+
+        p.addAccount()
+        p.editForm(FormState.Account(AccountDraft(name = "Slice", opening = "2,036", last4 = "1234")))
+        p.saveForm()
+        assertEquals(listOf("Slice"), p.state.value.accounts.map { it.name })
+        assertEquals(2_036_00, r.balances()[r.accounts().single().id])
+        // Today now has a number instead of the "add income" empty state.
+        assertIs<TodayUiState.Content>(TodayPresenter(r, scope).also { it.refresh() }.state.value)
+    }
+}
