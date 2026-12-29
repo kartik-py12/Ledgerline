@@ -92,6 +92,20 @@ object SampleData {
 
     const val SLICE = "acc_slice"
     const val SBI = "acc_sbi"
+    /** A credit card: what it owes is kept aside like a bill (never money to spend). */
+    const val CARD = "acc_card"
+
+    /**
+     * The Mac's latest price check on the glasses (the wish's price is already this): one record for
+     * the phone's wishlist, Ask and Insights card and the watch, so every screen quotes one price.
+     */
+    const val PRICE_CHECK_WISH = "wish_glasses"
+    const val PRICE_CHECK_PAISE = 41_600_00L
+    const val PRICE_BEFORE_PAISE = 44_300_00L
+    val PRICE_CHECK_AT: Long = days.at(TODAY, 16, 30)
+
+    /** When the Mac's AI is back in the usage-limited previews (phone chip, Ask sheet and watch): 9:30 PM tonight. */
+    val AI_RESUMES_AT: Long = days.at(TODAY, 21, 30)
 
     private data class Shop(val name: String, val vpa: String, val min: Int, val max: Int, val weight: Int)
 
@@ -188,6 +202,7 @@ object SampleData {
         val accounts = listOf(
             Account(SLICE, "Slice", AccountKind.BANK, "1234", listOf("slice"), openingBalancePaise = 1_500_00, openingAt = days.startOf(START)),
             Account(SBI, "SBI Savings", AccountKind.BANK, "5678", listOf("sbi", "yono", "sbi a/c"), openingBalancePaise = 4_000_00, openingAt = days.startOf(START)),
+            Account(CARD, "SBI Card", AccountKind.CARD, "9012", listOf("sbi card"), openingBalancePaise = -1_240_00, openingAt = days.startOf(START), spendable = false),
         )
         val categories = Categories.defaults.map {
             when (it.id) {
@@ -223,7 +238,7 @@ object SampleData {
             }
         }
         val wishes = listOf(
-            Wish("wish_glasses", "Smart glasses", 44_300_00, null, 5, null, days.startOf(START)),
+            Wish(PRICE_CHECK_WISH, "Smart glasses", PRICE_CHECK_PAISE, null, 5, null, days.startOf(START)),
             Wish("wish_keyboard", "Mechanical keyboard", 6_500_00, null, 4, null, days.startOf(START)),
             Wish("wish_shoes", "Running shoes", 3_999_00, null, 3, null, days.startOf(START)),
             Wish("wish_earbuds", "Noise-cancelling earbuds", 12_999_00, null, 4, "goal_goa", days.startOf(START)),
