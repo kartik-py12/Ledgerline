@@ -429,7 +429,7 @@ object PreviewCatalog {
     private fun onboarding(): List<PreviewScreen> = listOf(
         onboardingEntry("onboarding-1-welcome", OnboardingStep.Welcome),
         onboardingEntry("onboarding-2-income", OnboardingStep.Income, repo(empty = true)) { p -> p.editIncome(FormState.Income(IncomeDraft("25,000", "monthly", "1 Jan"), today = SampleData.TODAY)) },
-        onboardingEntry("onboarding-2-income-error", OnboardingStep.Income, repo(empty = true)) { p -> p.editIncome(FormState.Income(IncomeDraft("25k", "monthly", ""), today = SampleData.TODAY)); p.next() },
+        onboardingEntry("onboarding-2-income-error", OnboardingStep.Income, repo(empty = true)) { p -> p.editIncome(FormState.Income(IncomeDraft("25 thousand", "monthly", ""), today = SampleData.TODAY)); p.next() },
         onboardingEntry("onboarding-3-accounts", OnboardingStep.Accounts, repo(empty = true)),
         onboardingEntry("onboarding-3-accounts-sheet", OnboardingStep.Accounts, repo(empty = true)) { p ->
             p.addAccount(); p.editForm(FormState.Account(AccountDraft(name = "Slice", kind = "bank", opening = "2,036", last4 = "1234"))); p.saveForm()

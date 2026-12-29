@@ -82,7 +82,8 @@ fun DrawScope.highlighterStroke(
             path.lineTo(x, bottom + wob * (0.45f * sin(i * 2.3f + 0.4f) + 0.3f * sin(i * 0.9f)))
         }
         path.close()
-        if (hollow) drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())) else drawPath(path, color)
+        // "Partly": a faint stroke (an outline would cut through the glyphs like a strikethrough).
+        drawPath(path, if (hollow) color.copy(alpha = 0.35f) else color)
     }
 }
 

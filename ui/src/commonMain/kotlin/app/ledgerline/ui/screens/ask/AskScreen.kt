@@ -70,8 +70,13 @@ import app.ledgerline.ui.theme.Space
 @Composable
 fun BoxScope.AskSheet(state: AskUiState, actions: AskActions) {
     val c = Ledger.colors
-    val tall = state.messages.isNotEmpty() || state.phase is AskPhase.Thinking
-    val frac by androidx.compose.animation.core.animateFloatAsState(if (tall) 0.92f else 0.62f,
+    // Idle 62%; one exchange 80%; a longer thread takes the full 92%.
+    val target = when {
+        state.messages.size > 2 -> 0.92f
+        state.messages.isNotEmpty() || state.phase is AskPhase.Thinking -> 0.8f
+        else -> 0.62f
+    }
+    val frac by androidx.compose.animation.core.animateFloatAsState(target,
         if (Ledger.motion.reduced) tween(0) else tween(420, easing = app.ledgerline.ui.components.Ease.emphasis), label = "askHeight")
     Box(Modifier.matchParentSize().background(c.ink.copy(alpha = 0.32f)).clickable(onClick = actions::close))
     Column(
@@ -126,8 +131,8 @@ fun AskContent(state: AskUiState, actions: AskActions) {
         val ph = state.phase
         when {
             ph is AskPhase.Listening -> ListeningPanel(ph, actions)
-            state.block is AskBlock.Off || state.block is AskBlock.NotSetUp || state.block is AskBlock.Revoked -> InputBar(state, actions, hint = "Add a payment: 250 chai from Slice")
-            state.block != null -> InputBar(state, actions, hint = "Add a payment, or ask for later")
+            state.block is AskBlock.MacAsleep -> InputBar(state, actions, hint = "Add a payment, or ask for later")
+            state.block != null -> InputBar(state, actions, hint = "Add a payment: 250 chai from Slice")
             else -> InputBar(state, actions)
         }
         Spacer(Modifier.height(12.dp))

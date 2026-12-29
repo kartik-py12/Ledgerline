@@ -113,7 +113,7 @@ class OnboardingPresenter(
             income = incomeHost?.state as? FormState.Income,
             accounts = r?.accounts().orEmpty().filterNot { it.archived }.map { a ->
                 val bal = r?.balances()?.get(a.id) ?: 0L
-                SetupAccount(a.id, a.name, listOfNotNull(FormRules.kindLabel(a.kind.name.lowercase()), a.last4?.let { "XX$it" }, if (a.spendable) Fmt.whole(bal) else "${Fmt.whole(-bal)} due").joinToString(" · "))
+                SetupAccount(a.id, a.name, listOfNotNull(FormRules.kindLabel(a.kind.name.lowercase()).takeIf { it != a.name }, a.last4?.let { "XX$it" }, if (a.spendable) Fmt.whole(bal) else "${Fmt.whole(-bal)} due").joinToString(" · "))
             },
             form = accountHost?.state,
             pair = pair, macName = macName,

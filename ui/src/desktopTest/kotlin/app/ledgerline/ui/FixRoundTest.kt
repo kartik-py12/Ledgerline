@@ -304,6 +304,8 @@ class FormsTest {
         assertEquals(-500_00, FormRules.parseAmount("-500", allowNegative = true))
         assertNull(FormRules.parseAmount("-500"))
         assertNull(FormRules.parseAmount("2,50o"))
+        assertEquals(25_000_00, FormRules.parseAmount("25k"))
+        assertEquals(1_50_000_00, FormRules.parseAmount("1.5 lakh"))
         assertNull(FormRules.parseAmount("1.234"))
         assertNull(FormRules.parseAmount(""))
     }
@@ -440,7 +442,7 @@ class OnboardingSetupTest {
         val r = FakeRepository(empty = true)
         val p = OnboardingPresenter(OnboardingStep.Income, repo = r)
         val f = assertNotNull(p.state.value.income)
-        p.editIncome(f.copy(d = IncomeDraft("25k", "monthly", "")))
+        p.editIncome(f.copy(d = IncomeDraft("lots", "monthly", "")))
         p.next()
         assertEquals(OnboardingStep.Income, p.state.value.step, "a field error keeps the step")
         assertTrue(p.state.value.income!!.errors.keys.containsAll(setOf("amount", "nextDate")))

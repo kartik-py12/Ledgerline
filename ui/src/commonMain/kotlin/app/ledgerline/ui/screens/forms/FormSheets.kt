@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -243,7 +244,8 @@ fun WantPicker(level: Int, onPick: (Int) -> Unit, error: String?) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 6.dp)) {
         Text("How much you want it", style = t.label.copy(color = c.ink2))
         Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // The 44dp targets spill 12dp into the margin so the first square lines up with the labels.
+        Row(Modifier.offset(x = (-12).dp), verticalAlignment = Alignment.CenterVertically) {
             (1..5).forEach { i ->
                 Box(Modifier.size(44.dp).clickable(role = Role.RadioButton) { onPick(i) }.semantics { contentDescription = "Want $i of 5" }, contentAlignment = Alignment.Center) {
                     Box(Modifier.size(20.dp).let { if (i <= level) it.background(c.ink) else it.border(1.5.dp, c.rule2) })

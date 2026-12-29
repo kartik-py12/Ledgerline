@@ -54,16 +54,23 @@ object FormRules {
     fun kindLabel(k: String) = when (k) { "bank" -> "Bank"; "wallet" -> "Wallet"; "cash" -> "Cash"; "card" -> "Credit card"; else -> k }
     fun scheduleLabel(s: String) = when (s) { "monthly" -> "Monthly"; "weekly" -> "Weekly"; "biweekly" -> "Every 2 weeks"; "once" -> "Once"; else -> s }
 
-    /** "25,000" / "₹1,200.50" / "-500" -> paise; null when it isn't an amount. */
+    /** "25,000" / "₹1,200.50" / "-500" / "25k" / "1.5 lakh" -> paise; null when it isn't an amount. */
     fun parseAmount(text: String, allowNegative: Boolean = false): Long? {
-        var clean = text.replace("₹", "").replace(",", "").replace(" ", "").trim()
+        var clean = text.replace("₹", "").replace(",", "").replace(" ", "").trim().lowercase()
         if (clean.isEmpty()) return null
+        // "25k" and "1.5l" / "1.5 lakh", the way amounts are said in India.
+        val mult = when { clean.endsWith("lakh") -> { clean = clean.removeSuffix("lakh"); 100_000L }; clean.endsWith("l") -> { clean = clean.dropLast(1); 100_000L }; clean.endsWith("k") -> { clean = clean.dropLast(1); 1_000L }; else -> 1L }
         var sign = 1L
         if (clean.startsWith("-") || clean.startsWith(Fmt.MINUS)) { if (!allowNegative) return null; sign = -1; clean = clean.drop(1) }
         if (clean.count { it == '.' } > 1 || clean.any { !it.isDigit() && it != '.' } || clean == ".") return null
         val whole = clean.substringBefore('.').ifEmpty { "0" }
         val frac = clean.substringAfter('.', "")
         if (frac.length > 2 || whole.length > 11) return null
+        if (mult > 1) {
+            // Scale before rounding: 1.5k is ₹1,500, 1.25l is ₹1,25,000.
+            if (frac.length > 2) return null
+            return sign * (whole.toLong() * 100 * mult + frac.padEnd(2, '0').toLong() * mult)
+        }
         return sign * (whole.toLong() * 100 + frac.padEnd(2, '0').ifEmpty { "00" }.toLong())
     }
 
