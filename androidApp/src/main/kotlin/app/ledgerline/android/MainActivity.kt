@@ -18,6 +18,7 @@ import app.ledgerline.android.system.HeldAnswerNotifier
 import app.ledgerline.android.system.Onboarding
 import app.ledgerline.android.system.PaymentNotifier
 import app.ledgerline.android.watch.WatchPresence
+import app.ledgerline.capture.core.GmailSwitch
 import app.ledgerline.capture.gmail.GmailSyncWorker
 import app.ledgerline.hub.PairResult
 import app.ledgerline.sync.PaymentNotificationContract
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         graph.hub.hold("foreground", true)
+        graph.writer.retryOpen() // the ledger may have failed to open (Keystore locked); try again
         lifecycleScope.launch {
             graph.controller.refresh()
             graph.env.watchReachable = WatchPresence.reachable(this@MainActivity)
@@ -116,7 +118,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Gmail capture isn't configured in this build.", Toast.LENGTH_LONG).show()
             return
         }
-        graph.settings.gmailEnabled = true
+        GmailSwitch.connect(app.captureStore) // the switch the Gmail worker and boot receiver read
         lifecycleScope.launch {
             val pi = runCatching { app.gmailAuth.consentIntent() }.getOrNull()
             if (pi != null) gmailConsent.launch(IntentSenderRequest.Builder(pi.intentSender).build())

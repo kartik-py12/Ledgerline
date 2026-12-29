@@ -2,7 +2,7 @@ package app.ledgerline.android.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Base64
+import app.ledgerline.android.logic.SecretUnreadableException
 import app.ledgerline.hub.HubCredentialStore
 import app.ledgerline.hub.protocol.Credentials
 import app.ledgerline.hub.protocol.PendingRevoke
@@ -16,23 +16,59 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.security.SecureRandom
+import java.util.Base64
+
+/** Wraps and unwraps small secrets ([KeystoreSealer] on the phone). [open] throws when a blob doesn't open. */
+interface Sealer {
+    fun seal(plain: ByteArray): ByteArray
+    fun open(sealed: ByteArray): ByteArray
+}
+
+/** The raw string store under [SecurePrefs] (SharedPreferences on the phone; a map in tests). */
+interface BlobPrefs {
+    fun getString(key: String): String?
+    /** Synchronous: a crash right after must not lose a rotated token. */
+    fun putString(key: String, value: String?)
+}
+
+/** What a sealed value read gave: nothing stored, the value, or a stored blob that doesn't open now. */
+sealed interface SecretRead {
+    data object Absent : SecretRead
+    class Value(val bytes: ByteArray) : SecretRead
+    class Unreadable(val cause: Throwable) : SecretRead
+}
 
 /**
  * SharedPreferences whose values are sealed with [KeystoreSealer]. The prefs file is excluded from
  * backups (allowBackup=false and data_extraction_rules), and a restored copy couldn't be opened
  * anyway because the Keystore key doesn't travel.
+ *
+ * "Absent" and "unreadable" are different (review finding 4): [secret] creates a new random value
+ * only when nothing is stored. A stored blob that doesn't open is retried and then reported with
+ * [SecretUnreadableException]; it is never overwritten, because overwriting the database
+ * passphrase would make the encrypted ledger unreadable for good.
  */
-class SecurePrefs(context: Context, name: String, private val sealer: KeystoreSealer) {
-    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+class SecurePrefs(
+    private val blobs: BlobPrefs,
+    private val sealer: Sealer,
+    private val retries: Int = 2,
+    private val pauseMs: Long = 150,
+) {
+    constructor(context: Context, name: String, sealer: Sealer) : this(SharedPrefsBlobs(context, name), sealer)
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
-    fun getBytes(key: String): ByteArray? =
-        prefs.getString(key, null)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }?.let(sealer::open)
+    fun read(key: String): SecretRead {
+        val stored = blobs.getString(key) ?: return SecretRead.Absent
+        val sealed = try { Base64.getDecoder().decode(stored) } catch (e: IllegalArgumentException) { return SecretRead.Unreadable(e) }
+        return try { SecretRead.Value(sealer.open(sealed)) } catch (e: Exception) { SecretRead.Unreadable(e) }
+    }
+
+    /** The value, or null when absent or unreadable (credentials and tokens: the owner can sign in or pair again). */
+    fun getBytes(key: String): ByteArray? = (read(key) as? SecretRead.Value)?.bytes
 
     fun putBytes(key: String, value: ByteArray?) {
-        val e = prefs.edit()
-        if (value == null) e.remove(key) else e.putString(key, Base64.encodeToString(sealer.seal(value), Base64.NO_WRAP))
-        e.commit() // secrets: write synchronously so a crash right after can't lose a rotated token
+        blobs.putString(key, value?.let { Base64.getEncoder().encodeToString(sealer.seal(it)) })
     }
 
     fun <T> get(key: String, ser: KSerializer<T>): T? =
@@ -41,10 +77,36 @@ class SecurePrefs(context: Context, name: String, private val sealer: KeystoreSe
     fun <T> put(key: String, ser: KSerializer<T>, value: T?) =
         putBytes(key, value?.let { json.encodeToString(ser, it).toByteArray(Charsets.UTF_8) })
 
-    /** A random secret created once and kept (database passphrase, replica id key). */
+    /**
+     * A random secret created once and kept (database passphrase, replica id key). Created only when
+     * nothing is stored under [key]; a stored blob that won't open is retried, then reported with
+     * [SecretUnreadableException], and left in place.
+     */
     @Synchronized
-    fun secret(key: String, size: Int = 32): ByteArray =
-        getBytes(key) ?: ByteArray(size).also { SecureRandom().nextBytes(it); putBytes(key, it) }
+    fun secret(key: String, size: Int = 32): ByteArray {
+        var attempt = 0
+        while (true) {
+            when (val r = read(key)) {
+                is SecretRead.Value -> return r.bytes
+                SecretRead.Absent -> return ByteArray(size).also { SecureRandom().nextBytes(it); putBytes(key, it) }
+                is SecretRead.Unreadable -> {
+                    if (attempt++ >= retries) throw SecretUnreadableException(key, r.cause)
+                    if (pauseMs > 0) Thread.sleep(pauseMs)
+                }
+            }
+        }
+    }
+}
+
+/** [BlobPrefs] over a private SharedPreferences file. */
+class SharedPrefsBlobs(context: Context, name: String) : BlobPrefs {
+    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+    override fun getString(key: String): String? = prefs.getString(key, null)
+    override fun putString(key: String, value: String?) {
+        val e = prefs.edit()
+        if (value == null) e.remove(key) else e.putString(key, value)
+        e.commit()
+    }
 }
 
 class PrefsHubCredentialStore(private val p: SecurePrefs) : HubCredentialStore {
@@ -97,9 +159,16 @@ class AppSettings(context: Context) {
         get() = prefs.getString("hub.homeNetwork", null)
         set(v) { prefs.edit().putString("hub.homeNetwork", v).apply() }
 
-    var gmailEnabled: Boolean
-        get() = prefs.getBoolean("gmail.enabled", false)
-        set(v) { prefs.edit().putBoolean("gmail.enabled", v).apply() }
+    /**
+     * The old app-side Gmail flag, read once and removed. Gmail's one switch is the capture module's
+     * (GmailSwitch over CaptureState); this flag was never read by the sync worker (review finding 2).
+     */
+    fun takeLegacyGmailEnabled(): Boolean {
+        if (!prefs.contains("gmail.enabled")) return false
+        val on = prefs.getBoolean("gmail.enabled", false)
+        prefs.edit().remove("gmail.enabled").apply()
+        return on
+    }
 
     var onboardingDone: Boolean
         get() = prefs.getBoolean("onboarding.done", false)

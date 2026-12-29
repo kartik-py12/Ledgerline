@@ -38,10 +38,20 @@ import javax.crypto.spec.SecretKeySpec
  * - 18 months in detail; older months go as per-category monthly totals.
  */
 class ReplicaMapper(
-    private val installKey: ByteArray,
+    /**
+     * Read on first use, not at app start: the key is unwrapped from the Keystore, and a Keystore
+     * hiccup must fail a sync (retried later), not the process (review finding 4). Never regenerated here.
+     */
+    installKey: () -> ByteArray,
     private val zone: TimeZone = TimeZone.of(app.ledgerline.core.time.Days.DEFAULT_ZONE),
     private val detailDays: Int = 548,
 ) {
+    constructor(installKey: ByteArray, zone: TimeZone = TimeZone.of(app.ledgerline.core.time.Days.DEFAULT_ZONE), detailDays: Int = 548) :
+        this({ installKey }, zone, detailDays)
+
+    // lazy rethrows and tries again on the next use when the provider throws.
+    private val installKey: ByteArray by lazy(installKey)
+
     private val days = app.ledgerline.core.time.Days(zone)
 
     data class ReplicaResult(val snapshot: ReplicaSnapshot, val txnIdOf: Map<String, String>)

@@ -75,6 +75,9 @@ class PaymentNotifier(private val context: Context, private val smallIcon: Int, 
             .setContentIntent(activity(a.txnId, ACTION_OPEN))
             .addAction(categorise).addAction(split).addAction(notMine)
             .extend(wear)
+            // Lock screen: no payee or amount even with "show all content" (review item 22).
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(lockScreenVersion(LockScreen.PAYMENT))
             .build()
     }
 
@@ -85,6 +88,15 @@ class PaymentNotifier(private val context: Context, private val smallIcon: Int, 
         .setGroupSummary(true)
         .setOnlyAlertOnce(true)
         .setAutoCancel(true)
+        .setVisibility(Notification.VISIBILITY_PRIVATE)
+        .setPublicVersion(lockScreenVersion(LockScreen.PAYMENT))
+        .build()
+
+    /** What the lock screen shows instead of the payment: the app and a generic line, nothing personal. */
+    private fun lockScreenVersion(text: String): Notification = Notification.Builder(context, PaymentNotificationContract.CHANNEL_ID)
+        .setSmallIcon(smallIcon)
+        .setContentTitle(LockScreen.TITLE)
+        .setContentText(text)
         .build()
 
     private fun broadcast(txnId: String, action: String, mutable: Boolean): PendingIntent {
@@ -150,6 +162,11 @@ class HeldAnswerNotifier(private val context: Context, private val smallIcon: In
             .setAutoCancel(true)
             .setLocalOnly(false)
             .setContentIntent(PendingIntent.getActivity(context, question.hashCode(), openTxn("", ACTION_ASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                Notification.Builder(context, PaymentNotificationContract.CHANNEL_ID).setSmallIcon(smallIcon)
+                    .setContentTitle(LockScreen.TITLE).setContentText(LockScreen.ANSWER).build(),
+            )
             .build()
         manager.notify("held-" + question.hashCode(), PaymentNotificationContract.NOTIFICATION_ID + 1, n)
     }
@@ -157,4 +174,11 @@ class HeldAnswerNotifier(private val context: Context, private val smallIcon: In
     companion object {
         const val ACTION_ASK = "app.ledgerline.action.OPEN_ASK"
     }
+}
+
+/** Lock-screen wording for Ledgerline's notifications: never a payee, an amount or a question. */
+object LockScreen {
+    const val TITLE = "Ledgerline"
+    const val PAYMENT = "New payment captured"
+    const val ANSWER = "Your answer is ready"
 }

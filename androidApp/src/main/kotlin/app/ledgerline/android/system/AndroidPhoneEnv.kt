@@ -9,13 +9,21 @@ import app.ledgerline.ui.data.PermissionStatus
 
 /**
  * [PhoneEnv] over Android: the permission checklist from [Onboarding], the owner's switches from
- * [AppSettings], and whether a watch with Ledgerline is reachable (set by the Data Layer code, which
+ * [AppSettings], Gmail from the capture module's switch, and whether a watch with Ledgerline is reachable (set by the Data Layer code, which
  * needs Play services, through [watchConnected]). Framework-only, checked by :appCheck.
  */
+/** What the capture module's Gmail switch says, for the permission row. */
+data class CaptureGmail(val on: Boolean, val authNeeded: Boolean) {
+    /** Granted only when switched on, authorised, and Gmail hasn't refused the token since. */
+    fun granted(authorised: Boolean): Boolean = on && authorised && !authNeeded
+}
+
 class AndroidPhoneEnv(
     private val context: Context,
     private val settings: AppSettings,
     private val gmailConnected: () -> Boolean,
+    /** The capture module's Gmail switch and its auth-needed flag (GmailSwitch), the one the sync worker reads. */
+    private val gmail: () -> CaptureGmail,
     private val macName: () -> String,
 ) : PhoneEnv {
     @Volatile var watchReachable: Boolean = false
@@ -25,7 +33,7 @@ class AndroidPhoneEnv(
         return listOf(
             PermissionStatus(Permission.NOTIFICATIONS, rows[Onboarding.Step.NOTIFICATIONS_ACCESS] == true),
             PermissionStatus(Permission.ACCESSIBILITY, rows[Onboarding.Step.ACCESSIBILITY] == true),
-            PermissionStatus(Permission.GMAIL, settings.gmailEnabled && gmailConnected()),
+            PermissionStatus(Permission.GMAIL, gmail().granted(gmailConnected())),
             PermissionStatus(Permission.BATTERY, rows[Onboarding.Step.BATTERY] == true),
             // Below Android 13 there is no runtime permission for posting notifications.
             PermissionStatus(Permission.POST_NOTIFICATIONS, rows[Onboarding.Step.POST_NOTIFICATIONS] ?: true),
