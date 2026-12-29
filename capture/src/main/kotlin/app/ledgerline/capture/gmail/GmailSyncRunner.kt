@@ -34,7 +34,7 @@ sealed interface SyncOutcome {
  * my screen or notifications for a while"; Gmail reads only bank alert mail from the allowlisted
  * senders the owner connected, through its own switch ([GmailSwitch]).
  *
- * Nothing listed is dropped (review finding 14): ids over [maxFetchPerRun] go to the store's backlog
+ * Nothing listed is dropped (review finding 14): ids over [maxFetchPerRun] go to the sync state's backlog ([GmailSyncPlanner.batch])
  * and are fetched first next run, and a history list longer than [maxPages] keeps the ids it read
  * and also searches the days since the last good run, because the historyId can't be advanced
  * past pages that were never read.
@@ -104,9 +104,9 @@ class GmailSyncRunner(
                 }
                 is SyncPlan.Incremental -> Unit
             }
-            val all = GmailSyncPlanner.newIds(state, store.gmailBacklog() + listed)
-            val fresh = all.take(maxFetchPerRun)
-            val later = all.drop(maxFetchPerRun).take(MAX_BACKLOG)
+            // One backlog, kept in the sync state: last run's leftovers first, then what was listed now.
+            val batch = GmailSyncPlanner.batch(state, listed, maxFetchPerRun)
+            val fresh = batch.fetch
             var evidence = 0
             val handled = ArrayList<String>()
             for (id in fresh) {
@@ -131,10 +131,10 @@ class GmailSyncRunner(
                 }
                 handled += id
             }
-            store.saveGmailBacklog(later)
-            store.saveGmailSync(GmailSyncPlanner.afterSuccess(state, handled, newHistoryId, now))
+            val next = GmailSyncPlanner.afterSuccess(state, handled, newHistoryId, now, rest = batch.rest)
+            store.saveGmailSync(next)
             GmailSwitch.authOk(store)
-            SyncOutcome.Done(fresh.size, evidence, remaining = later.size)
+            SyncOutcome.Done(fresh.size, evidence, remaining = next.backlog.size)
         } catch (e: AuthException) {
             store.saveGmailSync(GmailSyncPlanner.afterFailure(store.gmailSync()))
             GmailSwitch.authNeeded(store)
@@ -178,11 +178,6 @@ class GmailSyncRunner(
     }
 
     private class AuthException : Exception()
-
-    private companion object {
-        /** Ids kept for later runs at most (about ten runs' worth at the default cap). */
-        const val MAX_BACKLOG = 2_000
-    }
 
     private fun checkOk(r: GmailResponse) {
         when {

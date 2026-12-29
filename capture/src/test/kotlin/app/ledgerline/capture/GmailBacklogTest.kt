@@ -110,11 +110,11 @@ class GmailBacklogTest {
         val runner = GmailSyncRunner(api, Tokens(), st, EvidenceSink { got += it }, config = { cfg }, maxFetchPerRun = 2)
         val first = runner.run(now)
         assertEquals(SyncOutcome.Done(2, 2, remaining = 3), first)
-        assertEquals(listOf("m2", "m3", "m4"), st.gmailBacklog())
+        assertEquals(listOf("m2", "m3", "m4"), st.gmailSync().backlog)
         runner.run(now + 15 * 60_000L)
         runner.run(now + 30 * 60_000L)
         assertEquals((0 until 5).map { "m$it" }.toSet(), sourceRefs())
-        assertTrue(st.gmailBacklog().isEmpty())
+        assertTrue(st.gmailSync().backlog.isEmpty())
         assertEquals(5, got.size) // and nothing twice
     }
 

@@ -25,7 +25,7 @@ class CaptureNotificationListener : NotificationListenerService() {
         val n = s.notification ?: return
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         if (s.isOngoing) return
-        val text = extract(s.packageName, n, s.postTime) ?: return
+        val text = extract(s.packageName, n, s.postTime, n.`when`) ?: return
         executor.execute { runCatching { processor.onNotification(text, System.currentTimeMillis()) } }
     }
 
@@ -35,8 +35,12 @@ class CaptureNotificationListener : NotificationListenerService() {
     }
 
     companion object {
-        /** Pulls title/text/bigText; for messaging-style SMS notifications, the newest message. */
-        fun extract(pkg: String, n: Notification, postTime: Long): NotificationText? {
+        /**
+         * Pulls title/text/bigText; for messaging-style SMS notifications, the newest message.
+         * [whenMillis] is Notification.when (the SMS's own time for SMS apps): it keeps the sighting's
+         * identity across re-posts, so the same message seen again attaches instead of doubling.
+         */
+        fun extract(pkg: String, n: Notification, postTime: Long, whenMillis: Long = n.`when`): NotificationText? {
             val extras = n.extras ?: return null
             var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             var text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
@@ -49,7 +53,7 @@ class CaptureNotificationListener : NotificationListenerService() {
                 }
             }
             if (text.isNullOrBlank() && big.isNullOrBlank()) return null
-            return NotificationText(pkg, title, text, big, postedAt = postTime)
+            return NotificationText(pkg, title, text, big, postedAt = postTime, whenMillis = whenMillis.takeIf { it > 0 })
         }
     }
 }
