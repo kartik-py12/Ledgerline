@@ -57,6 +57,8 @@ interface CaptureControl {
     fun onChange(listener: () -> Unit)
     /** Asks the Quick Settings tile to redraw (a pause ran out with nobody touching the switch). */
     fun refreshTile() {}
+    /** The owner turned screen reading off for a bank app. */
+    fun bankMode(): Boolean = false
 }
 
 /** Everything the phone's state-holders read from the controller, in one immutable value. */

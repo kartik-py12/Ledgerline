@@ -19,6 +19,8 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import app.ledgerline.capture.a11y.BankMode
+import app.ledgerline.capture.tile.BankModeTileService
 import app.ledgerline.capture.tile.PauseTileService
 import app.ledgerline.ui.Platform
 import app.ledgerline.ui.SpeechListener
@@ -58,14 +60,22 @@ class AndroidPlatform(
 
     override fun openSettings(permission: Permission) = openSettingsFor(permission)
 
-    /** Android 13+: the system's "Add tile" prompt for the capture pause tile; older: Quick Settings edit is manual. */
-    override fun requestAddTile() {
+    override fun setBankMode(on: Boolean) {
+        val r = if (on) BankMode.turnOn(activity) else BankMode.turnOff(activity)
+        if (r == BankMode.Result.NEEDS_SETTINGS) openSettingsFor(Permission.ACCESSIBILITY)
+    }
+
+    /** Android 13+: the system's "Add tile" prompt; older: Quick Settings edit is manual. */
+    override fun requestAddTile() = addTile(PauseTileService::class.java, "Pause capture", tileIcon)
+    override fun requestAddBankTile() = addTile(BankModeTileService::class.java, "Bank mode", app.ledgerline.capture.R.drawable.ic_tile_bank)
+
+    private fun addTile(tile: Class<*>, label: String, icon: Int) {
         if (Build.VERSION.SDK_INT < 33) return
         val sbm = activity.getSystemService(StatusBarManager::class.java) ?: return
         sbm.requestAddTileService(
-            ComponentName(activity, PauseTileService::class.java),
-            "Pause capture",
-            Icon.createWithResource(activity, tileIcon),
+            ComponentName(activity, tile),
+            label,
+            Icon.createWithResource(activity, icon),
             activity.mainExecutor,
         ) { /* result code: added, already added or dismissed; the capture screen re-reads its state anyway */ }
     }

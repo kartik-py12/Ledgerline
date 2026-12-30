@@ -10,6 +10,7 @@ import app.ledgerline.capture.core.CaptureState
 import app.ledgerline.capture.core.CaptureStore
 import app.ledgerline.capture.core.EvidenceSink
 import app.ledgerline.capture.core.UnreadTextSink
+import app.ledgerline.capture.tile.BankModeTileService
 import app.ledgerline.capture.tile.PauseTileService
 
 /**
@@ -54,6 +55,8 @@ object CaptureRuntime {
     }
 
     fun refreshTile(context: Context) {
-        runCatching { TileService.requestListeningState(context, ComponentName(context, PauseTileService::class.java)) }
+        for (tile in listOf(PauseTileService::class.java, BankModeTileService::class.java)) {
+            runCatching { TileService.requestListeningState(context, ComponentName(context, tile)) }
+        }
     }
 }

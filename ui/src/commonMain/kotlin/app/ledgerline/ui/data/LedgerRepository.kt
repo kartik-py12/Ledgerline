@@ -60,6 +60,8 @@ data class CaptureStatus(
     val capturedToday: Int,
     /** Something about capture the owner should know, in one sentence. */
     val note: String? = null,
+    /** The owner turned screen reading off for a bank app. */
+    val bankMode: Boolean = false,
 )
 
 /** The item an afford answer is about. [onList]: already on the wishlist. */

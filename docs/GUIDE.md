@@ -49,6 +49,14 @@ Balances per account with the sources that cover each one. Capture shows each so
 
 <p><img src="screenshots/phone/accounts-content.png" width="260" alt="Accounts"> <img src="screenshots/phone/bills-content.png" width="260" alt="Bills and autopay"> <img src="screenshots/phone/capture-on.png" width="260" alt="Capture"> <img src="screenshots/phone/capture-paused.png" width="260" alt="Paused"></p>
 
+**Bank mode.** Some bank apps, YONO SBI among them, don't open while an app can read the screen. The Bank mode tile (or the button on the Capture screen) turns Ledgerline's screen reading completely off; tap it again afterwards. Android lets an app turn its own screen reading off, but not on, so the second tap opens Accessibility settings. To make both a single tap, allow it once from a computer:
+
+```
+adb shell pm grant app.ledgerline android.permission.WRITE_SECURE_SETTINGS
+```
+
+Ledgerline uses this permission for its own accessibility switch only. It survives updates; uninstalling removes it. The bank app decides by itself what else it checks, for example developer options.
+
 ## 8. Ask your Mac
 
 Hold the mic, ask in plain words. The question goes to one long-running Claude Code session on your Mac; the answer comes back as a card with a verdict, the key figure and the words it will speak. Every number is checked against the phone's own maths. When the Mac is asleep or away, the screen says so first and offers what still works on the phone.

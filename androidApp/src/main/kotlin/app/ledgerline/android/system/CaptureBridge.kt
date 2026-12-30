@@ -5,6 +5,7 @@ import app.ledgerline.android.logic.CaptureControl
 import app.ledgerline.android.logic.CaptureMapping
 import app.ledgerline.capture.CaptureRuntime
 import app.ledgerline.capture.CaptureStateStore
+import app.ledgerline.capture.a11y.BankMode
 import app.ledgerline.core.CaptureState
 import app.ledgerline.parse.health.HealthState
 
@@ -18,5 +19,6 @@ class CaptureBridge(private val context: Context) : CaptureControl {
     override fun resume() = CaptureRuntime.resume(context)
     override fun setQuiet(app: String, quiet: Boolean) = CaptureRuntime.setQuiet(context, app, quiet)
     override fun onChange(listener: () -> Unit) = store.addListener(listener)
+    override fun bankMode(): Boolean = store.state().bankMode && !BankMode.readingOn(context)
     override fun refreshTile() = CaptureRuntime.refreshTile(context)
 }

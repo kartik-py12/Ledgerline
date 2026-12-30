@@ -207,7 +207,7 @@ class AppLedgerRepository(
 
     override fun capture(): CaptureStatus {
         val n = now()
-        return captureStatus(capture.state(n), capture.health(), permissions(), snap, model, n).copy(note = readerNote())
+        return captureStatus(capture.state(n), capture.health(), permissions(), snap, model, n).copy(note = readerNote(), bankMode = capture.bankMode())
     }
 
     override fun hub(): HubStatus {

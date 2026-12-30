@@ -683,3 +683,22 @@ class BalanceGapTest {
         assertNull((p.state.value as AccountsUiState.Content).mismatch)
     }
 }
+
+class BankModeUiTest {
+    @Test fun offForABankIsTheOwnersChoiceNotAFault() {
+        val base = FakeRepository()
+        fun state(bank: Boolean, granted: Boolean): CaptureUiState.Content {
+            val repo = object : app.ledgerline.ui.data.LedgerRepository by base {
+                override fun capture() = base.capture().let { c -> c.copy(bankMode = bank, sources = c.sources.map { if (it.key == "ACCESSIBILITY") it.copy(permissionGranted = granted) else it }) }
+            }
+            return CapturePresenter(repo, scope).also { it.refresh() }.state.value as CaptureUiState.Content
+        }
+        assertEquals(false, state(bank = false, granted = true).bankMode)
+        assertNull(state(bank = false, granted = false).bankMode)
+        val on = state(bank = true, granted = false)
+        assertEquals(true, on.bankMode)
+        val row = on.sources.first { it.name.startsWith("Screen") }
+        assertEquals("Off: bank mode is on", row.detail)
+        assertNull(row.action)
+    }
+}

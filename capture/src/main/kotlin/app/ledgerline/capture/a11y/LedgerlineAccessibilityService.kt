@@ -43,6 +43,7 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         val main = Handler(mainLooper)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) picture = ScreenPicture(this) { worker.post(it) }
         worker.post {
+            BankMode.started(this)
             val p = CaptureRuntime.processor(this)
             processor = p
             // Narrow the event stream to the packages the rules know. The XML lists the bundled set;
@@ -50,6 +51,8 @@ class LedgerlineAccessibilityService : AccessibilityService() {
             main.post { serviceInfo = serviceInfo?.apply { packageNames = p.screenPackages.toTypedArray() } }
         }
     }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean { BankMode.stopped(this); return super.onUnbind(intent) }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return

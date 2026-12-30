@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Bank mode's one-tap switch for our own accessibility service. Android never grants this by itself:
+         the owner does, over adb (docs/GUIDE.md). Without it bank mode opens Accessibility settings. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <application>
 
@@ -47,6 +52,24 @@
             android:exported="true"
             android:icon="@drawable/ic_tile_ledgerline"
             android:label="@string/ledgerline_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Quick Settings tile: bank mode (screen reading off and on again). -->
+        <service
+            android:name="app.ledgerline.capture.tile.BankModeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_bank"
+            android:label="@string/ledgerline_bank_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
