@@ -315,7 +315,7 @@ class LedgerlineHubClient(
     }
 
     private fun janitor() {
-        if (client.isConnected && holds.isEmpty() && asks.isEmpty() && !syncActive && now() > lingerUntil) {
+        if (client.isConnected && holds.isEmpty() && asks.isEmpty() && pending.isEmpty() && !syncActive && now() > lingerUntil) {
             log("idle: closing the hub connection")
             client.disconnect()
         }
@@ -384,6 +384,8 @@ class LedgerlineHubClient(
             is LedgerIn.Log -> complete(ev.id, ev)
             is LedgerIn.Notes -> complete(ev.id, ev)
             is LedgerIn.Forgotten -> complete(ev.id, ev)
+            is LedgerIn.CaptureRead -> complete(ev.id, ev)
+            is LedgerIn.CaptureReadFailed -> complete(ev.id, ev)
             is LedgerIn.WhatIfRequest -> scope.launch { answerWhatIf(ev) }
             is LedgerIn.HubError -> onHubError(ev)
             is LedgerIn.Other -> Unit
@@ -501,19 +503,31 @@ class LedgerlineHubClient(
 
     private suspend fun request(build: (String) -> JsonObject): LedgerIn? {
         if (!ensureConnected()) return null
-        return exchange(build)
+        return exchange(build = build)
     }
 
     /** Sends one request on the open connection and waits for its answer (no connect, no welcome check). */
-    private suspend fun exchange(build: (String) -> JsonObject): LedgerIn? {
-        val id = newId("r")
+    private suspend fun exchange(id: String = newId("r"), timeoutMs: Long = 15_000, build: (String) -> JsonObject): LedgerIn? {
         val d = CompletableDeferred<LedgerIn>()
         pending[id] = d
         return try {
-            if (!client.send(build(id))) null else withTimeoutOrNull(15_000) { runCatching { d.await() }.getOrNull() }
+            if (!client.send(build(id))) null else withTimeoutOrNull(timeoutMs) { runCatching { d.await() }.getOrNull() }
         } finally {
             pending.remove(id)
             lingerUntil = maxOf(lingerUntil, now() + 10_000)
+        }
+    }
+
+    /**
+     * Asks the Mac's payment reader about one redacted text. Always answers: with the items, or with
+     * a code (the worker's, the hub's, or why the Mac couldn't be reached). [id] stays the same on a retry.
+     */
+    suspend fun readCapture(id: String, kind: String, app: String, text: String, seenAt: Long, timeoutMs: Long = READ_TIMEOUT_MS): LedgerIn {
+        if (!ensureConnected()) return LedgerIn.CaptureReadFailed(id, offlineCode(), null)
+        return when (val r = exchange(id, timeoutMs) { LedgerOut.captureRead(it, kind, app, text, seenAt) }) {
+            is LedgerIn.CaptureRead, is LedgerIn.CaptureReadFailed -> r
+            is LedgerIn.HubError -> LedgerIn.CaptureReadFailed(id, r.code, null)
+            else -> LedgerIn.CaptureReadFailed(id, if (client.isConnected) "timeout" else "disconnected", null)
         }
     }
 
@@ -619,5 +633,7 @@ class LedgerlineHubClient(
         /** How long the phone waits for an answer before failed + timeout and a cancel on the Mac. */
         const val DEFAULT_ASK_TIMEOUT_MS: Long = 180_000
         const val MAX_INSIGHTS = 50
+        /** The worker gives one text 60 s; texts wait in its queue one at a time and the phone sends one at a time. */
+        const val READ_TIMEOUT_MS: Long = 90_000
     }
 }

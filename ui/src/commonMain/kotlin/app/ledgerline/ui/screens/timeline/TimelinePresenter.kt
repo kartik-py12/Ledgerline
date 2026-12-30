@@ -2,6 +2,9 @@ package app.ledgerline.ui.screens.timeline
 
 import app.ledgerline.core.Direction
 import app.ledgerline.core.Transaction
+import app.ledgerline.core.TxnFields
+import app.ledgerline.core.TxnStatus
+import app.ledgerline.core.doubtful
 import app.ledgerline.core.money.MoneyModel
 import app.ledgerline.core.time.daysTo
 import app.ledgerline.core.time.plusDays
@@ -19,7 +22,7 @@ enum class TimelineFilter(val label: String) { All("All"), Out("Out"), In("In"),
 /** One side of the "Maybe the same?" card. */
 data class ReviewLine(val title: String, val detail: String, val amountPaise: Long, val evidenceId: String)
 
-data class ReviewCard(val txnId: String, val explanation: String, val lines: List<ReviewLine>)
+data class ReviewCard(val txnId: String, val explanation: String, val lines: List<ReviewLine>, /** One sighting the reader wasn't sure of: "is this right?", not "one or two?". */ val unsure: Boolean = false)
 
 /** A list item: a month divider, a day header with its rows, or a capture-paused line. */
 sealed interface TimelineItem {
@@ -57,6 +60,8 @@ interface TimelineActions {
     fun setAccount(id: String?) {}
     fun samePayment(txnId: String) {}
     fun twoPayments(evidenceId: String) {}
+    fun rightAsRead(txnId: String) {}
+    fun notAPayment(txnId: String) {}
     fun decideLater() {}
     fun openRow(txnId: String) {}
     fun search(q: String?) {}
@@ -156,6 +161,9 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
             val detail = listOfNotNull("${Fmt.shortDate(Fmt.date(e.occurredAt))}, ${Fmt.time(e.occurredAt)}", app, RowContext.sourceWord(e.source).lowercase().let { if (it == "screen") "screen read" else it }).joinToString(" · ")
             ReviewLine(who, detail, e.amountPaise, e.id)
         }
+        if (ev.isNotEmpty() && ev.all { it.doubtful }) {
+            return ReviewCard(t.id, "I read ${Fmt.money(t.amountPaise)} but wasn't sure of it. Check it against your app.", lines.take(1), unsure = true)
+        }
         val minutes = if (ev.size >= 2) (ev.last().occurredAt - ev.first().occurredAt) / 60_000 else 0
         val kinds = ev.map { if (it.source.name == "ACCESSIBILITY") "a screen read" else if (it.source.name == "NOTIFICATION") "a bank ping" else "an ${RowContext.sourceWord(it.source).lowercase()}" }
         val explanation = "${kinds.joinToString(" and ").replaceFirstChar { it.uppercase() }}, $minutes minutes apart, same ${Fmt.money(t.amountPaise)}."
@@ -177,6 +185,20 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
         val t = repo.transaction(txnId)
         pendingConfirm = txnId
         toast = "Kept as one ${t?.let { Fmt.money(it.amountPaise) } ?: ""} payment"
+        refresh()
+    }
+
+    override fun rightAsRead(txnId: String) {
+        samePayment(txnId)
+        toast = "Kept"
+        refresh()
+    }
+
+    override fun notAPayment(txnId: String) {
+        commitPending()
+        repo.edit(txnId, mapOf(TxnFields.STATUS to TxnStatus.FAILED.name))
+        repo.confirm(txnId)
+        toast = "Marked as not a payment. It isn't counted."
         refresh()
     }
 

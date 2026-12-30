@@ -49,6 +49,16 @@ Balances per account with the sources that cover each one. Capture shows each so
 
 <p><img src="screenshots/phone/accounts-content.png" width="260" alt="Accounts"> <img src="screenshots/phone/bills-content.png" width="260" alt="Bills and autopay"> <img src="screenshots/phone/capture-on.png" width="260" alt="Capture"> <img src="screenshots/phone/capture-paused.png" width="260" alt="Paused"></p>
 
+**Nightly balance check.** At 11 PM (Settings, "Nightly balance check", to change the time or turn it off) Ledgerline reminds you to look at your balances. Tapping it opens Slice; you open the balance pages and type your PIN yourself. For ten minutes the notification shows which accounts were read and which are left. If they were all read already that day there is no reminder. If a balance doesn't match the payments Ledgerline saw, Accounts says something may be missing. The notification never shows an amount.
+
+**Bank mode.** Some bank apps, YONO SBI among them, don't open while an app can read the screen. The Bank mode tile (or the button on the Capture screen) turns Ledgerline's screen reading completely off; tap it again afterwards. Android lets an app turn its own screen reading off, but not on, so the second tap opens Accessibility settings. To make both a single tap, allow it once from a computer:
+
+```
+adb shell pm grant app.ledgerline android.permission.WRITE_SECURE_SETTINGS
+```
+
+Ledgerline uses this permission for its own accessibility switch only. It survives updates; uninstalling removes it. The bank app decides by itself what else it checks, for example developer options.
+
 ## 8. Ask your Mac
 
 Hold the mic, ask in plain words. The question goes to one long-running Claude Code session on your Mac; the answer comes back as a card with a verdict, the key figure and the words it will speak. Every number is checked against the phone's own maths. When the Mac is asleep or away, the screen says so first and offers what still works on the phone.
@@ -80,7 +90,7 @@ The ring shows how much of today's room is left; over budget it becomes an empty
 
 ## What still needs a real phone
 
-- Real payment screens from Slice, Paytm, PhonePe, Google Pay, YONO and BHIM: the parsers are tested on recorded-style fixtures, and real layouts vary by app version.
+- Real payment screens from Slice, Paytm, PhonePe, Google Pay and BHIM: the parsers are tested on recorded-style fixtures, and real layouts vary by app version.
 - Your banks' real SMS and email formats.
 - Watch pairing, the bezel's sensitivity, the tile and complication as the system draws them.
 - The link to your Mac and voice on both devices.

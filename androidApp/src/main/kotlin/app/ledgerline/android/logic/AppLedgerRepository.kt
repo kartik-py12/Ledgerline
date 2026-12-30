@@ -20,6 +20,7 @@ import app.ledgerline.core.money.MoneyInputs
 import app.ledgerline.core.money.MoneyModel
 import app.ledgerline.core.money.TodayView
 import app.ledgerline.core.store.AccountDraft
+import app.ledgerline.core.store.BalanceCheck
 import app.ledgerline.core.store.BillDraft
 import app.ledgerline.core.store.GoalDraft
 import app.ledgerline.core.store.IncomeDraft
@@ -69,7 +70,8 @@ interface PhoneEnv {
 }
 
 /** The owner's app switches that live on the phone (not in the ledger). */
-data class PhonePrefs(val reducedMotion: Boolean = false, val speakAnswers: Boolean = true, val relayAllowed: Boolean = false, val appLock: Boolean = false)
+data class PhonePrefs(val reducedMotion: Boolean = false, val speakAnswers: Boolean = true, val relayAllowed: Boolean = false, val appLock: Boolean = false,
+    val balanceCheck: Boolean = true, val balanceCheckMinute: Int = NightlyCheck.DEFAULT_MINUTE)
 
 /** Hub operations the repository needs beyond the controller's ask/sync (one method, so tests fake it). */
 fun interface MacAiSwitch {
@@ -102,6 +104,8 @@ class AppLedgerRepository(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Mac AI is off but the Mac hasn't confirmed deleting its copy (the hub client's pending forget). */
     private val forgetPending: () -> Boolean = { false },
+    /** Texts waiting for the reader on the Mac, or given up on ([CaptureReader.note]). */
+    private val readerNote: () -> String? = { null },
     private val log: (String) -> Unit = {},
 ) : LedgerRepository {
 
@@ -114,6 +118,8 @@ class AppLedgerRepository(
         val loaded: Boolean,
         /** Kept ids (contributions, bought wishes) whose payment merged into another: old id to the id now. */
         val kept: Map<String, String> = emptyMap(),
+        val balanceChecks: Map<String, BalanceCheck> = emptyMap(),
+        val balanceGaps: Map<String, Long> = emptyMap(),
     ) {
         companion object {
             val EMPTY = Snapshot(MoneyInputs(emptyList(), emptyList()), emptyMap(), emptyMap(), emptyList(), loaded = false)
@@ -159,6 +165,8 @@ class AppLedgerRepository(
                     wishes = b.store.wishes(),
                     loaded = true,
                     kept = kept,
+                    balanceChecks = b.balanceChecks(),
+                    balanceGaps = b.balanceGaps(),
                 )
             }
             snap = s
@@ -181,6 +189,8 @@ class AppLedgerRepository(
     override fun evidenceOf(txnId: String): List<Evidence> = snap.evidenceByTxn[txnId] ?: emptyList()
     override fun accounts(): List<Account> = snap.inputs.accounts
     override fun balances(): Map<String, Long> = model.balances(snap.inputs, now() + 1)
+    override fun balanceChecks(): Map<String, BalanceCheck> = snap.balanceChecks
+    override fun balanceGaps(): Map<String, Long> = snap.balanceGaps
     override fun categories(): List<Category> = snap.inputs.categories.ifEmpty { Categories.defaults }
     override fun goals(): List<Goal> = snap.inputs.goals.filterNot { it.archived }.sortedWith(compareBy({ it.priority }, { it.id }))
 
@@ -198,7 +208,7 @@ class AppLedgerRepository(
 
     override fun capture(): CaptureStatus {
         val n = now()
-        return captureStatus(capture.state(n), capture.health(), permissions(), snap, model, n)
+        return captureStatus(capture.state(n), capture.health(), permissions(), snap, model, n).copy(note = readerNote(), bankMode = capture.bankMode())
     }
 
     override fun hub(): HubStatus {
@@ -219,6 +229,7 @@ class AppLedgerRepository(
         return AppSettings(
             reducedMotion = p.reducedMotion, safetyBufferPaise = snap.inputs.settings.safetyBufferPaise, speakAnswers = p.speakAnswers,
             relayAllowed = p.relayAllowed, watchConnected = env.watchConnected(), appLock = p.appLock,
+            balanceCheck = p.balanceCheck, balanceCheckMinute = p.balanceCheckMinute,
         )
     }
 
@@ -283,7 +294,8 @@ class AppLedgerRepository(
     }
 
     override fun updateSettings(s: AppSettings) {
-        env.savePrefs(PhonePrefs(reducedMotion = s.reducedMotion, speakAnswers = s.speakAnswers, relayAllowed = s.relayAllowed, appLock = s.appLock))
+        env.savePrefs(PhonePrefs(reducedMotion = s.reducedMotion, speakAnswers = s.speakAnswers, relayAllowed = s.relayAllowed, appLock = s.appLock,
+            balanceCheck = s.balanceCheck, balanceCheckMinute = s.balanceCheckMinute))
         if (s.safetyBufferPaise != snap.inputs.settings.safetyBufferPaise && s.safetyBufferPaise >= 0) {
             write("buffer") { b -> b.store.setMoneySettings(b.store.moneySettings().copy(safetyBufferPaise = s.safetyBufferPaise)) }
         }

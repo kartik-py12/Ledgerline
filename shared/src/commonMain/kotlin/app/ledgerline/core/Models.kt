@@ -38,6 +38,12 @@ data class Evidence(
     val parserVersion: String,
 )
 
+/** Ends [Evidence.parserVersion] when the parser wasn't sure (kept in the version so stored evidence needs no new column). */
+const val DOUBT_MARK = "?"
+
+/** A sighting its parser wasn't sure about. On its own it needs the owner's look; a sure sighting of the same payment settles it. */
+val Evidence.doubtful: Boolean get() = parserVersion.endsWith(DOUBT_MARK)
+
 /** A ledger row: one real-world payment, folded from one or more pieces of evidence. */
 @Serializable
 data class Transaction(

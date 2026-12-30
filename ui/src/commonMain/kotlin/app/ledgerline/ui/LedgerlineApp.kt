@@ -65,6 +65,11 @@ interface Platform {
     fun copy(text: String) {}
     fun openSettings(permission: Permission) {}
     fun requestAddTile() {}
+    /** Bank mode: screen reading really off ([on]) or on again; opens Accessibility settings when only the owner can. */
+    fun setBankMode(on: Boolean) {}
+    fun requestAddBankTile() {}
+    /** The system's time picker; minutes after midnight. */
+    fun pickTime(minuteOfDay: Int, onPicked: (Int) -> Unit) {}
     /** Says [text] aloud, then calls [onDone] (also when speech is off or fails). */
     fun speak(text: String, onDone: () -> Unit) { onDone() }
     fun stopSpeaking() {}
@@ -229,6 +234,8 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
                     Route.Capture -> CaptureScreen(captureState, object : app.ledgerline.ui.screens.capture.CaptureActions by capture {
                         override fun back() { navigator.back() }
                         override fun addTile() = platform.requestAddTile()
+                        override fun addBankTile() = platform.requestAddBankTile()
+                        override fun bankMode(on: Boolean) = platform.setBankMode(on)
                         override fun fixSource(name: String) = platform.openSettings(when {
                             name.startsWith("Screen") -> Permission.ACCESSIBILITY
                             name.startsWith("Gmail") -> Permission.GMAIL
@@ -243,6 +250,7 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
                             "gmail" -> platform.openSettings(Permission.GMAIL)
                             "bills" -> navigator.push(Route.Bills)
                             "accounts" -> navigator.push(Route.Accounts)
+                            "checktime" -> platform.pickTime(repo.settings().balanceCheckMinute, settingsP::setCheckTime)
                             else -> settingsP.open(key)
                         }
                     })

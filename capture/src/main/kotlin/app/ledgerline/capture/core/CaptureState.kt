@@ -23,6 +23,13 @@ data class CaptureState(
     val gmailEnabled: Boolean = false,
     /** Gmail refused the token twice: the owner has to sign in again. Cleared by [GmailSwitch.connect] or a good run. */
     val gmailAuthNeeded: Boolean = false,
+    /** The owner turned screen reading off for a bank app ([app.ledgerline.capture.a11y.BankMode]); Android turning it off is not this. */
+    val bankMode: Boolean = false,
+    /** IST day and number of screens sent to the reader ([UnreadScreens]). */
+    val readDay: String? = null,
+    val readCount: Int = 0,
+    /** The nightly balance check is running until then: its screens don't count against the daily share. */
+    val balanceCheckUntil: Long? = null,
     val v: Int = 1,
 ) {
     fun isPaused(now: Long): Boolean = pausedUntil != null && now < pausedUntil

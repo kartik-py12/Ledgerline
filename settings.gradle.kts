@@ -11,6 +11,7 @@ fun RepositoryHandler.googleAndroidOnly() = google {
         includeGroupAndSubgroups("com.google.android")
         includeGroupAndSubgroups("com.google.testing.platform")
         includeGroup("com.google.firebase")
+        includeGroup("com.google.mlkit")
     }
 }
 

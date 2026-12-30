@@ -115,4 +115,7 @@ data class AppSettings(
     val relayAllowed: Boolean = false,
     val watchConnected: Boolean = true,
     val appLock: Boolean = true,
+    val balanceCheck: Boolean = true,
+    /** Minutes after midnight. */
+    val balanceCheckMinute: Int = 23 * 60,
 )

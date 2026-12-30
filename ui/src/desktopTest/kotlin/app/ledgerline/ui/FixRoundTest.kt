@@ -330,6 +330,49 @@ class FormsTest {
         assertTrue("link" in FormRules.check(WishDraft(name = "Lamp", price = "100", link = "shop.example")))
     }
 
+    @Test fun aSetAsideAccountIsNotSpendableAndStaysSoWhenEdited() {
+        val r = FakeRepository()
+        val p = AccountsPresenter(r, scope).also { it.refresh() }
+        val content = { p.state.value as AccountsUiState.Content }
+        val before = content().spendablePaise
+        p.addAccount()
+        p.editForm(FormState.Account(AccountDraft(name = "Test Pot", opening = "500", setAside = true)))
+        p.saveForm()
+        val pot = r.accounts().first { it.name == "Test Pot" }
+        assertFalse(pot.spendable)
+        assertEquals(before, content().spendablePaise)
+        val row = content().rows.first { it.id == pot.id }
+        assertEquals("Set aside · not counted as spendable", row.note)
+        assertFalse(row.due)
+        assertEquals("Card dues · not counted as spendable", content().rows.first { it.id == SampleData.CARD }.note)
+
+        // Another edit keeps it set aside; switching it off makes it spendable.
+        p.editAccount(pot.id)
+        val f = content().form as FormState.Account
+        assertTrue(f.d.setAside)
+        p.editForm(f.copy(d = f.d.copy(name = "Test Savings Pot")))
+        p.saveForm()
+        assertFalse(r.accounts().first { it.id == pot.id }.spendable)
+        p.editAccount(pot.id)
+        p.editForm((content().form as FormState.Account).let { it.copy(d = it.d.copy(setAside = false)) })
+        p.saveForm()
+        assertEquals(before + 500_00, content().spendablePaise)
+    }
+
+    @Test fun settingAsideTheDefaultAccountMovesTheDefault() {
+        val r = FakeRepository()
+        val p = AccountsPresenter(r, scope).also { it.refresh() }
+        p.addAccount() // the first one added becomes the default
+        p.editForm(FormState.Account(AccountDraft(name = "Test Bank", opening = "100")))
+        p.saveForm()
+        val old = r.inputs().settings.defaultAccountId!!
+        p.editAccount(old)
+        p.editForm(((p.state.value as AccountsUiState.Content).form as FormState.Account).let { it.copy(d = it.d.copy(setAside = true)) })
+        p.saveForm()
+        val now = r.inputs().settings.defaultAccountId
+        assertTrue(now != old && r.accounts().first { it.id == now }.spendable)
+    }
+
     @Test fun accountFormAddsEditsFixesAndRemoves() {
         val r = FakeRepository()
         val p = AccountsPresenter(r, scope).also { it.refresh() }
@@ -596,5 +639,80 @@ class FinalSeamsTest {
         p.removeFromGoal()
         assertEquals(goal.savedPaise, r.goals().first { it.id == goal.id }.savedPaise)
         assertEquals(null, r.transaction(t.id)!!.goalId)
+    }
+}
+
+/** A payment the reader wasn't sure of is a yes/no question, never "one payment or two". */
+class UnsureReadingTest {
+    private fun shaky(r: FakeRepository) = app.ledgerline.core.Evidence(
+        "ev_shaky", Source.ACCESSIBILITY, "shaky", app.ledgerline.core.Direction.DEBIT, 72_500, "INR", null, "TEST KIRANA", null, null,
+        r.now() - 1_000, r.now() - 1_000, app = "slice", parserVersion = "reader/slice@1?",
+    )
+
+    @Test fun theOwnerCanKeepItOrSayItIsNoPayment() {
+        for (keep in listOf(true, false)) {
+            val r = FakeRepository()
+            r.simulateIncoming(shaky(r))
+            val id = r.transactions().single { it.evidenceIds == listOf("ev_shaky") }.id
+            val p = TimelinePresenter(r, scope).also { it.setFilter(TimelineFilter.NeedsReview) }
+            while ((p.state.value as TimelineUiState.Content).review?.txnId != id) p.decideLater()
+            assertTrue((p.state.value as TimelineUiState.Content).review!!.unsure)
+            assertTrue((TxnDetailPresenter(r, scope, id).also { it.refresh() }.state.value as TxnDetailUiState.Content).reviewUnsure)
+            if (keep) { p.rightAsRead(id); p.clearToast() } else p.notAPayment(id)
+            val t = r.transaction(id)!!
+            assertFalse(t.needsReview)
+            assertEquals(keep, t.countsInTotals)
+        }
+    }
+}
+
+class BalanceGapTest {
+    @Test fun aGapSaysWhichAccountAndIsGoneOnceTheOwnerFixesIt() {
+        val r = FakeRepository()
+        val have = r.balances()[SampleData.SBI]!!
+        r.simulateBalance(app.ledgerline.parse.reader.BalanceReading(SampleData.SBI, have - 45_000, true, r.now(), "slice"))
+        val p = AccountsPresenter(r, scope).also { it.refresh() }
+        val s = p.state.value as AccountsUiState.Content
+        assertEquals("Something may be missing. SBI Savings holds ₹450 less than the payments I saw add up to.", s.mismatch)
+        assertTrue("balance read" in s.rows.first { it.id == SampleData.SBI }.line)
+        p.fixBalance()
+        val f = (p.state.value as AccountsUiState.Content).form as FormState.Balance
+        assertEquals(SampleData.SBI, f.d.accountId)
+        p.editForm(f.copy(d = f.d.copy(says = "2,000")))
+        p.saveForm()
+        assertNull((p.state.value as AccountsUiState.Content).mismatch)
+    }
+}
+
+class BankModeUiTest {
+    @Test fun offForABankIsTheOwnersChoiceNotAFault() {
+        val base = FakeRepository()
+        fun state(bank: Boolean, granted: Boolean): CaptureUiState.Content {
+            val repo = object : app.ledgerline.ui.data.LedgerRepository by base {
+                override fun capture() = base.capture().let { c -> c.copy(bankMode = bank, sources = c.sources.map { if (it.key == "ACCESSIBILITY") it.copy(permissionGranted = granted) else it }) }
+            }
+            return CapturePresenter(repo, scope).also { it.refresh() }.state.value as CaptureUiState.Content
+        }
+        assertEquals(false, state(bank = false, granted = true).bankMode)
+        assertNull(state(bank = false, granted = false).bankMode)
+        val on = state(bank = true, granted = false)
+        assertEquals(true, on.bankMode)
+        val row = on.sources.first { it.name.startsWith("Screen") }
+        assertEquals("Off: bank mode is on", row.detail)
+        assertNull(row.action)
+    }
+}
+
+class NightlyCheckSettingsTest {
+    @Test fun theOwnerSwitchesAndMovesTheReminder() {
+        val r = FakeRepository()
+        val p = app.ledgerline.ui.screens.settings.SettingsPresenter(r, scope).also { it.refresh() }
+        fun row(key: String) = p.state.value.groups.flatMap { it.rows }.firstOrNull { it.key == key }
+        assertEquals(true, row("check")!!.toggle)
+        assertEquals("11:00 PM", row("checktime")!!.value!!.substringBefore(" ·"))
+        p.setCheckTime(22 * 60 + 5)
+        assertEquals("10:05 PM", row("checktime")!!.value!!.substringBefore(" ·"))
+        p.toggle("check", false); p.refresh()
+        assertNull(row("checktime"))
     }
 }

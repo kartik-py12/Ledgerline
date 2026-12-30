@@ -67,6 +67,20 @@ class CaptureProcessorTest {
         assertTrue(!store.health().toString().contains("482913"))
     }
 
+    @Test fun onlyPaymentAppTextsWithAnAmountGoToTheReader() {
+        val unread = mutableListOf<app.ledgerline.parse.reader.UnreadText>()
+        val p2 = CaptureProcessor(store, EvidenceSink { got += it }, unread = { unread += it })
+        fun post(pkg: String, text: String) = p2.onNotification(NotificationText(pkg, "Hello", text, postedAt = now), now)
+        post("indwin.c3.shareapp", "₹25 is on its way to TEST SHOP")
+        post("indwin.c3.shareapp", "Your weekly summary is here")
+        post("indwin.c3.shareapp", "482913 is your OTP for ₹25")
+        post("com.samsung.android.messaging", "I'll pay you ₹25 tomorrow")
+        store.updateState { it.pausedFor(now) }
+        post("indwin.c3.shareapp", "₹26 is on its way to TEST SHOP")
+        assertEquals(listOf("indwin.c3.shareapp"), unread.map { it.app })
+        assertTrue(got.isEmpty())
+    }
+
     @Test fun overridesApplied() {
         val custom = """{"id":"phonepe.payment_result","app":"phonepe","version":9,"packages":["com.phonepe.app"],
             "successMarkers":["Woohoo"],"fields":{"amount":[{"regex":"(₹[0-9,]+)"}],"payee":[{"regex":"^To (.+)$"}]}}"""

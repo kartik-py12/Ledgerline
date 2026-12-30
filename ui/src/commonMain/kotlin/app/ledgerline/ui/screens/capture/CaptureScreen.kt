@@ -57,7 +57,7 @@ data class QuietApp(val pkg: String, val label: String)
 val KnownApps = listOf(
     QuietApp("indwin.c3.shareapp", "Slice"), QuietApp("com.phonepe.app", "PhonePe"),
     QuietApp("com.google.android.apps.nbu.paisa.user", "Google Pay"), QuietApp("net.one97.paytm", "Paytm"),
-    QuietApp("com.sbi.lotusintouch", "YONO SBI"), QuietApp("in.org.npci.upiapp", "BHIM"),
+    QuietApp("in.org.npci.upiapp", "BHIM"),
     QuietApp("com.dreamplug.androidapp", "CRED"), QuietApp("com.mobikwik_new", "MobiKwik"),
 )
 
@@ -75,6 +75,8 @@ sealed interface CaptureUiState {
         val toast: String? = null,
         /** Capturing, but a required source is off: the hero says "Partly capturing" with a hollow stroke. */
         val partial: Boolean = false,
+        /** Bank mode is on (screen reading off by the owner). Null: screen reading was never on, nothing to switch. */
+        val bankMode: Boolean? = null,
         val quietSheet: Boolean = false,
         val quietChoices: List<QuietApp> = emptyList(),
     ) : CaptureUiState
@@ -91,6 +93,8 @@ interface CaptureActions {
     fun makeQuiet(pkg: String) {}
     fun removeQuiet(pkg: String) {}
     fun addTile() {}
+    fun addBankTile() {}
+    fun bankMode(on: Boolean) {}
 }
 
 class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<CaptureUiState>(repo, scope, CaptureUiState.Loading), CaptureActions {
@@ -115,13 +119,14 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
                 else -> Chips.sourceName(s.key)
             }
             val detail = when (s.key) {
-                "ACCESSIBILITY" -> "Slice, PhonePe, Google Pay, YONO, Paytm, BHIM"
+                "ACCESSIBILITY" -> "Slice, PhonePe, Google Pay, Paytm, BHIM"
                 "NOTIFICATION" -> "Bank and UPI app pings · last ${Fmt.ago(s.lastSeenAt, now)}"
                 "GMAIL" -> "Bank alert emails · checked ${s.lastSeenAt?.let { Fmt.time(it) } ?: "never"}"
                 else -> "Statement lines · last ${s.lastSeenAt?.let { Fmt.shortDate(Fmt.date(it)) } ?: "never"}"
             }
             val required = s.key in Chips.required
             when {
+                !s.permissionGranted && s.key == "ACCESSIBILITY" && cap.bankMode -> SourceRow(name, "Off: bank mode is on", "Off", DotStyle.Hollow, null)
                 !s.permissionGranted && required -> SourceRow(name, "Off: Android turned it off after an update", "Off", DotStyle.Tangerine, "Fix")
                 !s.permissionGranted -> SourceRow(name, "Not connected", "", DotStyle.Hollow, if (s.key == "GMAIL") "Set up" else null)
                 !capturing -> SourceRow(name, detail, "Paused", DotStyle.Hollow, null)
@@ -129,7 +134,7 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
                 else -> SourceRow(name, detail, "On", DotStyle.Credit, null)
             }
         }
-        val alerts = cap.ruleAlerts.map { "${it.app}'s payment screen may have changed: ${it.misses} of the last ${it.window} weren't read cleanly. I'm using the general reader meanwhile." }
+        val alerts = cap.ruleAlerts.map { "${it.app}'s payment screen may have changed: ${it.misses} of the last ${it.window} weren't read cleanly. I'm using the general reader meanwhile." } + listOfNotNull(cap.note)
         val quiet = cap.state.quietApps.sorted().map { QuietApp(it, appLabel(it)) }
         val connected = Chips.connected(cap)
         val off = Chips.degraded(cap)
@@ -156,6 +161,7 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
             quiet = quiet,
             toast = toast,
             partial = capturing && off != null,
+            bankMode = when { cap.bankMode -> true; cap.sources.any { it.key == "ACCESSIBILITY" && it.permissionGranted } -> false; else -> null },
             quietSheet = quietSheet,
             quietChoices = if (quietSheet) KnownApps.filter { it.pkg !in cap.state.quietApps } else emptyList(),
         )
@@ -210,6 +216,18 @@ fun CaptureScreen(state: CaptureUiState, actions: CaptureActions) {
         }
         Spacer(Modifier.height(8.dp))
         Text("While paused, nothing on screen or in notifications is read. Bank emails catch up later.", style = t.label, modifier = Modifier.padding(horizontal = Space.margin))
+        if (state.bankMode != null) {
+            Spacer(Modifier.height(32.dp))
+            Caps("Bank mode", trailing = "+ Add tile", onTrailing = actions::addBankTile)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (state.bankMode) "Screen reading is off. Payments made now are picked up from notifications and email. Turn it back on when you're done."
+                else "Some bank apps won't open while an app can read the screen. This turns screen reading off completely until you turn it on again.",
+                style = t.label.copy(color = c.ink), modifier = Modifier.padding(horizontal = Space.margin),
+            )
+            Spacer(Modifier.height(12.dp))
+            LButton(if (state.bankMode) "Turn screen reading on" else "Turn on bank mode", { actions.bankMode(!state.bankMode) }, Modifier.fillMaxWidth().padding(horizontal = Space.margin), kind = if (state.bankMode) ButtonKind.Primary else ButtonKind.Outline)
+        }
         Spacer(Modifier.height(32.dp))
         Caps("Sources")
         Spacer(Modifier.height(6.dp))

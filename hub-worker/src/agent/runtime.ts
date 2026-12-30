@@ -38,7 +38,8 @@ export interface ToolGate {
 }
 
 export interface SessionSpec {
-  kind: "main" | "job";
+  /** main: the assistant. job: scheduled cards. reader: one payment text, one tool. */
+  kind: "main" | "job" | "reader";
   systemPrompt: string;
   model: string;
   effort: EffortLevel;
@@ -48,7 +49,7 @@ export interface SessionSpec {
   persist: boolean;
   tools: ToolDef[];
   gate: ToolGate;
-  /** Built-in tools to expose; always exactly ["WebSearch","WebFetch"] here. */
+  /** Built-in tools to expose: exactly ["WebSearch","WebFetch"] for the assistant, none for the reader. */
   builtinTools: string[];
   maxTurns: number;
   maxBudgetUsd?: number;

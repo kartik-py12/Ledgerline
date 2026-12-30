@@ -154,7 +154,7 @@ private fun ReviewBlock(r: ReviewCard, actions: TimelineActions) {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = Space.margin).height(2.dp).background(c.tangerine))
         Column(Modifier.padding(horizontal = Space.margin, vertical = 14.dp)) {
-            Text("MAYBE THE SAME?", style = t.caps.copy(color = c.tangerineInk))
+            Text(if (r.unsure) "IS THIS RIGHT?" else "MAYBE THE SAME?", style = t.caps.copy(color = c.tangerineInk))
             Spacer(Modifier.height(6.dp))
             Text(r.explanation, style = t.body)
             Spacer(Modifier.height(10.dp))
@@ -170,6 +170,11 @@ private fun ReviewBlock(r: ReviewCard, actions: TimelineActions) {
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (r.unsure) {
+                    LButton("It's right", { actions.rightAsRead(r.txnId) }, Modifier.weight(1f), compact = true)
+                    LButton("Not a payment", { actions.notAPayment(r.txnId) }, Modifier.weight(1f), kind = ButtonKind.Outline, compact = true)
+                    return@Row
+                }
                 LButton("Same payment", { actions.samePayment(r.txnId) }, Modifier.weight(1f), compact = true)
                 LButton("Two payments", { r.lines.lastOrNull()?.let { actions.twoPayments(it.evidenceId) } }, Modifier.weight(1f), kind = ButtonKind.Outline, compact = true)
             }

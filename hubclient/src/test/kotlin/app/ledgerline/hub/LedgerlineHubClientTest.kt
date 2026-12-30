@@ -88,6 +88,24 @@ class LedgerlineHubClientTest {
         assertEquals("[1,1]", firstApp["apps"]!!.jsonObject["ledgerline"].toString())
     }
 
+    @Test fun readsOneTextAndReportsWhyWhenItCannot() = runBlocking {
+        val c = client()
+        assertEquals("not_set_up", (c.readCapture("c1", "screen", "a.b", "Paid ₹5", 1) as LedgerIn.CaptureReadFailed).code)
+        pair(c)
+        hub.readAnswer = buildJsonObject { put("t", "capture.read.result"); put("items", kotlinx.serialization.json.buildJsonArray { add(buildJsonObject { put("amount", "₹5") }) }) }
+        val ok = c.readCapture("c1", "screen", "a.b", "Paid ₹5", 7) as LedgerIn.CaptureRead
+        assertEquals("₹5", ok.items.single().str("amount"))
+        val sent = hub.received.last { it.str("t") == "capture.read" }
+        assertEquals(listOf("c1", "screen", "a.b", "Paid ₹5"), listOf("id", "kind", "app", "text").map { sent.str(it) })
+        hub.readAnswer = buildJsonObject { put("t", "capture.read.failed"); put("code", "usage_limited"); put("until", 9_000) }
+        assertEquals(LedgerIn.CaptureReadFailed("c1", "usage_limited", 9_000), c.readCapture("c1", "screen", "a.b", "x", 1))
+        // A phone paired before the reader existed lacks its scope: the hub answers with an error.
+        hub.readAnswer = buildJsonObject { put("t", "error"); put("code", "forbidden"); put("message", "no scope") }
+        assertEquals("forbidden", (c.readCapture("c1", "screen", "a.b", "x", 1) as LedgerIn.CaptureReadFailed).code)
+        hub.readAnswer = null
+        assertEquals("timeout", (c.readCapture("c1", "screen", "a.b", "x", 1, timeoutMs = 200) as LedgerIn.CaptureReadFailed).code)
+    }
+
     @Test fun expiredOrForeignQrIsRefusedWithoutDialling() = runBlocking {
         val c = client()
         val r = c.pairWithQr(hub.qrText(exp = 1_000))

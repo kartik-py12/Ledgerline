@@ -137,17 +137,23 @@ class MoneyModel(zone: TimeZone = TimeZone.of(Days.DEFAULT_ZONE)) {
         else -> false
     }
 
-    /** Balance per account just before [atMillis] (opening balance plus later counted movements). */
+    /**
+     * Balance per account just before [atMillis]: the opening balance plus later counted movements,
+     * or, for a time before the opening balance was known, that balance with the movements in between
+     * taken back out. (So correcting a balance in the evening doesn't change what the day started with.)
+     */
     fun balances(inputs: MoneyInputs, atMillis: Long): Map<String, Long> {
         val out = LinkedHashMap<String, Long>()
         val live = inputs.accounts.filterNot { it.archived }
         for (a in live) out[a.id] = a.openingBalancePaise
         val byId = live.associateBy { it.id }
         for (t in inputs.transactions) {
-            if (t.occurredAt >= atMillis || !countsAt(t, inputs, atMillis)) continue
             val acc = byId[t.accountId ?: inputs.settings.defaultAccountId] ?: continue
-            if (t.occurredAt < acc.openingAt) continue
-            out[acc.id] = out.getValue(acc.id) + signed(t)
+            if (atMillis >= acc.openingAt) {
+                if (t.occurredAt in acc.openingAt until atMillis && countsAt(t, inputs, atMillis)) out[acc.id] = out.getValue(acc.id) + signed(t)
+            } else {
+                if (t.occurredAt in atMillis until acc.openingAt && countsAt(t, inputs, acc.openingAt)) out[acc.id] = out.getValue(acc.id) - signed(t)
+            }
         }
         return out
     }

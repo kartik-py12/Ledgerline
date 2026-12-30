@@ -3,6 +3,7 @@ package app.ledgerline.android.system
 import android.Manifest
 import android.app.Activity
 import android.app.StatusBarManager
+import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -19,6 +20,9 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.text.format.DateFormat
+import app.ledgerline.capture.a11y.BankMode
+import app.ledgerline.capture.tile.BankModeTileService
 import app.ledgerline.capture.tile.PauseTileService
 import app.ledgerline.ui.Platform
 import app.ledgerline.ui.SpeechListener
@@ -32,13 +36,14 @@ import java.util.concurrent.ConcurrentHashMap
  * :appCheck type-checks it locally. Owned by [app.ledgerline.android.MainActivity] (create in
  * onCreate, [release] in onDestroy); the activity passes in what needs AndroidX or R:
  * [openSettingsFor] (permission screens, the POST_NOTIFICATIONS launcher, Gmail consent),
- * [requestMic] (RECORD_AUDIO launcher) and [tileIcon].
+ * [requestMic] (RECORD_AUDIO launcher) and the tile icons.
  */
 class AndroidPlatform(
     private val activity: Activity,
     private val openSettingsFor: (Permission) -> Unit,
     private val requestMic: () -> Unit,
     private val tileIcon: Int,
+    private val bankTileIcon: Int,
 ) : Platform {
     private val main = Handler(Looper.getMainLooper())
 
@@ -58,14 +63,26 @@ class AndroidPlatform(
 
     override fun openSettings(permission: Permission) = openSettingsFor(permission)
 
-    /** Android 13+: the system's "Add tile" prompt for the capture pause tile; older: Quick Settings edit is manual. */
-    override fun requestAddTile() {
+    override fun pickTime(minuteOfDay: Int, onPicked: (Int) -> Unit) {
+        TimePickerDialog(activity, { _, h, m -> onPicked(h * 60 + m) }, minuteOfDay / 60, minuteOfDay % 60, DateFormat.is24HourFormat(activity)).show()
+    }
+
+    override fun setBankMode(on: Boolean) {
+        val r = if (on) BankMode.turnOn(activity) else BankMode.turnOff(activity)
+        if (r == BankMode.Result.NEEDS_SETTINGS) openSettingsFor(Permission.ACCESSIBILITY)
+    }
+
+    /** Android 13+: the system's "Add tile" prompt; older: Quick Settings edit is manual. */
+    override fun requestAddTile() = addTile(PauseTileService::class.java, "Pause capture", tileIcon)
+    override fun requestAddBankTile() = addTile(BankModeTileService::class.java, "Bank mode", bankTileIcon)
+
+    private fun addTile(tile: Class<*>, label: String, icon: Int) {
         if (Build.VERSION.SDK_INT < 33) return
         val sbm = activity.getSystemService(StatusBarManager::class.java) ?: return
         sbm.requestAddTileService(
-            ComponentName(activity, PauseTileService::class.java),
-            "Pause capture",
-            Icon.createWithResource(activity, tileIcon),
+            ComponentName(activity, tile),
+            label,
+            Icon.createWithResource(activity, icon),
             activity.mainExecutor,
         ) { /* result code: added, already added or dismissed; the capture screen re-reads its state anyway */ }
     }

@@ -216,7 +216,15 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
         db.settingQueries.putSetting(KEY_MONEY, json.encodeToString(MoneySettings.serializer(), s))
     }
 
+    override fun balanceChecks(): List<BalanceCheck> =
+        db.settingQueries.getSetting(KEY_CHECKS).executeAsOneOrNull()?.let { json.decodeFromString(ListSerializer(BalanceCheck.serializer()), it) } ?: emptyList()
+
+    override fun setBalanceChecks(all: List<BalanceCheck>) {
+        db.settingQueries.putSetting(KEY_CHECKS, json.encodeToString(ListSerializer(BalanceCheck.serializer()), all))
+    }
+
     companion object {
         const val KEY_MONEY = "money_settings"
+        const val KEY_CHECKS = "balance_checks"
     }
 }

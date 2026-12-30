@@ -16,7 +16,7 @@ import { newId } from "./util/ids.js";
 import type { Transport } from "./ipc/transport.js";
 import { RpcPeer, AppError } from "./ipc/jsonrpc.js";
 import {
-  APP, AppConnectedSchema, AskCancelMsg, AskMsg, DeviceInfoSchema, ForgetMsg, InsightsAckMsg, InsightsListMsg, LogPageMsg,
+  APP, AppConnectedSchema, CaptureReadMsg, AskCancelMsg, AskMsg, DeviceInfoSchema, ForgetMsg, InsightsAckMsg, InsightsListMsg, LogPageMsg,
   NotesClearMsg, NotesGetMsg, OpsMsg, REGISTER, SyncBeginMsg, SyncEndMsg, WhatIfResultMsg, scopeFor,
   type DeviceInfo, type RegisterResult, type Route,
 } from "./ipc/protocol.js";
@@ -33,6 +33,7 @@ import { TurnRef } from "./agent/turn.js";
 import { buildTools, TOOL_NAMES } from "./agent/tools.js";
 import { ToolGateImpl } from "./agent/gate.js";
 import { Supervisor, type FailCode, type Outcome, type Requester } from "./agent/supervisor.js";
+import { PaymentReader } from "./capture/reader.js";
 import { InsightStore, type InsightCard } from "./insights/store.js";
 import { Scheduler } from "./insights/scheduler.js";
 import { deriveState, type AgentStateMsg } from "./state.js";
@@ -70,6 +71,7 @@ interface Opened {
   turns: TurnRef;
   gate: ToolGateImpl;
   supervisor: Supervisor;
+  reader: PaymentReader;
   scheduler: Scheduler;
   token: string | null;
 }
@@ -167,6 +169,7 @@ export class LedgerlineWorker {
     await state.load();
     const sessions = new EncryptedFileStore(p.sessions, dek);
     const token = await this.d.secrets.get(TOKEN_ITEM);
+    await state.useToken(token);
     const turns = new TurnRef();
     const tools = buildTools({
       replica, notes, log, turns, clock: this.clock, zone: this.d.cfg.zone,
@@ -191,6 +194,14 @@ export class LedgerlineWorker {
         },
       },
     });
+    const reader = new PaymentReader({
+      cfg: this.d.cfg, runtime, clock: this.clock, state, runTimeoutMs: this.d.runTimeoutMs,
+      hooks: {
+        result: (r, items) => this.send(r.deviceId, { t: "capture.read.result", id: r.id, items }),
+        failed: (r, code, until) => this.send(r.deviceId, { t: "capture.read.failed", id: r.id, code, until: until ?? null }),
+        stateChanged: () => this.emitState(),
+      },
+    });
     const scheduler = new Scheduler({
       clock: this.clock, zone: this.d.cfg.zone, state, insights, log,
       runJob: (k, prompt) => (this.o?.token ? supervisor.runJob(k, prompt) : Promise.resolve(null)),
@@ -198,7 +209,7 @@ export class LedgerlineWorker {
       seq: () => replica.syncState().haveSeq,
       enabled: () => !this.off && !!this.o?.token,
     });
-    this.o = { dek, replica, log, notes, insights, state, sessions, turns, gate, supervisor, scheduler, token };
+    this.o = { dek, replica, log, notes, insights, state, sessions, turns, gate, supervisor, reader, scheduler, token };
     await this.maintenance();
     if (this.d.schedule) {
       scheduler.start();
@@ -213,7 +224,7 @@ export class LedgerlineWorker {
     if (!o) return;
     this.o = null;
     o.scheduler.stop();
-    await o.supervisor.shutdown();
+    await Promise.all([o.supervisor.shutdown(), o.reader.shutdown()]);
     await o.insights.flush();
     await o.state.flush();
     o.replica.close();
@@ -312,6 +323,7 @@ export class LedgerlineWorker {
     if (!dev.scopes.includes(scope)) return this.send(dev.id, { t: "error", code: "forbidden", type: t, id: replyId });
     if (!this.allowedRoute(dev)) {
       if (t === "ledger.ask") return this.send(dev.id, { t: "ledger.ask.failed", id: replyId, code: "policy_lan_only" });
+      if (t === "capture.read") return this.send(dev.id, { t: "capture.read.failed", id: replyId, code: "policy_lan_only", until: null });
       return this.send(dev.id, { t: "error", code: "policy_lan_only", type: t, id: replyId });
     }
     try {
@@ -334,6 +346,7 @@ export class LedgerlineWorker {
       const begin = t === "ledger.sync.begin" ? SyncBeginMsg.safeParse(msg) : null;
       if (begin?.success && begin.data.enable) return this.reenable(dev, begin.data);
       if (t === "ledger.ask") return this.send(dev.id, { t: "ledger.ask.failed", id: (msg as { id?: string }).id, code: "off" });
+      if (t === "capture.read") return this.send(dev.id, { t: "capture.read.failed", id: (msg as { id?: string }).id, code: "off", until: null });
       if (t === "ledger.forget") return this.send(dev.id, { t: "ledger.forgotten", id: (msg as { id?: string }).id, files: 0, bytes: 0, keychainItems: 0, at: this.clock.now(), alreadyOff: true });
       throw new AppError("off", "Mac AI is off");
     }
@@ -384,6 +397,12 @@ export class LedgerlineWorker {
       case "ledger.ask.cancel": {
         const m = this.parse(AskCancelMsg, msg);
         await o.supervisor.cancel(m.id, dev.id);
+        return;
+      }
+      case "capture.read": {
+        const m = this.parse(CaptureReadMsg, msg);
+        if (!o.token) return this.send(dev.id, { t: "capture.read.failed", id: m.id, code: "auth_needed", until: null });
+        o.reader.enqueue({ id: m.id, deviceId: dev.id, kind: m.kind, app: m.app, text: m.text, seenAt: m.seenAt });
         return;
       }
       case "plan.whatIf.result": {

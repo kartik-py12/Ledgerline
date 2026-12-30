@@ -19,6 +19,7 @@ import app.ledgerline.capture.core.CaptureStore
 import app.ledgerline.capture.core.EvidenceSink
 import app.ledgerline.capture.core.GmailSwitch
 import app.ledgerline.capture.core.GmailTokenProvider
+import app.ledgerline.capture.core.UnreadTextSink
 import app.ledgerline.capture.gmail.GmailSyncWorker
 import app.ledgerline.core.store.SqlLedgerStore
 import app.ledgerline.db.LedgerDb
@@ -58,6 +59,7 @@ class LedgerlineApp : Application(), CaptureHost, HasGraph {
             config = config,
             notificationIcon = R.drawable.ic_stat_ledgerline,
             openTxnIntent = { txnId, action -> MainActivity.openTxn(this, txnId, action) },
+            openPageIntent = { action -> MainActivity.openPage(this, action) },
             gmailConnected = { config.googleServerClientId.isNotBlank() && !gmailAuth.needsConsent },
         )
         graphRef = g
@@ -67,6 +69,9 @@ class LedgerlineApp : Application(), CaptureHost, HasGraph {
     }
 
     override val evidenceSink: EvidenceSink = EvidenceSink { parsed -> graphRef.writer.submit(parsed) }
+    override val unreadTextSink: UnreadTextSink = UnreadTextSink { graphRef.reader.submit(it) }
+    override fun windowTextReader(service: android.accessibilityservice.AccessibilityService, executor: java.util.concurrent.Executor): app.ledgerline.capture.a11y.WindowTextReader? =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) app.ledgerline.capture.a11y.ScreenPicture(service, executor) else null
     override val captureStore: CaptureStore get() = CaptureStateStore.get(this)
     override val gmailTokenProvider: GmailTokenProvider? get() = if (::gmailAuth.isInitialized) gmailAuth else null
 }
@@ -78,6 +83,7 @@ class HubSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         if (!app.graph.hub.isPaired) return Result.success()
         // Mac AI off: only deliver a forget that is still owed (review finding 6), never a sync.
         if (app.graph.settings.macAiOff) { app.graph.hub.flushPendingForget(); return Result.success() }
+        app.graph.reader.drain()
         return when (app.graph.controller.syncNow()) {
             is SyncOutcome.Done, is SyncOutcome.SchemaUnsupported -> Result.success()
             is SyncOutcome.Failed -> Result.retry()

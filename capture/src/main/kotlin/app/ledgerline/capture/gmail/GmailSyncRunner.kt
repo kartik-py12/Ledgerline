@@ -4,6 +4,8 @@ import app.ledgerline.capture.core.CaptureStore
 import app.ledgerline.capture.core.EvidenceSink
 import app.ledgerline.capture.core.GmailSwitch
 import app.ledgerline.capture.core.GmailTokenProvider
+import app.ledgerline.capture.core.UnreadTextSink
+import app.ledgerline.capture.core.UnreadTexts
 import app.ledgerline.core.Source
 import app.ledgerline.parse.email.EmailParser
 import app.ledgerline.parse.email.GmailPayload
@@ -11,6 +13,7 @@ import app.ledgerline.parse.email.GmailQuery
 import app.ledgerline.parse.email.GmailSyncConfig
 import app.ledgerline.parse.email.GmailSyncPlanner
 import app.ledgerline.parse.email.SyncPlan
+import app.ledgerline.parse.reader.UnreadText
 import app.ledgerline.parse.text.TextResult
 import java.io.IOException
 
@@ -48,6 +51,8 @@ class GmailSyncRunner(
     private val config: () -> GmailSyncConfig = { GmailSyncConfig() },
     private val maxFetchPerRun: Int = 200,
     private val maxPages: Int = 10,
+    /** Mail from an allowed sender that no template understood. */
+    private val unread: UnreadTextSink = UnreadTextSink.NONE,
 ) {
     suspend fun run(now: Long): SyncOutcome {
         if (!store.state().gmailEnabled) return SyncOutcome.Skipped("gmail off")
@@ -128,6 +133,8 @@ class GmailSyncRunner(
                     res.items.forEach(sink::submit)
                     evidence += res.items.size
                     repeat(res.items.size) { store.updateState { s -> s.countedOne(now) } }
+                } else {
+                    UnreadText.of(msg)?.takeIf { UnreadTexts.worthReading(res, it.text) }?.let(unread::submit)
                 }
                 handled += id
             }

@@ -137,7 +137,7 @@ The built-in wristline module registers through the same interface in-process, s
 | App | Device kind | Scopes |
 |---|---|---|
 | wristline | watch (legacy records default here) | `sessions.read`, `sessions.control`, `permissions.answer`, `accounts.read`, `accounts.switch`, `voice.stt` |
-| ledgerline | phone | `ledger.sync`, `ledger.ask`, `insights.read`, `plan.rpc`, `voice.stt` |
+| ledgerline | phone | `ledger.sync`, `ledger.ask`, `insights.read`, `plan.rpc`, `capture.read`, `voice.stt` |
 | ledgerline | watch-direct (later, optional) | `ledger.ask`, `insights.read`, `voice.stt` |
 
 Hub administration (pair, unpair, relay, apps) stays CLI-only on loopback port 47822 with the per-start control token, as today.
@@ -473,11 +473,28 @@ The phone and watch apps share one `applicationId` and signing key, which the Da
 |---|---|
 | Direction | Phone → hub: snapshot ops only. Hub → phone: answers, insight cards, proposals, what-if requests. The hub never writes the ledger |
 | Sent | Transaction `{id (random, not the UTR), ts (minute precision), amountPaise, direction, status (success/failed/pending), accountAlias ("Slice"/"SBI"), category, merchant (normalised display name), merchantKind, personLabel (contact label or pseudonym, Q5), method, tags, confidence, splitId}`; goals; wishes; pockets; split balances per person label; `plan` block; streaks |
-| Never sent | UTR, VPA, account numbers (even last 4), raw notification or screen text, phone numbers, Gmail content, Evidence records, parser fixtures, location |
+| Sent to the reader, never stored | The redacted text of a payment email, screen or notification that no built-in template understood (§9.1) |
+| Never sent | UTR, VPA, account numbers, phone numbers, one-time codes, pictures of the screen, any Gmail or screen text outside §9.1, Evidence records, parser fixtures, location. The ledger copy never holds account digits; reader text can keep the last 4, which name the account |
 | Window | 18 months detailed, older months as monthly aggregates (Q9) |
 | Encryption | In transit: v1 frames. At rest: SQLCipher replica with Keychain DEK; log, notes and SessionStore sealed with the same DEK; live transcript plaintext only in a 0700 dir during an epoch (FileVault checked) |
-| Leaves the Mac | Whatever the agent reads in a turn goes to Claude under the dedicated account; search queries go to the search provider. Shown on the enable screen |
+| Leaves the Mac | Whatever the agent or the reader reads goes to Claude under the dedicated account; search queries go to the search provider. Shown on the enable screen |
 | Off switch | Phone "Turn off Mac AI" or `wristline apps remove ledgerline --wipe` stops the agent, deletes `~/.wristline/apps/ledgerline/` (replica, store, log, notes, agent config and transcripts) and deletes the Keychain DEK and token (crypto-shred). The hub replies `ledger.forgotten{files, bytes, at}`, and the phone shows the receipt. Re-enabling starts from a full resync |
+
+### 9.1 The payment reader
+
+Templates break when an app changes its words. For text they don't understand, the phone asks a reader on the Mac.
+
+- **Which text**: mail from the allowed bank and payment senders, and screens and notifications of the allowed payment apps. Nothing else: SMS apps are read by the built-in templates only, because they also show personal messages.
+- **Only when** the text holds a rupee amount and the templates didn't read it. A text with a one-time code is never sent.
+- **Redacted on the phone first**: UPI ids, phone numbers, numbers of 9+ digits (accounts, cards, UTRs) and one-time codes become placeholders, and links are dropped. The phone keeps the real values and puts them back into the result. What stays in: names (the payee, and the owner's own name if a mail greets them), amounts, dates and a masked last four.
+- **A separate session per text**: one reporting tool, no web, no ledger, no memory. The assistant never sees the text, and the text can't reach the assistant.
+- **Quotes only**: the model classifies and quotes. The Mac drops quotes that aren't in the text, the phone checks again, parses the amount and picks the account. A quote or amount that fails is refused.
+- **Not kept on the Mac**: only the day's count. The phone keeps unread texts in an encrypted queue (at most 300, 30 days) until the Mac answers. A text that fails 5 real tries is dropped and the capture screen says so. Turning Mac AI off empties the queue.
+- **Screens that hide their text** (Slice puts only view ids in the accessibility tree): the phone takes a picture of that one window, reads it with a text model inside the app and drops it. The picture stays in memory, is never saved or sent, and is not taken with a password field, a focused input or the UPI PIN page on screen. Only the text goes on, and only after two looks agree, once per ten minutes and at most 60 screens a day. Needs Android 14, which can capture a single window; older phones would capture the whole display, so there they are left out. YONO SBI is not read at all.
+- **Balances**: a balance the reader is sure of sets that account (never a card). One it isn't sure of, for example when the picture lost the rupee sign, can only confirm the balance the ledger already has; otherwise nothing changes and the nightly check asks the owner to look. A reading in whole rupees that agrees with the ledger leaves the exact balance alone. When a reading and the payments seen differ by a rupee or more, Accounts says "Something may be missing" until the payment turns up or the owner saves the account.
+- **Nightly balance check**: for ten minutes after the owner taps the reminder, balance pages in Slice may be sent beyond the daily 60 (at most 20 more). They are the same screens, redacted the same way; nothing else is read.
+- **Counted once**: a result goes through the same matcher as every other source, so a mail and a screen of one payment are one payment. A move to the owner's own pot or bank is a transfer, not spending. Anything the reader or the phone's checks doubted asks the owner, unless a sure sighting of the same payment settles it.
+- LAN only by default, with the same off switch as the rest.
 
 ---
 

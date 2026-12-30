@@ -76,6 +76,23 @@ class GmailSyncRunnerTest {
 
     private fun store(state: GmailSyncState = GmailSyncState()) = MemoryCaptureStore(CaptureState(gmailEnabled = true), g = state)
 
+    @Test fun mailNoTemplateReadsGoesToTheReaderAndTemplatesStayTheFastPath() = runBlocking {
+        val api = FakeApi()
+        val unread = mutableListOf<app.ledgerline.parse.reader.UnreadText>()
+        fun run(body: String) = runBlocking {
+            api.messages["m1"] = msg("m1", "SBI <alerts@sbi.co.in>", body)
+            GmailSyncRunner(api, Tokens(), store(), { got += it }, config = { cfg }, unread = { unread += it }).run(now)
+        }
+        run(alert)
+        assertTrue(unread.isEmpty() && got.size == 1)
+        run("Rs 25 has left your account for TEST SHOP. Exclusive offers inside, click here")
+        assertEquals("m1" to "sbi.co.in", unread.single().ref to unread.single().app)
+        run("Your statement is ready")
+        run("482913 is your OTP for Rs 25")
+        assertEquals("no amount, or a one-time code: not sent", 1, unread.size)
+        assertEquals(1, got.size)
+    }
+
     @Test fun firstRunFullSearchParsesAlert() = runBlocking {
         val api = FakeApi(); val st = store()
         val out = GmailSyncRunner(api, Tokens(), st, EvidenceSink { got += it }, config = { cfg }).run(now)

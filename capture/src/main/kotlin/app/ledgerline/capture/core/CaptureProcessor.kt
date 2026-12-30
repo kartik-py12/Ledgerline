@@ -8,6 +8,7 @@ import app.ledgerline.parse.screen.RuleEngine
 import app.ledgerline.parse.screen.ScreenNode
 import app.ledgerline.parse.screen.ScreenResult
 import app.ledgerline.parse.health.HealthState
+import app.ledgerline.parse.reader.UnreadText
 import app.ledgerline.parse.text.TextResult
 
 /**
@@ -25,9 +26,13 @@ class CaptureProcessor(
     private val healthFlushMs: Long = 30_000,
     /** At most one screen evaluation per package this often; later ones are delayed, never dropped. */
     private val screenGapMs: Long = 1_500,
+    /** Texts of allowed payment apps that no template understood. */
+    private val unread: UnreadTextSink = UnreadTextSink.NONE,
 ) {
     private val health = HealthBuffer(store, healthFlushMs)
     private val lastScreen = HashMap<String, Long>()
+    /** Screens no rule read: what to do with them, and their way to the reader. */
+    val unreadScreens = UnreadScreens(store, unread)
 
     /**
      * How long to wait before evaluating [packageName]'s window again (0 = now). Screens with
@@ -75,6 +80,9 @@ class CaptureProcessor(
         if (res is TextResult.Matched) {
             res.items.forEach(sink::submit)
             if (res.items.any { it.evidence.status != TxnStatus.FAILED }) store.updateState { it.countedOne(now) }
+        } else if (n.packageName !in notifications.engine.smsPackagesView && UnreadTexts.worthReading(res, listOfNotNull(n.title, n.bigText, n.text).joinToString(" "))) {
+            // Payment apps only: an SMS app also shows personal messages, which never leave the phone.
+            UnreadText.of(n)?.let(unread::submit)
         }
         return res
     }

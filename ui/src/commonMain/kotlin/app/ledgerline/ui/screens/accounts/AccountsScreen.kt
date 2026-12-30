@@ -52,6 +52,8 @@ data class AccountRow(
     val line: String,
     val balancePaise: Long?,
     val spendable: Boolean,
+    /** A card: its balance is what is owed. */
+    val due: Boolean,
     /** Source letter to: seen in the last 7 days (true) / seen before (false) / never (absent). */
     val coverage: Map<Char, Boolean>,
     val note: String?,
@@ -88,7 +90,7 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
     override fun addAccount() = forms.openAccount()
     override fun editAccount(id: String) = forms.openAccount(id)
     override fun addCash() = forms.openAccount(kind = "cash", name = "Cash")
-    override fun fixBalance() = forms.openBalance()
+    override fun fixBalance() = forms.openBalance(repo.balanceGaps().keys.singleOrNull())
     override fun editForm(f: FormState) = forms.editForm(f)
     override fun saveForm() = forms.saveForm()
     override fun deleteForm() = forms.deleteForm()
@@ -99,6 +101,7 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
         val accounts = repo.accounts().filterNot { it.archived }
         if (accounts.isEmpty()) return AccountsUiState.Empty(forms.state, toast)
         val balances = repo.balances()
+        val checks = repo.balanceChecks()
         val now = repo.now()
         val txns = repo.transactions()
         val rows = accounts.map { a ->
@@ -118,10 +121,12 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
             AccountRow(
                 a.id, if (a.kind == AccountKind.CASH) "₹" else a.name.split(' ').let { w -> if (w.size > 1) (w[0].take(1) + w[1].take(1)) else a.name.take(2) }.uppercase(),
                 a.name,
-                listOfNotNull(a.last4?.let { "XX$it" }, words.joinToString(", ").ifEmpty { null }).joinToString(" · "),
-                balances[a.id], a.spendable, cov,
+                listOfNotNull(a.last4?.let { "XX$it" }, words.joinToString(", ").ifEmpty { null },
+                    checks[a.id]?.let { "balance read ${Fmt.shortDate(Fmt.date(it.at))}, ${Fmt.time(it.at)}" }).joinToString(" · "),
+                balances[a.id], a.spendable, a.kind == AccountKind.CARD, cov,
                 when {
-                    !a.spendable -> "Card dues · not counted as spendable"
+                    a.kind == AccountKind.CARD -> "Card dues · not counted as spendable"
+                    !a.spendable -> "Set aside · not counted as spendable"
                     a.kind == AccountKind.CASH -> "Cash · add spends by voice or quick add"
                     'B' !in cov -> "No statement link"
                     else -> null
@@ -129,17 +134,26 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
             )
         }
         val lastStatement = txns.flatMap { repo.evidenceOf(it.id) }.filter { it.source == Source.ACCOUNT_AGGREGATOR && it.seenAt <= now }.maxByOrNull { it.seenAt }
-        val footer = "Balances are worked out from opening balance + every payment seen." +
+        val footer = "Balances are worked out from opening balance + every payment seen, and set right when I read one in the bank's own app." +
             (lastStatement?.let { " Last checked against a statement: ${it.accountHint?.let { h -> if (h.contains("5678")) "SBI" else "Slice" } ?: ""} ${Fmt.shortDate(Fmt.date(it.seenAt))}." } ?: "")
         return AccountsUiState.Content(
             spendablePaise = accounts.filter { it.spendable }.sumOf { balances[it.id] ?: 0 },
             rows = rows,
             cashTracked = accounts.any { it.kind == AccountKind.CASH },
-            mismatch = mismatch,
+            mismatch = mismatch ?: gapLine(accounts.associate { it.id to it.name }),
             footer = footer,
             form = forms.state,
             toast = toast,
         )
+    }
+
+    /** The bank's app and the payments seen don't agree: a payment may never have reached the ledger. */
+    private fun gapLine(names: Map<String, String>): String? {
+        val gaps = repo.balanceGaps().filterKeys { it in names }
+        if (gaps.isEmpty()) return null
+        return "Something may be missing. " + gaps.entries.joinToString(" ") { (id, gap) ->
+            "${names[id]} holds ${Fmt.money(kotlin.math.abs(gap))} ${if (gap < 0) "less" else "more"} than the payments I saw add up to."
+        }
     }
 }
 
@@ -178,7 +192,7 @@ fun AccountsScreen(state: AccountsUiState, actions: AccountsActions) {
                         }
                         Spacer(Modifier.width(8.dp))
                         r.balancePaise?.let { b ->
-                            if (r.spendable) Text(Fmt.whole(b), style = t.num)
+                            if (!r.due) Text(Fmt.whole(b), style = if (r.spendable) t.num else t.num.copy(color = c.ink2))
                             else Column(horizontalAlignment = Alignment.End) { Text(Fmt.whole(-b), style = t.num.copy(color = c.ink2)); Text("due", style = t.label) }
                         }
                     }

@@ -271,13 +271,16 @@ fun Tape(spent: Long, plan: Long, ticksEvery: Long, modifier: Modifier = Modifie
         }
         if (plan > 0 && ticksEvery > 0) {
             val count = (plan / ticksEvery).toInt()
+            // Large plans put the figures closer together than they are wide: then only every second, third… is written.
+            val widest = measurer.measure(app.ledgerline.core.MoneyFormat.wholeRupees(count * ticksEvery), tickStyle).size.width
+            val every = tapeLabelEvery(usable * (4 * ticksEvery).toFloat() / plan, widest + 8.dp.toPx())
             for (i in 1..count) {
                 val x = usable * (i * ticksEvery).toFloat() / plan
                 if (x >= usable - 1f) break
                 val major = i % 4 == 0
                 val tickColor = if (x < minOf(spentW, usable)) c.paper.copy(alpha = 0.45f) else c.rule2
                 drawLine(tickColor, Offset(x, top), Offset(x, top + (if (major) 12.dp else 6.dp).toPx()), 1.dp.toPx())
-                if (major) {
+                if (major && (i / 4) % every == 0) {
                     val lay = measurer.measure(app.ledgerline.core.MoneyFormat.wholeRupees(i * ticksEvery), tickStyle)
                     drawText(lay, topLeft = Offset(x - lay.size.width / 2f, 0f))
                 }
@@ -290,6 +293,10 @@ fun Tape(spent: Long, plan: Long, ticksEvery: Long, modifier: Modifier = Modifie
         drawText(lay, topLeft = Offset((usable - lay.size.width).coerceAtLeast(0f), markerTop + 37.dp.toPx()))
     }
 }
+
+/** Every how many major ticks get a figure, so that figures needing [need] pixels don't touch at [spacing] apart. */
+internal fun tapeLabelEvery(spacing: Float, need: Float): Int =
+    if (spacing <= 0f) 1 else kotlin.math.ceil(need / spacing).toInt().coerceAtLeast(1)
 
 /** Tally (design.md 2.8): ink strokes, every fifth a cross-stroke over the previous four. */
 @Composable

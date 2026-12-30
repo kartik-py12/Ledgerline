@@ -25,7 +25,8 @@ import app.ledgerline.core.store.WishDraft as CoreWishDraft
  * paise and dates or field errors; [FormHost] saves through [LedgerRepository].
  */
 
-data class AccountDraft(val id: String? = null, val name: String = "", val kind: String = "bank", val opening: String = "", val last4: String = "")
+/** [setAside]: a savings pot or deposit whose money is not for spending. Cards are never spendable, so it says nothing about them. */
+data class AccountDraft(val id: String? = null, val name: String = "", val kind: String = "bank", val opening: String = "", val last4: String = "", val setAside: Boolean = false)
 data class IncomeDraft(val amount: String = "", val schedule: String = "monthly", val nextDate: String = "")
 data class BillDraft(val id: String? = null, val name: String = "", val amount: String = "", val schedule: String = "monthly", val nextDate: String = "", val accountId: String? = null)
 data class GoalDraft(val id: String? = null, val name: String = "", val target: String = "", val date: String = "", val reason: String = "")
@@ -239,7 +240,7 @@ class FormHost(
         val now = a?.let { repo.balances()[it.id] ?: it.openingBalancePaise }
         state = FormState.Account(
             if (a == null) AccountDraft(kind = kind, name = name)
-            else AccountDraft(a.id, a.name, FormRules.kindOf(a.kind), FormRules.amountText(if (a.kind == AccountKind.CARD) -now!! else now!!), a.last4 ?: ""),
+            else AccountDraft(a.id, a.name, FormRules.kindOf(a.kind), FormRules.amountText(if (a.kind == AccountKind.CARD) -now!! else now!!), a.last4 ?: "", setAside = a.kind != AccountKind.CARD && !a.spendable),
         )
         changed()
     }
@@ -328,7 +329,8 @@ class FormHost(
             val raw = FormRules.parseAmount(d.opening, allowNegative = true) ?: 0L
             val balance = if (d.kind == "card") kotlin.math.abs(raw) else raw
             val old = d.id?.let { i -> repo.accounts().firstOrNull { it.id == i } }
-            val draft = CoreAccountDraft(d.name.trim(), FormRules.kindOf(d.kind), balance, d.last4.trim().ifEmpty { null }, aliases = old?.aliases ?: emptyList())
+            val draft = CoreAccountDraft(d.name.trim(), FormRules.kindOf(d.kind), balance, d.last4.trim().ifEmpty { null }, aliases = old?.aliases ?: emptyList(),
+                spendable = if (d.kind == "card") null else !d.setAside)
             if (d.id == null) repo.addAccount(draft) to "Added ${d.name.trim()}" else repo.updateAccount(d.id, draft) to "Saved ${d.name.trim()}"
         }
         is FormState.Income -> {

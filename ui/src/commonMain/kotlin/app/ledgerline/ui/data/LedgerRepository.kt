@@ -20,6 +20,7 @@ import app.ledgerline.core.goals.Wish
 import app.ledgerline.core.money.Bill
 import app.ledgerline.core.money.Income
 import app.ledgerline.core.store.AccountDraft
+import app.ledgerline.core.store.BalanceCheck
 import app.ledgerline.core.store.BillDraft
 import app.ledgerline.core.store.GoalDraft
 import app.ledgerline.core.store.IncomeDraft
@@ -57,6 +58,10 @@ data class CaptureStatus(
     val report: HealthReport?,
     /** Payments captured today across sources. */
     val capturedToday: Int,
+    /** Something about capture the owner should know, in one sentence. */
+    val note: String? = null,
+    /** The owner turned screen reading off for a bank app. */
+    val bankMode: Boolean = false,
 )
 
 /** The item an afford answer is about. [onList]: already on the wishlist. */
@@ -108,6 +113,10 @@ interface LedgerRepository {
     fun evidenceOf(txnId: String): List<Evidence>
     fun accounts(): List<Account>
     fun balances(): Map<String, Long>
+    /** What each account's own app last showed (LedgerBook.balanceChecks). */
+    fun balanceChecks(): Map<String, BalanceCheck> = emptyMap()
+    /** Accounts whose app showed a different balance than the payments add up to (LedgerBook.balanceGaps). */
+    fun balanceGaps(): Map<String, Long> = emptyMap()
     fun categories(): List<Category>
     fun goals(): List<Goal>
     fun wishPlans(): List<WishPlan>

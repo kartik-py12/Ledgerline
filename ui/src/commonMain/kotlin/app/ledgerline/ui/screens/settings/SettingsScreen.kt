@@ -106,6 +106,11 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
                 SettingRow("gmail", "Gmail", if (repo.permissions().any { it.permission.name == "GMAIL" && it.granted }) "Connected" else "Not connected"),
                 SettingRow("permissions", "Permissions", "${repo.permissions().count { it.granted }} of ${repo.permissions().size} on"),
             )),
+            SettingGroup("Nightly balance check", buildList {
+                add(SettingRow("check", "Remind me every night", toggle = s.balanceCheck, chevron = false))
+                val muted = repo.permissions().any { it.permission.name == "POST_NOTIFICATIONS" && !it.granted }
+                if (s.balanceCheck) add(SettingRow("checktime", "Time", Fmt.clock(s.balanceCheckMinute) + if (muted) " · notifications are off" else ""))
+            }),
             SettingGroup("Mac AI", buildList {
                 add(SettingRow("mac", "Status", Chips.hub(hub)?.text ?: when {
                     hub.state == HubState.OFF && hub.forgetPending -> "Off · waiting to delete the Mac's copy"
@@ -144,8 +149,9 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
     override fun closeSheet() { sheet = SettingsSheet.None; refresh() }
     override fun toggle(key: String, on: Boolean) {
         val s = repo.settings()
-        repo.updateSettings(when (key) { "relay" -> s.copy(relayAllowed = on); "speak" -> s.copy(speakAnswers = on); "motion" -> s.copy(reducedMotion = on); "lock" -> s.copy(appLock = on); else -> s })
+        repo.updateSettings(when (key) { "relay" -> s.copy(relayAllowed = on); "speak" -> s.copy(speakAnswers = on); "motion" -> s.copy(reducedMotion = on); "lock" -> s.copy(appLock = on); "check" -> s.copy(balanceCheck = on); else -> s })
     }
+    fun setCheckTime(minuteOfDay: Int) { repo.updateSettings(repo.settings().copy(balanceCheckMinute = minuteOfDay)); refresh() }
     override fun confirmTurnOff() {
         // The hub wipes Ledgerline's folder (WRISTLINE_APP_DATA) and replies ledger.forgotten; the fake answers at once.
         repo.turnOffMacAi()
