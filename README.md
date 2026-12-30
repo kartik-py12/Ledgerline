@@ -1,131 +1,176 @@
-<img src="docs/images/icon.svg" width="88" alt="">
+<div align="center">
+
+<img src="docs/images/icon.svg" width="104" alt="">
 
 # Ledgerline
 
-**A spend tracker that notices every rupee, without ever touching your bank.**
+**A spend tracker for UPI that notices your payments by itself, and tells you one number each morning: what is safe to spend today.**
 
-Ledgerline reads the payment screens and notifications your own phone already shows you, folds every sighting of a payment into one ledger with evidence and a confidence score, and turns it into one number each morning: what you can safely spend today. It splits shared costs with friends, plans a wishlist against real free cash, and lives on your wrist as a Wear OS app and tile.
+[![CI](https://github.com/kartik-py12/Ledgerline/actions/workflows/ci.yml/badge.svg)](https://github.com/kartik-py12/Ledgerline/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-C6F25C.svg)](LICENSE)
+![Android](https://img.shields.io/badge/phone-Android%208%2B-16201B.svg)
+![Wear OS](https://img.shields.io/badge/watch-Wear%20OS%203%2B-16201B.svg)
+![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-16201B.svg)
 
-![Ledgerline on the phone and the watch](docs/images/hero.png)
+<img src="docs/images/phone-today.png" width="215" alt="Today: 381 rupees safe to spend, what is spent and what to save">
+<img src="docs/images/phone-timeline.png" width="215" alt="Timeline: every payment, with a question about a possible duplicate">
+<img src="docs/images/phone-ask.png" width="215" alt="Ask: can I buy the smart glasses, answered with a daily saving plan">
 
-> Built for an Android phone (developed against a Galaxy S23) and a Wear OS watch (Galaxy Watch 7). Kotlin Multiplatform with Compose; a NestJS server for sharing; an optional assistant that runs on your own Mac.
+<br><br>
 
----
+<img src="docs/images/watch-today.png" width="150" alt="Watch: 187 rupees left today">
+<img src="docs/images/watch-tile.png" width="150" alt="Watch tile with Add and Ask">
+<img src="docs/images/watch-quickadd.png" width="150" alt="Watch: quick add with the bezel">
+<img src="docs/images/watch-afford.png" width="150" alt="Watch: can I afford it, answered with a plan">
 
-## Why
+<sub>Rendered from the app's own screens with made-up data. No real bank data, names or accounts are in this repository.</sub>
 
-UPI made paying effortless and tracking impossible. A day's money moves through four or five apps (Slice, Paytm, PhonePe, Google Pay, YONO), two bank accounts and a card, and no single source sees all of it:
+</div>
 
-- UPI apps often don't notify for payments made inside them.
-- Some banks barely send SMS.
-- Credits, autopay and QR debits happen while no app is open.
+## Why I built this
 
-So Ledgerline never trusts one source. Every source produces **evidence**; a matcher folds evidence into **transactions**. Adding a source adds coverage, never duplicates.
+UPI made paying effortless and tracking impossible. My money moves through several apps and more than one bank account, and no single place sees all of it: UPI apps often don't notify for payments made inside them, some banks barely send SMS, and autopay happens while no app is open.
 
-## What it does
+So Ledgerline never trusts one source. A payment screen, a notification and a bank email are each just **evidence**, and the app folds them into one payment. Adding a source adds coverage, not duplicates. I built it for my own phone, watch and Mac.
 
-| | |
-|---|---|
-| **Today** | Safe to spend today, spent against plan, what to save today, a streak and small, specific wins ("No spending yesterday"). |
-| **Capture** | Payment success screens (Accessibility, allow-listed apps only), bank and UPI notifications, read-only Gmail alerts, manual quick add. Pause everything from a Quick Settings tile. |
-| **One ledger** | Three layers of idempotency: per-source ids, UTR locks, fuzzy matching with a review band ("Maybe the same?"). Every transaction shows how it was seen and how sure the app is. |
-| **Own transfers** | Moving money between your own accounts or paying your card bill is never counted as spending. |
-| **Goals and wishlist** | Goals with a reason and a date. Wishes sorted into **Buy now**, **Plan for it** (a daily set-aside and a date) and **Someday**, from real free cash. "Can I afford this?" answers with the trade-off. |
-| **Shared** | Splitwise-style groups, exact paise splits, debt simplification, settle up through your own UPI app. Ledgerline never moves money. |
-| **Watch** | A ring tile, recent payments, quick add with the rotating bezel, goals, "Can I buy it?", push-to-talk Ask, and a pause button. |
-| **Ask (optional)** | Questions answered by one long-running Claude Code session on your own Mac, reached over the [Wristline](https://github.com/kartik-py12/wristline) hub. It only gets a minimised copy of the ledger and every number it says must come from the phone's own maths. |
+## Features
 
-![More screens](docs/images/screens-2.png)
+- **Safe to spend today.** One number, after bills, your buffer and today's savings, with what you have spent against it.
+- **Notices payments by itself.** From payment screens in the apps you allow, bank and UPI notifications, and read-only Gmail alerts. You can also add one by hand.
+- **One ledger, with proof.** Every payment shows how it was seen and how sure the app is. When two sightings might be the same payment, it asks: "Maybe the same?"
+- **Own transfers don't count.** Moving money between your accounts or paying your card bill is not spending.
+- **Goals and a wishlist.** "Can I afford this?" gets a real answer: buy it now, set aside so much a day until a date, or someday.
+- **Ask your money anything.** Speak or type a question. Claude answers it on your own Mac, and every number in the answer comes from the phone's own maths.
+- **Shared costs.** Groups, exact splits down to the paisa, and settling up through your own UPI app. Ledgerline never moves money.
+- **On your wrist.** A tile, recent payments, quick add with the bezel, goals, Ask and a pause button.
+- **Pause in one tap.** From Quick Settings or the watch, for 30 minutes, an hour or until you resume.
 
-![Setup, over-budget day, forms, settings and the watch tile](docs/images/screens-3.png)
+<details>
+<summary>More screens</summary>
+<br>
 
-A screen-by-screen walkthrough is in **[docs/GUIDE.md](docs/GUIDE.md)**.
+| Payment detail | Goals and wishlist | Insights | Shared | Capture |
+|:---:|:---:|:---:|:---:|:---:|
+| <img src="docs/images/phone-detail.png" width="165" alt="A payment and the three ways it was seen"> | <img src="docs/images/phone-goals.png" width="165" alt="Goals with daily amounts, and a wishlist"> | <img src="docs/images/phone-insights.png" width="165" alt="The month by category"> | <img src="docs/images/phone-shared.png" width="165" alt="Groups and who owes whom"> | <img src="docs/images/phone-capture.png" width="165" alt="Capture sources and pause"> |
 
-## How capture works
+Every state of every screen: [phone](docs/screenshots/phone), [watch](docs/screenshots/watch). A walkthrough is in [docs/GUIDE.md](docs/GUIDE.md).
+
+</details>
+
+## How it works
 
 ```mermaid
 flowchart LR
-  A[Payment screen in a UPI app] -->|Accessibility, allow-listed apps| E[(Evidence)]
-  N[Bank / UPI notification] -->|Notification listener| E
-  G[Bank alert email] -->|Gmail, read-only| E
-  M[Quick add: phone or watch] --> E
-  E --> X{Matcher}
-  X -->|same source ref| D[Duplicate: dropped]
-  X -->|same UTR| L[Attached, locked]
-  X -->|close match| R[Attached, flagged for review]
-  X -->|no match| T[New transaction]
-  L & R & T --> P[Money model: safe to spend, goals, wishlist]
-  P --> W[Watch tile and app]
-  P --> Q[Optional: minimised replica to your Mac]
+  A["Payment screen<br/>(allowed apps only)"] --> E[("Evidence")]
+  N["Bank or UPI<br/>notification"] --> E
+  G["Bank email<br/>(Gmail, read-only)"] --> E
+  M["Quick add<br/>phone or watch"] --> E
+  E --> X{"Matcher"}
+  X -->|"same payment"| T["One transaction,<br/>with its proof"]
+  X -->|"not sure"| R["Maybe the same?<br/>you decide"]
+  X -->|"new"| T
+  R --> T
+  T --> P["Money model<br/>safe to spend, goals"]
+  P --> W["Watch app and tile"]
+  P <-->|"reduced copy,<br/>home Wi-Fi, encrypted"| H["Your Mac<br/>Wristline hub + Claude"]
 ```
 
-What the Accessibility service **never** does: read password or PIN fields, read apps outside the allow-list, perform taps or gestures, or keep the raw screen after parsing. Bank apps that object to accessibility services can be put on a quiet list, or capture can be paused in one tap.
+- **The phone** holds the ledger and does all the maths. It works fully without the Mac or a server.
+- **The matcher** joins sightings by the bank's reference number first, then by amount, time and payee. Close calls go to you.
+- **The watch** gets a small summary from the phone.
+- **The Mac** is optional. Ledgerline runs as a worker on the [Wristline](https://github.com/kartik-py12/wristline) hub and answers questions with your own Claude Code login.
+- **The sharing server** is optional too, and only knows about groups, splits and settlements.
 
-## Privacy
+## Security
 
-- The personal ledger lives only on the phone, in SQLite encrypted with SQLCipher; the key is wrapped by the Android Keystore.
-- The sharing server stores only what you share: groups, splits and settlements. It rejects UTRs, account numbers and long digit runs outright.
-- The watch receives scrubbed payee names and opaque ids.
-- The Mac assistant is off by default, home Wi-Fi only by default, and gets a minimised replica (no UTRs, UPI ids or account numbers; friends appear as pseudonyms). Turning it off deletes the Mac's copy, even if the phone is away from home at that moment.
+In plain words:
 
-## Architecture
+- **The ledger stays on the phone**, in an encrypted database (SQLCipher). Its key is protected by the Android Keystore.
+- **Screen reading is limited to a list of payment apps.** It never reads password or PIN fields, never taps or types, and doesn't keep the screen after reading it.
+- **The Mac gets a reduced copy**: no bank references, UPI ids or account numbers, and friends appear under made-up names. Turning the Mac off deletes that copy.
+- **The link to the Mac is encrypted** and paired once with a QR code. It works on your home Wi-Fi only unless you allow a relay.
+- **The sharing server refuses** bank references, account numbers and long digit runs.
 
-```
-shared/        Kotlin Multiplatform: ledger, matcher, money model, goals, splits, parsers, sync contracts, sharing client
-ui/            Compose Multiplatform: every phone screen, theme and components
-androidApp/    Android app: wiring, encrypted store, onboarding, watch link, notifications
-capture/       Accessibility service, notification listener, Quick Settings pause tile, Gmail sync worker
-wear/          Wear OS app (Compose for Wear OS), tile, complication, Data Layer listener
-hubclient/     Phone side of the Wristline hub link (pairing, negotiation, replica sync, Ask)
-server/        NestJS + Postgres sharing server (Kysely, PGlite in tests)
-hub-worker/    TypeScript worker for the Wristline hub that hosts the Mac assistant (Claude Agent SDK)
-desktopPreview/  Renders every phone screen to PNG for docs and review
-docs/          Architecture, design spec, build notes, screenshots
-```
+What is **not** protected:
 
-Deeper reading: [design spec](docs/design.md), [hub and assistant architecture](docs/hub-architecture.md), [build notes](docs/BUILD.md), [contract between phone and watch](wear/CONTRACT.md).
+- **An unlocked phone.** The app lock in Settings doesn't work yet, so anyone holding the unlocked phone can open Ledgerline.
+- **Questions you ask** go to Claude (Anthropic) from your Mac, with the ledger figures needed to answer them.
+- **Backups.** There are none yet. Uninstalling the app deletes the ledger.
+- **The APKs are debug-signed** with a key that is in this repository. Install only builds you made or downloaded from this repository.
+- **Some bank apps refuse to open** while any accessibility service is on. Pausing capture doesn't change that; the service has to be turned off in Android's settings.
 
-**Why Kotlin Multiplatform:** the most important parts (Accessibility service, notification listener, Quick Settings tile, Wear OS app and tile) must be native Kotlin on Android anyway. KMP keeps them in the same language and build as the ledger and the UI, with iOS and desktop possible from the shared code later.
+## Quick start
 
-## Build
-
-Requirements: JDK 17+ and the Android SDK (compileSdk 37). Node 22 for the server and the worker.
+You need JDK 17 and the Android SDK (platform 37).
 
 ```bash
-./gradlew :androidApp:assembleDebug :wear:assembleDebug      # phone and watch APKs
-./gradlew :shared:desktopTest :ui:desktopTest :hubclient:test  # JVM tests
-./gradlew :desktopPreview:renderScreens                       # re-render docs/screenshots/phone
-
-cd server && npm ci && npm test        # sharing server
-cd hub-worker && npm ci && npm test    # Mac assistant worker
+git clone https://github.com/kartik-py12/Ledgerline.git
+cd Ledgerline
+./gradlew :androidApp:assembleDebug :wear:assembleDebug
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk         # phone
+adb -s <watch-ip>:<port> install -r wear/build/outputs/apk/debug/wear-debug.apk  # watch, over wireless debugging
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of the above and uploads both APKs as build artifacts.
+Ready-made APKs are attached to each [CI run](https://github.com/kartik-py12/Ledgerline/actions/workflows/ci.yml).
 
-## Install
+1. **Allow restricted settings.** On Android 13 or later, open App info for Ledgerline, tap ⋮, then **Allow restricted settings**. Without this, Android won't let you turn on screen reading.
+2. **Follow the setup** in the app: income, accounts, screen reading, notifications and battery.
+3. **On Samsung**, add Ledgerline to **Never sleeping apps** in Battery settings.
+4. **Optional, the Mac.** Set up the Wristline hub and the worker with [hub-worker/README.md](hub-worker/README.md), then scan the QR code from `wristline pair --app ledgerline`.
+5. **Optional, Gmail.** It needs your own Google sign-in client: see [docs/BUILD.md](docs/BUILD.md).
 
-1. Download the phone and watch APKs from the latest CI run (or build them).
-2. Install the phone APK on your phone. On Android 13+, sideloaded apps need **Allow restricted settings** (App info › ⋮) before Accessibility can be turned on.
-3. Install the watch APK with `adb` over Wi-Fi debugging. Both apps share the package name and signing key, which the Wear Data Layer requires.
-4. Open Ledgerline and follow setup: income, accounts, Accessibility, notification access, battery exemption, and (optionally) Gmail and pairing with your Mac.
-5. On Samsung phones, add Ledgerline to **Never sleeping apps** in Battery settings.
+## Requirements
 
-The Mac assistant needs the Wristline hub ([PRs #14–#18](https://github.com/kartik-py12/wristline/pulls)) and the steps in [hub-worker/README.md](hub-worker/README.md).
+| | |
+|---|---|
+| Phone | Android 8 or later. Developed on a Galaxy S23. |
+| Watch | Wear OS 3 or later. Developed for a Galaxy Watch7. |
+| Mac (optional) | macOS, Node.js 22, [Claude Code](https://code.claude.com/docs/en/setup) and the [Wristline](https://github.com/kartik-py12/wristline) hub (its worker support is still in open pull requests) |
+| Sharing server (optional) | Node.js 22 and Postgres |
+
+## Project structure
+
+```
+Ledgerline/
+├── shared/          the ledger, matcher, money model, goals, splits and parsers (Kotlin Multiplatform)
+├── ui/              every phone screen (Compose Multiplatform)
+├── androidApp/      the Android app: encrypted storage, setup, watch link, notifications
+├── capture/         screen reading, notifications, Gmail, the pause tile
+├── wear/            the Wear OS app, tile and complication
+├── hubclient/       the phone's encrypted link to the Mac
+├── hub-worker/      the Mac assistant (TypeScript, Claude Agent SDK)
+├── server/          the sharing server (NestJS, Postgres)
+├── desktopPreview/  renders every phone screen to an image
+└── docs/            guide, design, architecture and screenshots
+```
+
+More detail: [design](docs/design.md), [hub and assistant](docs/hub-architecture.md), [build notes](docs/BUILD.md), [phone and watch contract](wear/CONTRACT.md).
+
+## Tests
+
+```bash
+./gradlew testDebugUnitTest :shared:desktopTest :ui:desktopTest :hubclient:test
+(cd hub-worker && npm ci && npm test)
+(cd server && npm ci && npm test)
+```
+
+CI runs these on every pull request and builds both APKs.
 
 ## Status
 
+Early, and in daily testing on one phone.
+
 | Area | State |
 |---|---|
-| Ledger, matcher, money model, goals, splits | Done, 450+ tests |
-| Parsers (screens, notifications, email) | Done against synthetic fixtures; real app layouts still to be recorded |
-| Phone UI | 11 screens, every state rendered ([screenshots](docs/screenshots/phone)) |
-| Watch app, tile, complication | Done; bezel sensitivity to tune on a real watch |
-| Sharing server | Done, 170+ tests |
-| Mac assistant worker | Done, 90+ tests, injection-tested with a fake model |
-| On real devices | Next: record real payment screens, pair the watch, connect the Mac |
-
-All data in this repository is made up. No real bank data, names or accounts.
+| Ledger, money model, goals, splits | Working |
+| Watch app and tile | Working; the newest screens are still to be tried on a real watch |
+| Pairing with the Mac, Ask | Working on a real phone |
+| Payment screens that show their text to Android | Rules written against made-up samples; real apps are being checked one by one |
+| Payment screens that hide their text (Slice) | In testing: read from a picture on the phone, then understood by Claude on your Mac |
+| Listening without a time limit, and a natural Indian voice for answers | In testing |
 
 ## License
 
-MIT © Kartik Sharma
+[MIT](LICENSE) © 2026 Kartik Sharma
+
+<sub>Not affiliated with any bank, UPI app, Google, Samsung or Anthropic.</sub>
