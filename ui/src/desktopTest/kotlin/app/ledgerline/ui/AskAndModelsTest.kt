@@ -73,6 +73,15 @@ class AskPresenterTest {
         assertEquals("How's food this month", (p.state.value.messages.first() as AskMessage.Question).text)
     }
 
+    @Test fun whatWasHeardStaysWhenListeningBreaks() = runTest {
+        val p = AskPresenter(FakeRepository(hub = HubStatus(HubState.CONNECTED_LAN)), CoroutineScope(StandardTestDispatcher(testScheduler)))
+        p.startListening()
+        p.onSpeech("How much did I", "spend", List(24) { 0.5f })
+        p.listeningFailed()
+        assertEquals("How much did I spend", p.state.value.input)
+        assertTrue(p.state.value.messages.isEmpty(), "nothing is sent by itself")
+    }
+
     @Test fun everyHubStateHasAConsistentAskArea() {
         val blocking = setOf(HubState.NOT_SET_UP, HubState.MAC_UNREACHABLE, HubState.USAGE_LIMITED, HubState.BUDGET_PAUSED,
             HubState.AUTH_NEEDED, HubState.VERSION_MISMATCH, HubState.AGENT_ERROR, HubState.REVOKED, HubState.OFF)

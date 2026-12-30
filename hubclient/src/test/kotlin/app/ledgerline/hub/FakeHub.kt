@@ -50,6 +50,9 @@ class FakeHub {
     @Volatile var relayed = false
     @Volatile var agentState = "connected_lan"
     /** The reply to `capture.read` (without its id); null = no answer. */
+    /** The hub's Deepgram services answer (false: no key on the Mac). */
+    @Volatile var voice = true
+    @Volatile var ttsError: String? = null
     @Volatile var readAnswer: JsonObject? = null
     @Volatile var answerAsks = true
     @Volatile var off = false
@@ -236,6 +239,19 @@ class FakeHub {
                 "plan.whatIf.result" -> whatIfResults += o
                 "insights.list" -> send(buildJsonObject { put("t", "insights.list.result"); put("id", id); put("cards", JsonArray(insights.toList())) })
                 "insights.ack" -> Unit
+                "stt.start" -> send(buildJsonObject { put("t", "ack"); put("id", id); put("ok", voice) })
+                "stt.audio" -> send(buildJsonObject { put("t", "stt.result"); put("streamId", o.str("streamId")); put("text", "how much"); put("isFinal", false) })
+                "stt.stop" -> {
+                    send(buildJsonObject { put("t", "stt.result"); put("streamId", o.str("streamId")); put("text", "how much on food"); put("isFinal", true) })
+                    send(buildJsonObject { put("t", "stt.end"); put("streamId", o.str("streamId")) })
+                }
+                "tts.start" -> {
+                    send(buildJsonObject { put("t", "ack"); put("id", id); put("ok", voice); if (!voice) put("error", "No Deepgram key") })
+                    if (voice) {
+                        for (n in 1..2) send(buildJsonObject { put("t", "tts.audio"); put("streamId", o.str("streamId")); put("sampleRate", 24_000); put("data", B64.encode(ByteArray(4) { n.toByte() })) })
+                        send(buildJsonObject { put("t", "tts.end"); put("streamId", o.str("streamId")); ttsError?.let { put("error", it) } })
+                    }
+                }
                 "capture.read" -> readAnswer?.let { send(JsonObject(it + ("id" to JsonPrimitive(id)))) }
                 "agent.log.page" -> send(buildJsonObject {
                     put("t", "agent.log"); put("id", id); put("next", kotlinx.serialization.json.JsonNull)

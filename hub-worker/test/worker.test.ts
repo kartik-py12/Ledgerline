@@ -31,7 +31,7 @@ test("register: hub.register carries a definition the hub accepts (§3.2)", asyn
     assert.equal(reg.app, "ledgerline");
     assert.deepEqual(reg.proto, [1, 1]);
     assert.deepEqual(reg.routes, { default: ["lan"], optIn: ["relay"] });
-    assert.deepEqual(reg.services, ["stt"]);
+    assert.deepEqual(reg.services, ["stt", "tts"]);
     assert.equal(h.worker.registered?.app, "ledgerline");
     // The hub's own rules (bridge/src/hub/apps.ts): no core or hub.* types, valid patterns, and every
     // declared type must be covered by some scope or the hub never delivers it.

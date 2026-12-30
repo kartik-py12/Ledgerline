@@ -13,7 +13,7 @@ export const PROTO: [number, number] = [1, 1];
  * The `hub.register` params (§3.2, and the hub's validateAppDefinition): message type patterns
  * per direction, scopes → patterns (each outbound type must be covered by a scope the device
  * holds, or the hub refuses to deliver it), LAN by default with the relay as an owner opt-in, and
- * the hub's speech-to-text service. Core types (error, ping, ...) are never declared: the hub owns them.
+ * the hub's speech services (to text and from text). Core types (error, ping, ...) are never declared: the hub owns them.
  */
 export const REGISTER = {
   app: APP,
@@ -23,13 +23,13 @@ export const REGISTER = {
     "ledger.sync.begin", "ledger.ops", "ledger.sync.end", "ledger.ask", "ledger.ask.cancel", "ledger.forget",
     "ledger.notes.get", "ledger.notes.clear", "plan.whatIf.result", "insights.list", "insights.ack", "agent.log.page",
     "capture.read",
-    // The hub's Deepgram service handles these itself; they never reach the worker (HUB-WORKER-API.md §8).
-    "stt.*",
+    // The hub's Deepgram services handle these themselves; they never reach the worker (HUB-WORKER-API.md §8).
+    "stt.*", "tts.*",
   ],
   outbound: [
     "ledger.sync.state", "ledger.ask.queued", "ledger.answer", "ledger.answer.progress", "ledger.ask.failed",
     "ledger.forgotten", "ledger.notes", "plan.whatIf.request", "insights.push", "insights.list.result",
-    "agent.state", "agent.log", "capture.read.result", "capture.read.failed", "stt.*",
+    "agent.state", "agent.log", "capture.read.result", "capture.read.failed", "stt.*", "tts.*",
   ],
   scopes: {
     "ledger.sync": ["ledger.sync.*", "ledger.ops", "ledger.forget", "ledger.forgotten", "ledger.notes*"],
@@ -37,10 +37,11 @@ export const REGISTER = {
     "insights.read": ["insights.*", "agent.*"],
     "plan.rpc": ["plan.whatIf.*"],
     "capture.read": ["capture.read*"],
-    "voice.stt": ["stt.*"],
+    // Named when it only covered listening; speaking joined it so phones already paired need no new pairing.
+    "voice.stt": ["stt.*", "tts.*"],
   } as Record<string, string[]>,
   routes: { default: ["lan"], optIn: ["relay"] },
-  services: ["stt"],
+  services: ["stt", "tts"],
   features: ["insights", "whatIf", "agentLog", "captureRead"],
 };
 

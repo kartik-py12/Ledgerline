@@ -15,7 +15,7 @@ Ledgerline-specific parts: the registration, the device messages, and the open p
 
 | Method | Kind | Params | Result |
 |---|---|---|---|
-| `hub.register` | request, within 10 s of start; refused → the worker exits 1 | `REGISTER` in `src/ipc/protocol.ts`: `app`, `version`, `proto [1,1]`, `inbound`, `outbound`, `scopes`, `routes {default:["lan"], optIn:["relay"]}`, `services ["stt"]`, `features` | `{hub:{version,features}, app, relay, devices:[paired devices]}` |
+| `hub.register` | request, within 10 s of start; refused → the worker exits 1 | `REGISTER` in `src/ipc/protocol.ts`: `app`, `version`, `proto [1,1]`, `inbound`, `outbound`, `scopes`, `routes {default:["lan"], optIn:["relay"]}`, `services ["stt","tts"]`, `features` | `{hub:{version,features}, app, relay, devices:[paired devices]}` |
 | `hub.send` | request | `{deviceId, message}` (all connections of that device) | `{delivered}` |
 | `hub.log` | notification | `{level: info\|warn\|error, message}` metadata only: states, counts, errors. Never amounts, merchants, questions or answers | — |
 
@@ -48,7 +48,7 @@ type (the hub refuses such a definition; `test/worker.test.ts` checks it with th
 | `insights.read` | `insights.*`, `agent.*` |
 | `plan.rpc` | `plan.whatIf.*` |
 | `capture.read` | `capture.read*` |
-| `voice.stt` | `stt.*` (the hub's Deepgram service handles these itself; the worker never sees audio) |
+| `voice.stt` | `stt.*`, `tts.*` (the hub's Deepgram services handle these themselves; the worker never sees audio) |
 
 The worker checks scope and route again on every message (defence in depth): a relayed connection
 gets `policy_lan_only` unless the owner opted Ledgerline into the relay.

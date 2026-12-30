@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -104,6 +105,31 @@ class LedgerlineHubClientTest {
         assertEquals("forbidden", (c.readCapture("c1", "screen", "a.b", "x", 1) as LedgerIn.CaptureReadFailed).code)
         hub.readAnswer = null
         assertEquals("timeout", (c.readCapture("c1", "screen", "a.b", "x", 1, timeoutMs = 200) as LedgerIn.CaptureReadFailed).code)
+    }
+
+    @Test fun listensUntilToldToFinishAndSpeaksWithTheMacsVoice() = runBlocking {
+        val c = client()
+        assertEquals("not paired", null, c.openSpeech("multi"))
+        pair(c)
+        val s = c.openSpeech("multi")!!
+        assertTrue(s.send(ByteArray(3200)))
+        assertEquals(Heard("how much", false), withTimeout(3_000) { s.heard.receive() })
+        delay(300) // a pause does not end it
+        assertTrue(!s.heard.isClosedForReceive)
+        s.finish()
+        assertEquals(Heard("how much on food", true), withTimeout(3_000) { s.heard.receive() })
+        assertTrue(withTimeout(3_000) { s.heard.receiveCatching() }.isClosed)
+
+        val audio = withTimeout(3_000) { c.speak("Hello").toList() }
+        assertEquals(listOf(4, 4), audio.map { it.pcm16le.size })
+        assertEquals(24_000, audio.first().sampleRate)
+        assertEquals("Hello", hub.received.last { it.str("t") == "tts.start" }.str("text"))
+        hub.ttsError = "cut short"
+        assertEquals("cut short", runCatching { c.speak("Hello").toList() }.exceptionOrNull()?.message)
+
+        hub.voice = false
+        assertEquals("no key: the phone listens itself", null, c.openSpeech("multi"))
+        assertEquals("No Deepgram key", runCatching { c.speak("Hello").toList() }.exceptionOrNull()?.message)
     }
 
     @Test fun expiredOrForeignQrIsRefusedWithoutDialling() = runBlocking {
