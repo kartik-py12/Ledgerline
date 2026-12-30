@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService.ScreenshotResult
 import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.graphics.Bitmap
 import android.os.Build
+import android.util.Log
 import androidx.annotation.RequiresApi
 import app.ledgerline.capture.core.PictureLine
 import app.ledgerline.capture.core.PictureText
@@ -48,7 +49,7 @@ class ScreenPicture(private val service: AccessibilityService, private val execu
                 }
             }
 
-            override fun onFailure(errorCode: Int) = done(null)
+            override fun onFailure(errorCode: Int) { Log.i("LedgerlineScreen", "Android gave no picture (code $errorCode)"); done(null) }
         })
     }
 
