@@ -27,13 +27,14 @@ import app.ledgerline.ui.data.UpiRequest
  * :appCheck type-checks it locally. Owned by [app.ledgerline.android.MainActivity] (create in
  * onCreate, [release] in onDestroy); the activity passes in what needs AndroidX or R:
  * [openSettingsFor] (permission screens, the POST_NOTIFICATIONS launcher, Gmail consent),
- * [requestMic] (RECORD_AUDIO launcher) and [tileIcon].
+ * [requestMic] (RECORD_AUDIO launcher) and the tile icons.
  */
 class AndroidPlatform(
     private val activity: Activity,
     private val openSettingsFor: (Permission) -> Unit,
     private val requestMic: () -> Unit,
     private val tileIcon: Int,
+    private val bankTileIcon: Int,
     hub: LedgerlineHubClient,
 ) : Platform {
 
@@ -64,7 +65,7 @@ class AndroidPlatform(
 
     /** Android 13+: the system's "Add tile" prompt; older: Quick Settings edit is manual. */
     override fun requestAddTile() = addTile(PauseTileService::class.java, "Pause capture", tileIcon)
-    override fun requestAddBankTile() = addTile(BankModeTileService::class.java, "Bank mode", app.ledgerline.capture.R.drawable.ic_tile_bank)
+    override fun requestAddBankTile() = addTile(BankModeTileService::class.java, "Bank mode", bankTileIcon)
 
     private fun addTile(tile: Class<*>, label: String, icon: Int) {
         if (Build.VERSION.SDK_INT < 33) return
