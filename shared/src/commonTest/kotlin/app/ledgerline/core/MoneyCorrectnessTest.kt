@@ -82,6 +82,33 @@ class MoneyCorrectnessTest {
         assertNull(l.transferPeer(l.transactionForEvidence("d")!!.id))
     }
 
+    private val twoBanks = listOf(
+        Account("sbi", "SBI", AccountKind.BANK, "5678", aliases = listOf("sbi")),
+        Account("slice", "Slice", AccountKind.BANK, "1234", aliases = listOf("slice")),
+    )
+
+    @Test
+    fun aTransferPairsWithItsOwnCreditNotAnEarlierPaymentOfTheSameAmount() {
+        val l = Ledger(twoBanks, categorizer = rules)
+        l.ingest(ev("friend", Source.GMAIL, at = T0, amount = 1_00, utr = "600000000001", cp = "Asha Verma", acct = "slice"))
+        l.ingest(ev("friend2", Source.GMAIL, at = T0 + 11 * MIN, amount = 1_00, utr = "600000000002", cp = "Asha Verma", acct = "slice"))
+        l.ingest(ev("self", Source.GMAIL, at = T0 + 25 * MIN, amount = 1_00, utr = "600000000003", cp = "Test Owner", acct = "slice"))
+        l.ingest(ev("in", at = T0 + 25 * MIN, amount = 1_00, direction = Direction.CREDIT, cp = "Test Owner", acct = "XX5678", app = "sbi"))
+        assertEquals(l.transactionForEvidence("in")!!.id, l.transferPeer(l.transactionForEvidence("self")!!.id))
+        assertNotEquals(Categories.TRANSFER, l.transactionForEvidence("friend")!!.categoryId)
+        assertNotEquals(Categories.TRANSFER, l.transactionForEvidence("friend2")!!.categoryId)
+    }
+
+    @Test
+    fun twoUpiReferencesAreTwoPaymentsAndOneReferenceIsOneTransfer() {
+        val l = Ledger(twoBanks, categorizer = rules)
+        l.ingest(ev("out", at = T0, amount = 70_00, utr = "600000000011", cp = "Asha Verma", acct = "XX5678", app = "sbi"))
+        l.ingest(ev("back", Source.GMAIL, at = T0 + 7 * MIN, amount = 70_00, direction = Direction.CREDIT, utr = "600000000012", cp = "Asha Verma", acct = "slice"))
+        assertNull(l.transferPeer(l.transactionForEvidence("out")!!.id), "sent to someone who sent it on")
+        l.ingest(ev("late", Source.GMAIL, at = T0 + 5 * HOUR, amount = 70_00, direction = Direction.CREDIT, utr = "600000000011", cp = "Test Owner", acct = "slice"))
+        assertEquals(l.transactionForEvidence("late")!!.id, l.transferPeer(l.transactionForEvidence("out")!!.id))
+    }
+
     @Test
     fun aCardBillCreditedTheNextDayStillPairsWhenThePaymentNamesTheCard() {
         val accounts = listOf(

@@ -143,7 +143,7 @@ class TodayPresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<
 
         val dayStart = repo.model.days.startOf(date)
         val todays = all.filter { it.occurredAt >= dayStart && it.occurredAt < repo.model.days.endOf(date) }.sortedByDescending { it.occurredAt }
-        val rows = todays.map { ctx.row(it) }
+        val rows = ctx.rows(todays)
 
         // Arrival detection: a new counted debit since the last build while the screen is up.
         val ids = todays.map { it.id }.toSet()

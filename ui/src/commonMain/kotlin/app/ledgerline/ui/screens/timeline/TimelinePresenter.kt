@@ -119,7 +119,7 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
             val inflow = txns.filter { it.direction == Direction.CREDIT && it.countsInTotals && !ctx.isOwnTransfer(it) }.sumOf { it.amountPaise }
             if (txns.isNotEmpty() || (showEmptyDays && d < today)) {
                 val noSpend = spent == 0L && txns.none { it.direction == Direction.DEBIT && it.countsInTotals }
-                items += TimelineItem.Day(DayGroup(d, dayLabel(d, today), spent, inflow, txns.map { ctx.row(it) }, noSpend))
+                items += TimelineItem.Day(DayGroup(d, dayLabel(d, today), spent, inflow, ctx.rows(txns), noSpend))
             }
             d = d.plusDays(-1)
         }
@@ -137,7 +137,7 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
             toast = toast,
             categoryFilter = categoryFilter?.let { id -> ctx.categories[id]?.name },
             toastUndo = toast != null && (pendingConfirm != null || lastSeparated != null),
-            matchCount = if (q != null) shown.size else null,
+            matchCount = if (q != null) byDay.values.sumOf { ctx.foldTransfers(it).size } else null,
         )
     }
 

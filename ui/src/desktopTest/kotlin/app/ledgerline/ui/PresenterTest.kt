@@ -139,6 +139,27 @@ class TodayPresenterTest {
 }
 
 class TimelinePresenterTest {
+    @Test fun aMoveBetweenOwnAccountsIsOneRow() {
+        val r = FakeRepository()
+        val at = SampleData.NOW + 60_000L
+        fun leg(id: String, d: Direction, app: String, source: Source, hint: String) =
+            Evidence(id, source, "test:$id", d, 1_00, "INR", hint, "Test Owner", null, null, at, at, app = app, parserVersion = "test")
+        r.simulateIncoming(leg("out", Direction.DEBIT, "slice", Source.GMAIL, "slice"))
+        r.simulateIncoming(leg("in", Direction.CREDIT, "sbi", Source.NOTIFICATION, "XX5678"))
+        r.setNow(SampleData.NOW + 2 * 60_000L)
+        val p = TimelinePresenter(r, scope).also { it.refresh() }
+        fun rows() = (p.state.value as TimelineUiState.Content).items.filterIsInstance<TimelineItem.Day>().flatMap { it.group.rows }.filter { it.occurredAt == at && it.amountPaise == 1_00L }
+        val row = rows().single()
+        assertEquals("Slice to SBI", row.title)
+        assertTrue(row.ownTransfer && !row.credit)
+        assertEquals(setOf('E', 'N'), row.sources.toSet())
+        assertEquals(1, (TodayPresenter(r, scope).also { it.refresh() }.state.value as TodayUiState.Content).rows.count { it.amountPaise == 1_00L && it.occurredAt == at })
+        // In one account's own list its half stands alone, with the other person's name as the bank gave it.
+        p.setAccount(SampleData.SBI)
+        assertEquals("Test Owner", rows().single().title)
+        assertTrue(rows().single().ownTransfer)
+    }
+
     @Test fun reviewCardAndSamePayment() {
         val r = FakeRepository()
         val p = TimelinePresenter(r, scope).also { it.refresh() }
