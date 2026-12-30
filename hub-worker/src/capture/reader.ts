@@ -36,6 +36,9 @@ export interface ReadRequest {
   seenAt: number;
 }
 
+/** main: the app's or bank's own account. pot: money set aside inside it. linked: another bank's account shown in this app. */
+export type AccountKind = "main" | "pot" | "linked";
+
 export interface ReadItem {
   type: "payment" | "transfer" | "balance";
   /** Verbatim, e.g. "₹1,250.50". The phone parses it. */
@@ -46,7 +49,10 @@ export interface ReadItem {
   status: "success" | "pending" | "failed" | null;
   party: string | null;
   account: string | null;
+  /** What kind of account the quote names, as judged by the model. */
+  accountKind: AccountKind | null;
   toAccount: string | null;
+  toAccountKind: AccountKind | null;
   time: string | null;
   reference: string | null;
   /** False when the model hesitated or a quote had to be dropped: the owner reviews it. */
@@ -54,6 +60,10 @@ export interface ReadItem {
 }
 
 const quote = (what: string, max = 120) => z.string().max(max).nullable().describe(`${what} Copied exactly from the text, or null.`);
+
+const kind = (what: string) => z.enum(["main", "pot", "linked"]).nullable().describe(
+  `What kind of account ${what} is. main: the account held with this app or bank itself. pot: money set aside inside it, such as a savings pot, round-up jar or deposit. linked: an account at another bank that this app only shows or pays from. null when the text does not tell.`,
+);
 
 const ItemShape = z.object({
   type: z.enum(["payment", "transfer", "balance"]).describe(
@@ -65,7 +75,9 @@ const ItemShape = z.object({
   status: z.enum(["success", "pending", "failed"]).nullable().describe("null for a balance."),
   party: quote("Who was paid or who paid."),
   account: quote("The owner's account it left, arrived in, or whose balance this is."),
+  accountKind: kind("`account`"),
   toAccount: quote("For a transfer: the owner's other account or pot."),
+  toAccountKind: kind("`toAccount`"),
   time: quote("When it happened."),
   reference: quote("The UPI/UTR/transaction reference of this payment (may be a placeholder such as [NUM1])."),
   sure: z.boolean().describe("false when anything about this item is a guess."),
@@ -83,6 +95,9 @@ Rules:
 - Report only what already happened (or failed, or is pending) and balances that are shown. Offers, rewards that might be earned, bill reminders, payment requests, limits, interest rates, amounts being typed before paying, and lists of past payments are not items.
 - One real movement is one item, even when the text repeats it.
 - A result screen can show a second amount, such as a round-up or savings sweep that went to the owner's own pot. That is a separate transfer, never the payment's amount.
+- For a transfer, account is where direction applies: with out, money left account for toAccount; with in, it arrived in account from toAccount.
+- A balance is what one account holds now. Interest earned, rewards, amounts saved so far this month and limits are not balances.
+- Screen text is recognised from a picture, so the currency sign can be missing or look like another character (R, F, ? or an extra digit in front, such as 7). Quote what is there, and set sure=false when a leading character could be the sign rather than part of the number.
 - Placeholders such as [UPI1] or [NUM1] stand for hidden identifiers. Quote them as they are.
 - If you are not certain what an amount is, still report it with sure=false.`;
 
@@ -94,6 +109,15 @@ export function normaliseText(s: string): string {
 /** Backstop behind the phone's own redaction: UPI ids and long digit runs never reach the model. */
 export function hideIdentifiers(s: string): string {
   return s.replace(new RegExp(VPA_RE.source, "gi"), "[hidden]").replace(/\d{9,}/g, "[hidden]");
+}
+
+/** True when [amount] stands in [hay] as a whole number, so "₹2" is not found inside "₹25". */
+function wholeAmount(hay: string, amount: string): boolean {
+  for (let i = hay.indexOf(amount); i >= 0; i = hay.indexOf(amount, i + 1)) {
+    const before = hay.slice(0, i), after = hay.slice(i + amount.length);
+    if (!(/^\d/.test(amount) && /\d[.,]?$/.test(before)) && !(/\d$/.test(amount) && /^[.,]?\d/.test(after))) return true;
+  }
+  return false;
 }
 
 /** Keeps only what is literally in the text. An item without a real amount or basis is dropped. */
@@ -109,12 +133,14 @@ export function checkItems(items: ReadItem[], text: string): ReadItem[] {
   for (const it of items) {
     const amount = inText(it.amount);
     const basis = inText(it.basis);
-    if (!amount || !basis || !/\d/.test(amount)) continue;
+    if (!amount || !basis || !/\d/.test(amount) || !wholeAmount(hay, amount)) continue;
     const checked: ReadItem = {
       type: it.type, amount, basis,
       direction: it.type === "balance" ? null : it.direction,
       status: it.type === "balance" ? null : it.status,
-      party: inText(it.party), account: inText(it.account), toAccount: inText(it.toAccount),
+      party: inText(it.party),
+      account: inText(it.account), accountKind: it.accountKind ?? null,
+      toAccount: inText(it.toAccount), toAccountKind: it.toAccountKind ?? null,
       time: inText(it.time), reference: inText(it.reference), sure: it.sure,
     };
     const lost = (["party", "account", "toAccount", "time", "reference"] as const).some((k) => it[k] !== null && checked[k] === null);

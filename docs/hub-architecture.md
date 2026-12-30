@@ -484,11 +484,13 @@ The phone and watch apps share one `applicationId` and signing key, which the Da
 
 Templates break when an app changes its words. For text they don't understand, the phone asks a reader on the Mac.
 
-- **Which text**: mail from the allowed bank and payment senders, and screens and notifications of the allowed payment apps. Nothing else.
-- **Redacted on the phone first**: UPI ids, phone numbers, numbers of 9+ digits (accounts, cards, UTRs) and one-time codes become placeholders. The phone keeps the real values and puts them back into the result.
+- **Which text**: mail from the allowed bank and payment senders, and screens and notifications of the allowed payment apps. Nothing else: SMS apps are read by the built-in templates only, because they also show personal messages.
+- **Only when** the text holds a rupee amount and the templates didn't read it. A text with a one-time code is never sent.
+- **Redacted on the phone first**: UPI ids, phone numbers, numbers of 9+ digits (accounts, cards, UTRs) and one-time codes become placeholders, and links are dropped. The phone keeps the real values and puts them back into the result. What stays in: names (the payee, and the owner's own name if a mail greets them), amounts, dates and a masked last four.
 - **A separate session per text**: one reporting tool, no web, no ledger, no memory. The assistant never sees the text, and the text can't reach the assistant.
-- **Quotes only**: the model classifies and quotes. The Mac drops quotes that aren't in the text, the phone checks again and parses the amount.
-- **Not kept on the Mac**: only the day's count. The phone keeps unread texts in an encrypted queue until the Mac answers.
+- **Quotes only**: the model classifies and quotes. The Mac drops quotes that aren't in the text, the phone checks again, parses the amount and picks the account. A quote or amount that fails is refused.
+- **Not kept on the Mac**: only the day's count. The phone keeps unread texts in an encrypted queue (at most 300, 30 days) until the Mac answers. A text that fails 5 real tries is dropped and the capture screen says so. Turning Mac AI off empties the queue.
+- **Counted once**: a result goes through the same matcher as every other source, so a mail and a screen of one payment are one payment. A move to the owner's own pot or bank is a transfer, not spending. Anything the reader or the phone's checks doubted asks the owner, unless a sure sighting of the same payment settles it.
 - LAN only by default, with the same off switch as the rest.
 
 ---

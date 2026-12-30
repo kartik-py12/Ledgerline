@@ -131,6 +131,11 @@ private fun DetailContent(s: TxnDetailUiState.Content, actions: TxnDetailActions
                     Text(s.reviewNote, style = t.body)
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (s.reviewUnsure) {
+                            LButton("It's right", actions::samePayment, Modifier.weight(1f), compact = true)
+                            LButton("Not a payment", actions::notAPayment, Modifier.weight(1f), kind = ButtonKind.Outline, compact = true)
+                            return@Row
+                        }
                         LButton("Same payment", actions::samePayment, Modifier.weight(1f), compact = true)
                         LButton("Two payments", { s.evidence.lastOrNull()?.let { actions.askSeparate(it.evidenceId) } }, Modifier.weight(1f), kind = ButtonKind.Outline, compact = true)
                     }

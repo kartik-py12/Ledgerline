@@ -57,6 +57,8 @@ data class CaptureStatus(
     val report: HealthReport?,
     /** Payments captured today across sources. */
     val capturedToday: Int,
+    /** Something about capture the owner should know, in one sentence. */
+    val note: String? = null,
 )
 
 /** The item an afford answer is about. [onList]: already on the wishlist. */

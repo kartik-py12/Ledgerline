@@ -21,7 +21,7 @@ class GmailSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
     override suspend fun doWork(): Result {
         val host = CaptureRuntime.host(applicationContext)
         val tokens = host?.gmailTokenProvider ?: return Result.success()
-        val runner = GmailSyncRunner(HttpGmailApi(), tokens, CaptureRuntime.store(applicationContext), CaptureRuntime.sink(applicationContext))
+        val runner = GmailSyncRunner(HttpGmailApi(), tokens, CaptureRuntime.store(applicationContext), CaptureRuntime.sink(applicationContext), unread = CaptureRuntime.unread(applicationContext))
         return when (runner.run(System.currentTimeMillis())) {
             is SyncOutcome.Done, is SyncOutcome.Skipped, SyncOutcome.AuthNeeded -> Result.success()
             is SyncOutcome.Retry -> Result.retry()

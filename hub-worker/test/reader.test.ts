@@ -12,21 +12,21 @@ const SCREEN = "Paid ₹25\nTo TEST KIRANA\n30 December 26, 12:06 pm • UPI\n�
 
 const item = (over: Partial<ReadItem> = {}): ReadItem => ({
   type: "payment", amount: "₹25", basis: "Paid ₹25", direction: "out", status: "success", party: "TEST KIRANA",
-  account: null, toAccount: null, time: "30 December 26, 12:06 pm", reference: null, sure: true, ...over,
+  account: null, accountKind: null, toAccount: null, toAccountKind: null, time: "30 December 26, 12:06 pm", reference: null, sure: true, ...over,
 });
 const report = (...items: ReadItem[]): Script => async (c) => void (await c.ledger("report", { items }));
 const read = (id: string, text = SCREEN) => ({ t: "capture.read", id, kind: "screen", app: "com.example.pay", text, seenAt: T0 });
 const answered = (h: Harness, id: string) => h.waitFor((m) => m.msg.t.startsWith("capture.read.") && m.msg.id === id).then((m) => m.msg);
 
 test("reader: a payment and its round-up come back as two quoted items, in a one-shot session with one tool", async () => {
-  const roundUp = item({ type: "transfer", amount: "₹5", basis: "₹5 saved", party: null, toAccount: "Round ups", time: null });
+  const roundUp = item({ type: "transfer", amount: "₹5", basis: "₹5 saved", party: null, toAccount: "Round ups", toAccountKind: "pot", time: null });
   const rt = new FakeRuntime().script(report(item(), roundUp));
   const h = await harness(rt, { devices: [READER] });
   try {
     h.deliver(READER, read("r1"));
     const m = await answered(h, "r1");
     assert.equal(m.t, "capture.read.result");
-    assert.deepEqual(m.items.map((i: ReadItem) => [i.type, i.amount, i.toAccount, i.sure]), [["payment", "₹25", null, true], ["transfer", "₹5", "Round ups", true]]);
+    assert.deepEqual(m.items.map((i: ReadItem) => [i.type, i.amount, i.toAccount, i.toAccountKind, i.sure]), [["payment", "₹25", null, null, true], ["transfer", "₹5", "Round ups", "pot", true]]);
     const spec = rt.opened[0];
     assert.equal(spec.kind, "reader");
     assert.equal(spec.persist, false);
@@ -43,6 +43,9 @@ test("reader: a payment and its round-up come back as two quoted items, in a one
 test("reader: quotes that are not in the text are dropped", () => {
   assert.deepEqual(checkItems([item({ amount: "₹30", basis: "Paid ₹30" })], SCREEN), [], "computed total");
   assert.deepEqual(checkItems([item({ basis: "You paid" })], SCREEN), []);
+  assert.deepEqual(checkItems([item({ amount: "₹2" })], SCREEN), [], "part of a number is not the amount");
+  assert.deepEqual(checkItems([item({ amount: "₹1,234", basis: "Paid" })], "Paid ₹1,234.56"), []);
+  assert.equal(checkItems([item({ amount: "₹1,234", basis: "Paid" })], "Paid ₹1,234. Thanks").length, 1);
   const [kept] = checkItems([item({ party: "Someone Else" })], SCREEN);
   assert.equal(kept.party, null);
   assert.equal(kept.sure, false, "a dropped quote makes the item doubtful");

@@ -19,7 +19,10 @@ object Money {
     /** Currency followed by a number; group 1 is the number. */
     val AMOUNT_WITH_CURRENCY = Regex("""$CURRENCY\s*$NUMBER(?![0-9])""", RegexOption.IGNORE_CASE)
 
-    fun parsePaise(raw: String?): Long? {
+    fun parsePaise(raw: String?): Long? = parseBalance(raw)?.takeIf { it > 0 }
+
+    /** Like [parsePaise], but an account can hold exactly zero. */
+    fun parseBalance(raw: String?): Long? {
         if (raw == null) return null
         var s = raw.trim()
         s = s.replace(Regex("""^(?:₹|\u20B9|Rs\.?|INR|Rupees)\s*""", RegexOption.IGNORE_CASE), "")
@@ -32,7 +35,7 @@ object Money {
         if (rupees.length > 10) return null
         val paise = if (parts.size == 2) parts[1].padEnd(2, '0') else "00"
         val value = rupees.toLong() * 100 + paise.toLong()
-        if (value <= 0 || value > MAX_PAISE) return null
+        if (value > MAX_PAISE) return null
         return value
     }
 

@@ -2,6 +2,9 @@ package app.ledgerline.android.logic
 
 import app.ledgerline.hub.AskEvent
 import app.ledgerline.hub.HubUiState
+import app.ledgerline.hub.LedgerIn
+import app.ledgerline.parse.reader.ReadItem
+import kotlinx.serialization.json.Json
 import app.ledgerline.sync.AskFailure
 import app.ledgerline.sync.AskReply
 import app.ledgerline.sync.AskStatus
@@ -31,6 +34,15 @@ import app.ledgerline.ui.data.InsightCard as UiInsight
  * each map is total and wire-preserving, so a state added on one side fails the build's tests.
  */
 object HubBridge {
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+
+    /** The hub client's answer to `capture.read`. An item that doesn't decode is skipped, not the whole answer. */
+    fun readReply(m: LedgerIn): ReadReply = when (m) {
+        is LedgerIn.CaptureRead -> ReadReply.Items(m.items.mapNotNull { runCatching { json.decodeFromJsonElement(ReadItem.serializer(), it) }.getOrNull() })
+        is LedgerIn.CaptureReadFailed -> ReadReply.Failed(m.code, m.until)
+        else -> ReadReply.Failed("agent_error")
+    }
+
     private val toUi: Map<HubUiState, UiHubState> = HubUiState.entries.associateWith { s -> UiHubState.entries.firstOrNull { it.wire == s.wire } ?: UiHubState.AGENT_ERROR }
     private val toWatch: Map<HubUiState, WatchHubState> = HubUiState.entries.associateWith { s -> WatchHubState.entries.firstOrNull { it.name == s.name } ?: WatchHubState.UNKNOWN }
 

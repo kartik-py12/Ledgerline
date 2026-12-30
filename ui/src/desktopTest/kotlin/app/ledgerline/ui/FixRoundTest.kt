@@ -641,3 +641,27 @@ class FinalSeamsTest {
         assertEquals(null, r.transaction(t.id)!!.goalId)
     }
 }
+
+/** A payment the reader wasn't sure of is a yes/no question, never "one payment or two". */
+class UnsureReadingTest {
+    private fun shaky(r: FakeRepository) = app.ledgerline.core.Evidence(
+        "ev_shaky", Source.ACCESSIBILITY, "shaky", app.ledgerline.core.Direction.DEBIT, 72_500, "INR", null, "TEST KIRANA", null, null,
+        r.now() - 1_000, r.now() - 1_000, app = "slice", parserVersion = "reader/slice@1?",
+    )
+
+    @Test fun theOwnerCanKeepItOrSayItIsNoPayment() {
+        for (keep in listOf(true, false)) {
+            val r = FakeRepository()
+            r.simulateIncoming(shaky(r))
+            val id = r.transactions().single { it.evidenceIds == listOf("ev_shaky") }.id
+            val p = TimelinePresenter(r, scope).also { it.setFilter(TimelineFilter.NeedsReview) }
+            while ((p.state.value as TimelineUiState.Content).review?.txnId != id) p.decideLater()
+            assertTrue((p.state.value as TimelineUiState.Content).review!!.unsure)
+            assertTrue((TxnDetailPresenter(r, scope, id).also { it.refresh() }.state.value as TxnDetailUiState.Content).reviewUnsure)
+            if (keep) { p.rightAsRead(id); p.clearToast() } else p.notAPayment(id)
+            val t = r.transaction(id)!!
+            assertFalse(t.needsReview)
+            assertEquals(keep, t.countsInTotals)
+        }
+    }
+}

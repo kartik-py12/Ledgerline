@@ -102,6 +102,8 @@ class AppLedgerRepository(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Mac AI is off but the Mac hasn't confirmed deleting its copy (the hub client's pending forget). */
     private val forgetPending: () -> Boolean = { false },
+    /** Texts waiting for the reader on the Mac, or given up on ([CaptureReader.note]). */
+    private val readerNote: () -> String? = { null },
     private val log: (String) -> Unit = {},
 ) : LedgerRepository {
 
@@ -198,7 +200,7 @@ class AppLedgerRepository(
 
     override fun capture(): CaptureStatus {
         val n = now()
-        return captureStatus(capture.state(n), capture.health(), permissions(), snap, model, n)
+        return captureStatus(capture.state(n), capture.health(), permissions(), snap, model, n).copy(note = readerNote())
     }
 
     override fun hub(): HubStatus {

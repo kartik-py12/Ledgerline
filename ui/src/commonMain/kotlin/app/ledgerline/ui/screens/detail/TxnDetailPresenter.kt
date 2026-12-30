@@ -4,6 +4,7 @@ import app.ledgerline.core.Direction
 import app.ledgerline.core.Source
 import app.ledgerline.core.TxnFields
 import app.ledgerline.core.TxnStatus
+import app.ledgerline.core.doubtful
 import app.ledgerline.core.split.Splits
 import app.ledgerline.ui.Fmt
 import app.ledgerline.ui.data.LedgerRepository
@@ -33,6 +34,8 @@ sealed interface TxnDetailUiState {
         val facts: List<Fact>,
         val evidence: List<EvidenceLine>,
         val reviewNote: String?,
+        /** The question is "is this right?", not "one payment or two?". */
+        val reviewUnsure: Boolean = false,
         val reversedNote: String?,
         /** Still pending and old enough to ask: "Did this go through?" (TodayView.pendingToCheck). */
         val pendingAsk: String? = null,
@@ -62,6 +65,7 @@ interface TxnDetailActions {
     fun separate(evidenceId: String) {}
     fun askSeparate(evidenceId: String) {}
     fun samePayment() {}
+    fun notAPayment() {}
     fun saveSplit(groupId: String) {}
     fun saveNote(text: String) {}
     fun toggleEdit() {}
@@ -119,7 +123,8 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
             val delta = when { e == ev.first() -> null; d < 60 -> "+${d}s"; d < 3600 -> "+${d / 60}m"; d < 86_400 -> "+${d / 3600}h"; else -> "+${d / 86_400}d" }
             EvidenceLine(e.id, time, RowContext.sourceWord(e.source), excerpt(e, row.title), delta, e.status == TxnStatus.FAILED)
         }
-        val reviewNote = if (t.needsReview) "This may be the same as another ${Fmt.money(t.amountPaise)} payment." else null
+        val unsure = t.needsReview && ev.isNotEmpty() && ev.all { it.doubtful }
+        val reviewNote = if (unsure) "I wasn't sure when I read this. Check it against your app." else if (t.needsReview) "This may be the same as another ${Fmt.money(t.amountPaise)} payment." else null
         val reversed = if (t.status == TxnStatus.REVERSED) ev.filter { it.status == TxnStatus.REVERSED }.maxOfOrNull { it.occurredAt }?.let {
             "Money came back on ${Fmt.shortDate(Fmt.date(it))}" + if (t.utr != null) " (same UTR)." else "."
         } else null
@@ -130,6 +135,7 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
             facts = facts,
             evidence = lines,
             reviewNote = reviewNote,
+            reviewUnsure = unsure,
             reversedNote = reversed,
             pendingAsk = if (t.status == TxnStatus.PENDING && t.id in repo.today().pendingToCheck)
                 "Still pending since ${Fmt.time(t.occurredAt)}${if (Fmt.date(t.occurredAt) != repo.today().date) ", ${Fmt.shortDate(Fmt.date(t.occurredAt))}" else ""}. Did this go through?" else null,
@@ -188,6 +194,12 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
         refresh()
     }
     override fun samePayment() { repo.confirm(currentId); toast = "Kept as one payment"; refresh() }
+    override fun notAPayment() {
+        repo.edit(currentId, mapOf(TxnFields.STATUS to TxnStatus.FAILED.name))
+        repo.confirm(currentId)
+        toast = "Marked as not a payment. It isn't counted."
+        refresh()
+    }
     override fun saveSplit(groupId: String) { repo.shareToGroup(currentId, groupId); sheet = DetailSheet.None; toast = "Split saved"; refresh() }
     override fun saveNote(text: String) { repo.edit(currentId, mapOf(TxnFields.NOTE to text.ifBlank { null })); sheet = DetailSheet.None; refresh() }
     override fun toggleEdit() = mutate { editing = !editing }

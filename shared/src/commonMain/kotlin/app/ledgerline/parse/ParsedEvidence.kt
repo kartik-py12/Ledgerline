@@ -1,5 +1,6 @@
 package app.ledgerline.parse
 
+import app.ledgerline.core.DOUBT_MARK
 import app.ledgerline.core.Evidence
 
 /**
@@ -18,4 +19,6 @@ object ParserVersion {
     fun screen(ruleId: String, version: Int) = "a11y/$ruleId@$version"
     fun notification(templateId: String, version: Int) = "notif/$templateId@$version"
     fun email(templateId: String, version: Int) = "gmail/$templateId@$version"
+    /** Read by the AI reader on the Mac ([app.ledgerline.parse.reader]); a doubtful reading carries the core's mark. */
+    fun reader(app: String, version: Int, sure: Boolean) = "reader/$app@$version" + if (sure) "" else DOUBT_MARK
 }

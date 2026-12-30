@@ -398,10 +398,11 @@ class Ledger(
         }
         val edits = members.flatMap { editsByEvidence[it.id].orEmpty() }.sortedBy { it.seq }
         val reviewed = edits.flatMapTo(HashSet()) { it.reviewedEvidenceIds }
-        val needsReview = !c.separated && members.any { m ->
+        val unsureMatch = !c.separated && members.any { m ->
             val s = c.scores[m.id]
             s != null && s < config.autoAttach && m.id !in reviewed
         }
+        val needsReview = unsureMatch || (members.all { it.doubtful } && members.none { it.id in reviewed })
         val counterparty = pick(members, COUNTERPARTY_ORDER) { it.counterpartyRaw?.trim()?.takeIf(String::isNotEmpty) }
         val vpa = pick(members, VPA_ORDER) { Names.normaliseVpa(it.vpa) }
         val accountId = pick(members, ACCOUNT_ORDER) { resolver.resolve(it.accountHint) }

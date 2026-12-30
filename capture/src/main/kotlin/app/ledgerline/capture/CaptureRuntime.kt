@@ -9,6 +9,7 @@ import app.ledgerline.capture.core.CaptureProcessor
 import app.ledgerline.capture.core.CaptureState
 import app.ledgerline.capture.core.CaptureStore
 import app.ledgerline.capture.core.EvidenceSink
+import app.ledgerline.capture.core.UnreadTextSink
 import app.ledgerline.capture.tile.PauseTileService
 
 /**
@@ -27,9 +28,11 @@ object CaptureRuntime {
     fun sink(context: Context): EvidenceSink = host(context)?.evidenceSink
         ?: EvidenceSink { Log.w(TAG, "No CaptureHost: dropped evidence from ${it.parserId}") }
 
+    fun unread(context: Context): UnreadTextSink = host(context)?.unreadTextSink ?: UnreadTextSink.NONE
+
     fun processor(context: Context): CaptureProcessor =
         processor ?: synchronized(this) {
-            processor ?: CaptureProcessor(store(context), sink(context)).also { processor = it }
+            processor ?: CaptureProcessor(store(context), sink(context), unread = unread(context)).also { processor = it }
         }
 
     /** Rebuild after rule overrides change (new files in filesDir/capture-rules). */

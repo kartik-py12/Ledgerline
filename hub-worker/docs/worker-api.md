@@ -91,9 +91,11 @@ no ledger access and no resume. The text is treated as data. The phone redacts U
 long numbers and one-time codes first; the worker hides UPI ids and runs of 9+ digits again.
 
 `items[]`: `{type: payment|transfer|balance, amount, basis, direction: out|in|null, status:
-success|pending|failed|null, party, account, toAccount, time, reference, sure}`. All of `amount, basis,
+success|pending|failed|null, party, account, accountKind, toAccount, toAccountKind, time, reference, sure}`. The kinds are `main` (the
+app's or bank's own account), `pot` (money set aside inside it), `linked` (another bank's account shown
+there) or null. For a transfer, `direction` is seen from `account`: `out` means account → toAccount. All of `amount, basis,
 party, account, toAccount, time, reference` are quotes. A quote that isn't literally in the text is
-dropped; without its amount or basis the item goes too, and any other lost quote sets `sure:false`.
+dropped, and an amount must be the whole number in the text; without its amount or basis the item goes too, and any other lost quote sets `sure:false`.
 The model never computes, and the phone parses the amount itself. `items: []` means "nothing about
 money moved here".
 

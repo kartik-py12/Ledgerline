@@ -129,7 +129,7 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
                 else -> SourceRow(name, detail, "On", DotStyle.Credit, null)
             }
         }
-        val alerts = cap.ruleAlerts.map { "${it.app}'s payment screen may have changed: ${it.misses} of the last ${it.window} weren't read cleanly. I'm using the general reader meanwhile." }
+        val alerts = cap.ruleAlerts.map { "${it.app}'s payment screen may have changed: ${it.misses} of the last ${it.window} weren't read cleanly. I'm using the general reader meanwhile." } + listOfNotNull(cap.note)
         val quiet = cap.state.quietApps.sorted().map { QuietApp(it, appLabel(it)) }
         val connected = Chips.connected(cap)
         val off = Chips.degraded(cap)

@@ -2,6 +2,8 @@ package app.ledgerline.android.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import app.ledgerline.android.logic.QueuedRead
+import app.ledgerline.android.logic.ReadQueueStore
 import app.ledgerline.android.logic.SecretUnreadableException
 import app.ledgerline.hub.HubCredentialStore
 import app.ledgerline.hub.protocol.Credentials
@@ -14,6 +16,7 @@ import app.ledgerline.net.SharingTokenStore
 import app.ledgerline.net.SharingTokens
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.security.SecureRandom
 import java.util.Base64
@@ -158,6 +161,39 @@ class PrefsOutboxStore(private val p: SecurePrefs) : OutboxStore {
     override fun load(): List<PendingWrite> = p.get(KEY, ser) ?: emptyList()
     override fun save(items: List<PendingWrite>) = p.put(KEY, ser, items)
     private companion object { const val KEY = "sharing.outbox" }
+}
+
+/** Texts waiting for the reader, one sealed value each, so a long queue is never rewritten whole. */
+class PrefsReadQueueStore(private val p: SecurePrefs) : ReadQueueStore {
+    private val idsSer = ListSerializer(String.serializer())
+    private val timesSer = ListSerializer(Long.serializer())
+    override fun ids(): List<String> = readable(K_IDS, idsSer) ?: emptyList()
+    override fun load(id: String): QueuedRead? = readable(K_ITEM + id, QueuedRead.serializer())
+    override fun save(q: QueuedRead) {
+        p.put(K_ITEM + q.text.id, QueuedRead.serializer(), q)
+        val ids = ids()
+        if (q.text.id !in ids) p.put(K_IDS, idsSer, ids + q.text.id)
+    }
+    override fun remove(id: String) {
+        p.put(K_IDS, idsSer, ids() - id)
+        p.put(K_ITEM + id, QueuedRead.serializer(), null)
+    }
+    override fun clear() { ids().forEach(::remove); givenUpAt = emptyList() }
+    override var givenUpAt: List<Long>
+        get() = p.get(K_GIVEN_UP, timesSer) ?: emptyList()
+        set(v) = p.put(K_GIVEN_UP, timesSer, v.takeIf { it.isNotEmpty() })
+
+    /** "Can't open it now" must not look like "empty": the next save would drop everything that waits. */
+    private fun <T> readable(key: String, ser: KSerializer<T>): T? {
+        (p.read(key) as? SecretRead.Unreadable)?.let { throw SecretUnreadableException(key, it.cause) }
+        return p.get(key, ser)
+    }
+
+    private companion object {
+        const val K_IDS = "reader.ids"
+        const val K_ITEM = "reader.item."
+        const val K_GIVEN_UP = "reader.givenUp"
+    }
 }
 
 /** Plain (non-secret) switches the owner sets in the app. */

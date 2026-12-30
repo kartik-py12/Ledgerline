@@ -90,6 +90,14 @@ object LedgerOut {
         put("id", id); if (before != null) put("before", before); put("limit", limit.coerceIn(1, 100))
     }
 
+    /** One payment text for the reader on the Mac; [text] is already redacted. [id] is reused on a retry. */
+    fun captureRead(id: String, kind: String, app: String, text: String, seenAt: Long) = msg("capture.read") {
+        put("id", id); put("kind", kind); put("app", app.take(120)); put("text", text.take(MAX_READ_CHARS)); put("seenAt", seenAt)
+    }
+
+    /** The worker's limit for one text. */
+    const val MAX_READ_CHARS = 6000
+
     fun notesGet(id: String) = msg("ledger.notes.get") { put("id", id) }
     fun notesClear(id: String) = msg("ledger.notes.clear") { put("id", id) }
     fun forget(id: String) = msg("ledger.forget") { put("id", id) }
@@ -221,6 +229,9 @@ sealed interface LedgerIn {
     data class Notes(val id: String?, val notes: List<JsonElement>, val cleared: Int?) : LedgerIn
     data class Forgotten(val id: String?, val receipt: ForgetReceipt) : LedgerIn
     data class WhatIfRequest(val id: String, val amountPaise: Long, val byDate: Long?) : LedgerIn
+    /** The reader's items, still as quotes; the app turns them into evidence. */
+    data class CaptureRead(val id: String?, val items: List<JsonObject>) : LedgerIn
+    data class CaptureReadFailed(val id: String?, val code: String, val until: Long?) : LedgerIn
     /** A hub or worker `error` (policy_lan_only, app_unavailable, hello_required, version_mismatch, ...). */
     data class HubError(val id: String?, val code: String, val message: String) : LedgerIn
     data class Other(val type: String) : LedgerIn
@@ -262,6 +273,8 @@ sealed interface LedgerIn {
                 "ledger.notes" -> Notes(o.s("id"), (o["notes"] as? JsonArray)?.toList() ?: emptyList(), o.l("cleared")?.toInt())
                 "ledger.forgotten" -> Forgotten(o.s("id"), j.decodeFromJsonElement(ForgetReceipt.serializer(), o))
                 "plan.whatIf.request" -> WhatIfRequest(o.s("id") ?: "", o.l("amountPaise") ?: 0, o.l("byDate"))
+                "capture.read.result" -> CaptureRead(o.s("id"), (o["items"] as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList())
+                "capture.read.failed" -> CaptureReadFailed(o.s("id"), o.s("code") ?: "agent_error", o.l("until"))
                 else -> Other(t)
             }
         } catch (e: Exception) {

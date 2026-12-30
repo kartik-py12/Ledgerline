@@ -49,6 +49,8 @@ class FakeHub {
     /** Treat connections as relayed (the app is LAN-only, so they get policy_lan_only). */
     @Volatile var relayed = false
     @Volatile var agentState = "connected_lan"
+    /** The reply to `capture.read` (without its id); null = no answer. */
+    @Volatile var readAnswer: JsonObject? = null
     @Volatile var answerAsks = true
     @Volatile var off = false
     val replica = FakeReplica()
@@ -206,7 +208,7 @@ class FakeHub {
                 put("t", "hub.welcome"); put("id", id); put("app", app); put("proto", 1)
                 put("hub", buildJsonObject { put("version", 1); put("features", buildJsonArray { add(JsonPrimitive("negotiation")) }) })
                 put("features", JsonArray(emptyList()))
-                put("scopes", buildJsonArray { listOf("ledger.sync", "ledger.ask", "insights.read", "plan.rpc", "voice.stt").forEach { add(JsonPrimitive(it)) } })
+                put("scopes", buildJsonArray { listOf("ledger.sync", "ledger.ask", "insights.read", "plan.rpc", "voice.stt", "capture.read").forEach { add(JsonPrimitive(it)) } })
                 put("policy", buildJsonObject { put("routes", buildJsonArray { add(JsonPrimitive("lan")) }) })
             })
             // What the worker sends on app.connected (worker-api.md "greet").
@@ -234,6 +236,7 @@ class FakeHub {
                 "plan.whatIf.result" -> whatIfResults += o
                 "insights.list" -> send(buildJsonObject { put("t", "insights.list.result"); put("id", id); put("cards", JsonArray(insights.toList())) })
                 "insights.ack" -> Unit
+                "capture.read" -> readAnswer?.let { send(JsonObject(it + ("id" to JsonPrimitive(id)))) }
                 "agent.log.page" -> send(buildJsonObject {
                     put("t", "agent.log"); put("id", id); put("next", kotlinx.serialization.json.JsonNull)
                     put("entries", buildJsonArray { add(buildJsonObject { put("ts", 1); put("kind", "ask"); put("device", "phone"); put("text", "how much on food") }) })

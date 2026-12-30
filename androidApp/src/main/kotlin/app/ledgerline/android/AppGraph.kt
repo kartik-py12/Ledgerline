@@ -8,14 +8,17 @@ import app.ledgerline.android.data.AppSettings
 import app.ledgerline.android.data.KeystoreSealer
 import app.ledgerline.android.data.PrefsHubCredentialStore
 import app.ledgerline.android.data.PrefsOutboxStore
+import app.ledgerline.android.data.PrefsReadQueueStore
 import app.ledgerline.android.data.PrefsReplicaStateStore
 import app.ledgerline.android.data.PrefsSharingTokenStore
 import app.ledgerline.android.data.SecurePrefs
 import app.ledgerline.android.logic.AppController
 import app.ledgerline.android.logic.AppLedgerRepository
+import app.ledgerline.android.logic.CaptureReader
 import app.ledgerline.android.logic.HubBridge
 import app.ledgerline.android.logic.LedgerWriter
 import app.ledgerline.android.logic.MacAiSwitch
+import app.ledgerline.android.logic.ReaderResults
 import app.ledgerline.android.logic.ReplicaMapper
 import app.ledgerline.android.logic.SharingBridge
 import app.ledgerline.android.logic.WatchSender
@@ -43,6 +46,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -112,6 +117,17 @@ class AppGraph(
     val notifier: PaymentNotifier? = PaymentNotifier(context, notificationIcon, openTxnIntent, tagOf = mapper::opaqueTxnId)
     private val heldAnswers = HeldAnswerNotifier(context, notificationIcon, openTxnIntent)
 
+    /** Payment texts no template understood, read by the Mac (hub-architecture.md §9.1). Its own encrypted file. */
+    val reader = CaptureReader(
+        scope, PrefsReadQueueStore(SecurePrefs(context, "ledgerline_reader", sealer)), System::currentTimeMillis,
+        enabled = { !settings.macAiOff },
+        ask = { u, r -> HubBridge.readReply(hub.readCapture(u.id, u.kind.wire, u.app, r.text, u.at)) },
+        apply = { u, r, items -> ReaderResults(writer, countCapture = ::countCapture).apply(u, r, items) },
+        log = { Log.i(TAG, it) },
+    )
+
+    private fun countCapture() { CaptureRuntime.store(context).updateState { it.countedOne(System.currentTimeMillis()) } }
+
     val controller = AppController(
         scope, writer, hub, mapper, watchSender, capture, log = { Log.i(TAG, it) },
         onHeldAnswer = { held, ev -> heldAnswers.post(held.text, HubBridge.outcome(held.text, ev, System.currentTimeMillis(), held = false)) },
@@ -145,8 +161,9 @@ class AppGraph(
     /** What the shared phone UI (:ui LedgerlineApp) reads and writes. */
     val repository = AppLedgerRepository(
         scope, writer, controller, capture, sharingBridge, env,
-        macAi = MacAiSwitch { hub.turnOffMacAi().also { hub.disconnect() } },
+        macAi = MacAiSwitch { reader.clear(); hub.turnOffMacAi().also { hub.disconnect() } },
         forgetPending = { hub.forgetPending.value },
+        readerNote = { CaptureReader.note(reader.status.value) },
         log = { Log.i(TAG, it) },
     )
 
@@ -157,7 +174,7 @@ class AppGraph(
         scope.launch { writer.state.collect { dataLock.show(it) } }
         homeNetwork.start()
         // Revokes and an owed forget are privacy duties: retry them on every network change, Mac AI on or off.
-        homeNetwork.onChange { scope.launch { hub.retryPendingRevoke(); hub.flushPendingForget() } }
+        homeNetwork.onChange { scope.launch { hub.retryPendingRevoke(); hub.flushPendingForget(); reader.drain() } }
         scope.launch { hub.forgetPending.collect { dataLock.forgetPending(it, hub.pairedMacName ?: "your Mac"); repository.invalidate() } }
         controller.start()
         repository.start()
@@ -165,6 +182,10 @@ class AppGraph(
         // Remember the home network after a direct (not relayed) connection worked.
         scope.launch { hub.connection.collect { if (it is ConnState.Connected && !it.viaRelay) homeNetwork.markHome() } }
         scope.launch { outbox?.flush() }
+        // Texts kept while the Mac was away: now, and whenever it answers again.
+        reader.kick()
+        scope.launch { hub.status.map { it.state.canAsk && it.live }.distinctUntilChanged().collect { if (it) reader.drain() } }
+        scope.launch { reader.status.collect { repository.invalidate() } }
     }
 
     companion object {
