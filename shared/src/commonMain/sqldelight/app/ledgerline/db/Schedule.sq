@@ -1,0 +1,28 @@
+-- Bills/autopay mandates and expected income. schedule is JSON of app.ledgerline.core.money.Schedule.
+CREATE TABLE IF NOT EXISTS bill (
+  id TEXT NOT NULL PRIMARY KEY,
+  body TEXT NOT NULL                 -- JSON of app.ledgerline.core.money.Bill
+);
+
+CREATE TABLE IF NOT EXISTS income (
+  id TEXT NOT NULL PRIMARY KEY,
+  body TEXT NOT NULL                 -- JSON of app.ledgerline.core.money.Income
+);
+
+upsertBill:
+INSERT OR REPLACE INTO bill(id, body) VALUES (?, ?);
+
+allBills:
+SELECT body FROM bill ORDER BY id;
+
+deleteBill:
+DELETE FROM bill WHERE id = ?;
+
+upsertIncome:
+INSERT OR REPLACE INTO income(id, body) VALUES (?, ?);
+
+allIncomes:
+SELECT body FROM income ORDER BY id;
+
+deleteIncome:
+DELETE FROM income WHERE id = ?;

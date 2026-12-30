@@ -1,0 +1,382 @@
+package app.ledgerline.core
+
+import kotlinx.serialization.Serializable
+
+/** Field names a user can edit on a transaction; they appear in [Transaction.userEditedFields]. */
+object TxnFields {
+    const val CATEGORY = "categoryId"
+    const val COUNTERPARTY = "counterparty"
+    const val NOTE = "note"
+    const val GOAL = "goalId"
+    const val SPLIT = "splitId"
+    const val ACCOUNT = "accountId"
+    /** Set when the user confirmed a transaction that was flagged for review. */
+    const val REVIEWED = "needsReview"
+
+    val editable: Set<String> = setOf(CATEGORY, COUNTERPARTY, NOTE, GOAL, SPLIT, ACCOUNT)
+}
+
+/**
+ * A user edit, pinned to the anchor evidence of the transaction it was made on, so it survives
+ * re-matching and rebuilds. Edits apply in [seq] order; a null value clears the field.
+ */
+@Serializable
+data class TxnEdit(
+    val anchorEvidenceId: String,
+    val seq: Long,
+    val changes: Map<String, String?> = emptyMap(),
+    /** Evidence the user saw when confirming; later low-score evidence raises review again. */
+    val reviewedEvidenceIds: Set<String> = emptySet(),
+    val at: Long = 0,
+)
+
+/** Assigns categories to transactions the user has not categorised. */
+fun interface Categorizer {
+    fun categorize(direction: Direction, counterparty: String?, vpa: String?): String?
+
+    companion object {
+        val None: Categorizer = Categorizer { _, _, _ -> null }
+    }
+}
+
+/** Rows changed since the last [Ledger.drainChanges]: what a store must write. */
+data class LedgerChanges(val upserted: List<Transaction>, val removedIds: List<String>) {
+    val isEmpty: Boolean get() = upserted.isEmpty() && removedIds.isEmpty()
+}
+
+/**
+ * The ledger: evidence in, transactions out. Implements the spec's [Matcher].
+ *
+ * Every change re-clusters only the affected component with [MatchEngine], which depends only on the
+ * set of evidence, so incremental ingest and [rebuild] always agree, whatever the arrival order.
+ * Transaction ids are `txn_<anchor evidence id>`, where the anchor is the earliest-seen evidence.
+ */
+class Ledger(
+    accounts: List<Account> = emptyList(),
+    val config: MatchConfig = MatchConfig(),
+    private var categorizer: Categorizer = Categorizer.None,
+) : Matcher {
+    private var resolver = AccountResolver(accounts)
+    private var engine = MatchEngine(config, resolver)
+
+    private val evidenceById = HashMap<String, Evidence>()
+    private val evidenceByKey = HashMap<String, Evidence>()
+    private val buckets = HashMap<String, MutableList<Evidence>>()
+    private val clusters = HashMap<String, Cluster>() // txnId -> cluster
+    private val txnOfEvidence = HashMap<String, String>()
+    private val txns = HashMap<String, Transaction>()
+    private val editsByEvidence = HashMap<String, MutableList<TxnEdit>>()
+    private val allEdits = ArrayList<TxnEdit>()
+    private val separated = HashSet<String>()
+
+    /** Transaction ids touched since the last [drainChanges]. */
+    private val dirty = LinkedHashSet<String>()
+    /** The table as the consumer last saw it through [drainChanges]. */
+    private val drained = HashMap<String, Transaction>()
+
+    // ---- reads -------------------------------------------------------------------------------
+
+    /** All transactions, newest first. */
+    fun transactions(): List<Transaction> =
+        txns.values.sortedWith(compareByDescending<Transaction> { it.occurredAt }.thenBy { it.id })
+
+    fun transaction(id: String): Transaction? = txns[id]
+
+    fun transactionForEvidence(evidenceId: String): Transaction? = txnOfEvidence[evidenceId]?.let { txns[it] }
+
+    fun evidence(): List<Evidence> = evidenceById.values.sortedWith(MatchEngine.CANONICAL)
+
+    fun evidenceOf(txnId: String): List<Evidence> = clusters[txnId]?.members?.toList() ?: emptyList()
+
+    /** The copy of the evidence with this (source, sourceRef) that the ledger keeps (earliest seen). */
+    fun canonicalEvidence(source: Source, sourceRef: String): Evidence? = evidenceByKey[source.name + "\u0000" + sourceRef]
+
+    fun edits(): List<TxnEdit> = allEdits.toList()
+
+    fun separatedEvidence(): Set<String> = separated.toSet()
+
+    /** Returns and clears the transactions changed since the previous call. */
+    fun drainChanges(): LedgerChanges {
+        val upserts = ArrayList<Transaction>()
+        val removals = ArrayList<String>()
+        for (id in dirty) {
+            val now = txns[id]
+            val before = drained[id]
+            if (now == null) {
+                if (before != null) { removals.add(id); drained.remove(id) }
+            } else if (now != before) {
+                upserts.add(now); drained[id] = now
+            }
+        }
+        dirty.clear()
+        return LedgerChanges(upserts, removals)
+    }
+
+    // ---- writes ------------------------------------------------------------------------------
+
+    override fun ingest(e: Evidence): IngestResult {
+        require(e.amountPaise >= 0) { "amountPaise must not be negative" }
+        val existing = evidenceByKey[key(e)] ?: evidenceById[e.id]
+        if (existing != null) {
+            // Keep the canonical copy (earliest seen) so the result never depends on arrival order.
+            if (existing.id != e.id && key(existing) == key(e) && DEDUP.compare(e, existing) < 0) {
+                removeEvidence(existing)
+                addEvidence(e)
+                recluster(bucketKey(existing), existing)
+                recluster(bucketKey(e), e)
+                return IngestResult.Duplicate(e.id)
+            }
+            return IngestResult.Duplicate(existing.id)
+        }
+        addEvidence(e)
+        val before = HashMap(clusters)
+        val after = recluster(bucketKey(e), e)
+        return describe(e, before, after)
+    }
+
+    fun ingestAll(evidence: Iterable<Evidence>): List<IngestResult> = evidence.map { ingest(it) }
+
+    /** Applies a user edit to the transaction. Fields not in [TxnFields.editable] are rejected. */
+    fun edit(txnId: String, changes: Map<String, String?>, at: Long = 0): Transaction {
+        require(changes.keys.all { it in TxnFields.editable }) { "not editable: ${changes.keys - TxnFields.editable}" }
+        val cluster = clusters[txnId] ?: throw NoSuchElementException("no transaction $txnId")
+        addEdit(TxnEdit(anchor(cluster).id, nextSeq(), changes, emptySet(), at))
+        return rematerialize(txnId)
+    }
+
+    /** The user confirms a transaction in review: the current evidence set is accepted as one payment. */
+    fun confirm(txnId: String, at: Long = 0): Transaction {
+        val cluster = clusters[txnId] ?: throw NoSuchElementException("no transaction $txnId")
+        addEdit(TxnEdit(anchor(cluster).id, nextSeq(), emptyMap(), cluster.ids, at))
+        return rematerialize(txnId)
+    }
+
+    /** The user says this evidence is a payment of its own. Returns its transaction. */
+    fun separate(evidenceId: String): Transaction {
+        val e = evidenceById[evidenceId] ?: throw NoSuchElementException("no evidence $evidenceId")
+        separated.add(evidenceId)
+        recluster(bucketKey(e), e)
+        return transactionForEvidence(evidenceId)!!
+    }
+
+    fun unseparate(evidenceId: String) {
+        val e = evidenceById[evidenceId] ?: return
+        if (separated.remove(evidenceId)) recluster(bucketKey(e), e)
+    }
+
+    /** Replaces the categorizer (e.g. after rules learned something) and re-derives categories. */
+    fun recategorize(newCategorizer: Categorizer = categorizer) {
+        categorizer = newCategorizer
+        for (id in clusters.keys.toList()) rematerialize(id)
+    }
+
+    /** Replaces the account list and re-matches everything (account hints feed the matcher). */
+    fun updateAccounts(accounts: List<Account>) {
+        resolver = AccountResolver(accounts)
+        engine = MatchEngine(config, resolver)
+        for (k in buckets.keys.toList()) reclusterBucket(k)
+    }
+
+    // ---- internals ---------------------------------------------------------------------------
+
+    private fun addEvidence(e: Evidence) {
+        evidenceById[e.id] = e
+        evidenceByKey[key(e)] = e
+        buckets.getOrPut(bucketKey(e)) { ArrayList() }.add(e)
+    }
+
+    private fun removeEvidence(e: Evidence) {
+        evidenceById.remove(e.id)
+        evidenceByKey.remove(key(e))
+        buckets[bucketKey(e)]?.remove(e)
+        txnOfEvidence.remove(e.id)?.let { tid ->
+            clusters[tid]?.let { c -> c.members.removeAll { it.id == e.id } }
+        }
+    }
+
+    private fun addEdit(edit: TxnEdit) {
+        allEdits.add(edit)
+        editsByEvidence.getOrPut(edit.anchorEvidenceId) { ArrayList() }.add(edit)
+    }
+
+    private fun nextSeq(): Long = (allEdits.maxOfOrNull { it.seq } ?: 0L) + 1
+
+    /** Re-clusters the component of [around] in [bucketKey]; returns the clusters now covering it. */
+    private fun recluster(bucketKey: String, around: Evidence): List<Cluster> {
+        val bucket = buckets[bucketKey].orEmpty()
+        val components = engine.components(bucket)
+        val comp = components.firstOrNull { c -> c.any { it.id == around.id } }
+        // Clusters that held any evidence that was in this neighbourhood before (including removed ones).
+        val touchedIds = HashSet<String>()
+        comp?.forEach { touchedIds.add(it.id) }
+        touchedIds.add(around.id)
+        val oldTxnIds = touchedIds.mapNotNull { txnOfEvidence[it] }.toSet() +
+            clusters.filterValues { c -> c.members.any { it.id in touchedIds } || c.members.isEmpty() }.keys
+        for (tid in oldTxnIds) dropCluster(tid)
+        if (comp == null) return emptyList()
+        val fresh = engine.cluster(comp, separated)
+        for (c in fresh) installCluster(c)
+        return fresh
+    }
+
+    private fun reclusterBucket(bucketKey: String) {
+        val bucket = buckets[bucketKey].orEmpty()
+        val ids = bucket.mapTo(HashSet()) { it.id }
+        clusters.filterValues { c -> c.members.any { it.id in ids } }.keys.toList().forEach { dropCluster(it) }
+        for (comp in engine.components(bucket)) for (c in engine.cluster(comp, separated)) installCluster(c)
+    }
+
+    private fun dropCluster(txnId: String) {
+        val c = clusters.remove(txnId) ?: return
+        for (m in c.members) if (txnOfEvidence[m.id] == txnId) txnOfEvidence.remove(m.id)
+        txns.remove(txnId)
+        dirty.add(txnId)
+    }
+
+    private fun installCluster(c: Cluster) {
+        val id = txnId(c)
+        clusters[id] = c
+        for (m in c.members) txnOfEvidence[m.id] = id
+        txns[id] = materialize(id, c)
+        dirty.add(id)
+    }
+
+    private fun rematerialize(txnId: String): Transaction {
+        val c = clusters.getValue(txnId)
+        val t = materialize(txnId, c)
+        if (txns[txnId] != t) { txns[txnId] = t; dirty.add(txnId) }
+        return t
+    }
+
+    private fun describe(e: Evidence, before: Map<String, Cluster>, after: List<Cluster>): IngestResult {
+        val mine = after.first { c -> c.members.any { it.id == e.id } }
+        val myId = txnId(mine)
+        val newClusterOf = HashMap<String, String>()
+        for (c in after) { val id = txnId(c); for (m in c.members) newClusterOf[m.id] = id }
+        val afterIds = after.flatMapTo(HashSet()) { c -> c.members.map { it.id } }
+        for ((oldId, old) in before.entries.sortedBy { it.key }) {
+            val members = old.members.filter { it.id in afterIds }
+            if (members.isEmpty()) continue
+            val targets = members.map { newClusterOf.getValue(it.id) }.toSet()
+            if (targets.size > 1) {
+                val moved = members.filter { newClusterOf[it.id] == myId }.map { it.id }
+                return IngestResult.Split(myId, oldId, moved)
+            }
+        }
+        if (mine.members.size == 1) return IngestResult.Created(myId)
+        if (Names.normaliseUtr(e.utr) != null) return IngestResult.Attached(myId, locked = true)
+        val score = mine.scores[e.id]
+        if (score != null && score < config.autoAttach) return IngestResult.AttachedNeedsReview(myId, score)
+        return IngestResult.Attached(myId, locked = mine.utr != null)
+    }
+
+    private fun materialize(id: String, c: Cluster): Transaction {
+        val members = c.members
+        val first = members.first()
+        val status = when {
+            members.any { it.status == TxnStatus.REVERSED } -> TxnStatus.REVERSED
+            members.any { it.status == TxnStatus.CONFIRMED } -> TxnStatus.CONFIRMED
+            members.any { it.status == TxnStatus.FAILED } -> TxnStatus.FAILED
+            else -> TxnStatus.PENDING
+        }
+        val observers = members.map { engine.observer(it) }.toSet()
+        val utrObservers = members.filter { Names.normaliseUtr(it.utr) != null }.map { engine.observer(it) }.toSet()
+        val confidence = when {
+            utrObservers.size >= 2 -> 1.0
+            observers.size >= 2 -> 0.9
+            else -> 0.7
+        }
+        val edits = members.flatMap { editsByEvidence[it.id].orEmpty() }.sortedBy { it.seq }
+        val reviewed = edits.flatMapTo(HashSet()) { it.reviewedEvidenceIds }
+        val needsReview = !c.separated && members.any { m ->
+            val s = c.scores[m.id]
+            s != null && s < config.autoAttach && m.id !in reviewed
+        }
+        val counterparty = pick(members, COUNTERPARTY_ORDER) { it.counterpartyRaw?.trim()?.takeIf(String::isNotEmpty) }
+        val vpa = pick(members, VPA_ORDER) { Names.normaliseVpa(it.vpa) }
+        val accountId = pick(members, ACCOUNT_ORDER) { resolver.resolve(it.accountHint) }
+        val timeSource = TIME_ORDER.first { s -> members.any { it.source == s } }
+        val occurredAt = members.filter { it.source == timeSource }.minOf { it.occurredAt }
+
+        var t = Transaction(
+            id = id, direction = first.direction, amountPaise = first.amountPaise, accountId = accountId,
+            counterparty = counterparty, vpa = vpa, categoryId = null, occurredAt = occurredAt,
+            utr = c.utr, status = status, confidence = confidence,
+            evidenceIds = members.sortedWith(MatchEngine.CANONICAL).map { it.id },
+            needsReview = needsReview,
+        )
+        val edited = LinkedHashSet<String>()
+        for (ed in edits) {
+            for ((field, value) in ed.changes) {
+                edited.add(field)
+                t = when (field) {
+                    TxnFields.CATEGORY -> t.copy(categoryId = value)
+                    TxnFields.COUNTERPARTY -> t.copy(counterparty = value)
+                    TxnFields.NOTE -> t.copy(note = value)
+                    TxnFields.GOAL -> t.copy(goalId = value)
+                    TxnFields.SPLIT -> t.copy(splitId = value)
+                    TxnFields.ACCOUNT -> t.copy(accountId = value)
+                    else -> t
+                }
+            }
+            if (ed.reviewedEvidenceIds.isNotEmpty()) edited.add(TxnFields.REVIEWED)
+        }
+        if (TxnFields.CATEGORY !in edited) {
+            t = t.copy(categoryId = categorizer.categorize(t.direction, t.counterparty, t.vpa))
+        }
+        return t.copy(userEditedFields = edited)
+    }
+
+    private fun <T : Any> pick(members: List<Evidence>, order: List<Source>, f: (Evidence) -> T?): T? {
+        for (s in order) {
+            for (m in members.filter { it.source == s }.sortedWith(MatchEngine.CANONICAL)) f(m)?.let { return it }
+        }
+        return null
+    }
+
+    private fun anchor(c: Cluster): Evidence = c.members.minWith(ANCHOR)
+
+    private fun txnId(c: Cluster): String = "txn_" + anchor(c).id
+
+    companion object {
+        private val ANCHOR = compareBy<Evidence>({ it.seenAt }, { it.id })
+        private val DEDUP = compareBy<Evidence>({ it.seenAt }, { it.id })
+        private val COUNTERPARTY_ORDER =
+            listOf(Source.MANUAL, Source.ACCESSIBILITY, Source.NOTIFICATION, Source.GMAIL, Source.ACCOUNT_AGGREGATOR)
+        private val VPA_ORDER =
+            listOf(Source.ACCESSIBILITY, Source.NOTIFICATION, Source.GMAIL, Source.ACCOUNT_AGGREGATOR, Source.MANUAL)
+        private val ACCOUNT_ORDER =
+            listOf(Source.ACCOUNT_AGGREGATOR, Source.GMAIL, Source.NOTIFICATION, Source.ACCESSIBILITY, Source.MANUAL)
+        private val TIME_ORDER =
+            listOf(Source.ACCESSIBILITY, Source.NOTIFICATION, Source.MANUAL, Source.GMAIL, Source.ACCOUNT_AGGREGATOR)
+
+        private fun key(e: Evidence) = e.source.name + "\u0000" + e.sourceRef
+        private fun bucketKey(e: Evidence) = "${e.direction}|${e.amountPaise}|${e.currency.uppercase()}"
+
+        /**
+         * Builds a ledger from scratch. Equal to ingesting the same evidence one by one in any order
+         * (with the same edits and separations).
+         */
+        fun rebuild(
+            evidence: Iterable<Evidence>,
+            accounts: List<Account> = emptyList(),
+            edits: List<TxnEdit> = emptyList(),
+            separated: Set<String> = emptySet(),
+            config: MatchConfig = MatchConfig(),
+            categorizer: Categorizer = Categorizer.None,
+        ): Ledger {
+            val l = Ledger(accounts, config, categorizer)
+            for (ed in edits.sortedBy { it.seq }) l.addEdit(ed)
+            l.separated.addAll(separated)
+            for (e in evidence) {
+                val existing = l.evidenceByKey[key(e)] ?: l.evidenceById[e.id]
+                if (existing == null) { l.addEvidence(e); continue }
+                if (existing.id != e.id && key(existing) == key(e) && DEDUP.compare(e, existing) < 0) {
+                    l.removeEvidence(existing); l.addEvidence(e)
+                }
+            }
+            for (k in l.buckets.keys.sorted()) l.reclusterBucket(k)
+            return l
+        }
+    }
+}

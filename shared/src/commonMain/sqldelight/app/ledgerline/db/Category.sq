@@ -1,0 +1,37 @@
+CREATE TABLE IF NOT EXISTS category (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  emoji TEXT,
+  monthly_budget_paise INTEGER
+);
+
+-- Rules that learn from user edits (VPA first, then normalised name) plus seed keyword rules.
+CREATE TABLE IF NOT EXISTS category_rule (
+  id TEXT NOT NULL PRIMARY KEY,
+  kind TEXT NOT NULL,
+  rule_key TEXT NOT NULL,
+  category_id TEXT NOT NULL,
+  direction TEXT,
+  origin TEXT NOT NULL,
+  hits INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+upsertCategory:
+INSERT OR REPLACE INTO category(id, name, kind, emoji, monthly_budget_paise) VALUES (?, ?, ?, ?, ?);
+
+allCategories:
+SELECT * FROM category ORDER BY id;
+
+deleteCategory:
+DELETE FROM category WHERE id = ?;
+
+upsertRule:
+INSERT OR REPLACE INTO category_rule(id, kind, rule_key, category_id, direction, origin, hits, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+allRules:
+SELECT * FROM category_rule ORDER BY id;
+
+deleteRule:
+DELETE FROM category_rule WHERE id = ?;

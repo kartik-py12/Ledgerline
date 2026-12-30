@@ -1,0 +1,27 @@
+-- User intent that must survive re-matching and rebuilds: edits pinned to anchor evidence, and separations.
+CREATE TABLE IF NOT EXISTS txn_edit (
+  seq INTEGER NOT NULL PRIMARY KEY,
+  anchor_evidence_id TEXT NOT NULL,
+  changes TEXT NOT NULL,             -- JSON object field -> value|null
+  reviewed_evidence_ids TEXT NOT NULL, -- JSON array
+  at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS separated_evidence (
+  evidence_id TEXT NOT NULL PRIMARY KEY
+);
+
+insertEdit:
+INSERT OR REPLACE INTO txn_edit(seq, anchor_evidence_id, changes, reviewed_evidence_ids, at) VALUES (?, ?, ?, ?, ?);
+
+allEdits:
+SELECT * FROM txn_edit ORDER BY seq;
+
+addSeparated:
+INSERT OR IGNORE INTO separated_evidence(evidence_id) VALUES (?);
+
+removeSeparated:
+DELETE FROM separated_evidence WHERE evidence_id = ?;
+
+allSeparated:
+SELECT evidence_id FROM separated_evidence ORDER BY evidence_id;

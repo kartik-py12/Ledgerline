@@ -1,0 +1,67 @@
+CREATE TABLE IF NOT EXISTS goal (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL,
+  target_paise INTEGER NOT NULL,
+  saved_paise INTEGER NOT NULL,
+  target_date TEXT,                  -- ISO yyyy-mm-dd
+  priority INTEGER NOT NULL,
+  reason TEXT,
+  emoji TEXT,
+  created_at INTEGER NOT NULL,
+  archived INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wish (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL,
+  price_paise INTEGER NOT NULL,
+  link TEXT,
+  want_level INTEGER NOT NULL,
+  goal_id TEXT,
+  added_at INTEGER NOT NULL,
+  bought_txn_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS contribution (
+  id TEXT NOT NULL PRIMARY KEY,
+  goal_id TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  txn_id TEXT,
+  note TEXT
+);
+
+CREATE INDEX IF NOT EXISTS contribution_goal ON contribution(goal_id, at);
+
+upsertGoal:
+INSERT OR REPLACE INTO goal(id, name, target_paise, saved_paise, target_date, priority, reason, emoji, created_at, archived) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+allGoals:
+SELECT * FROM goal ORDER BY priority, id;
+
+deleteGoal:
+DELETE FROM goal WHERE id = ?;
+
+upsertWish:
+INSERT OR REPLACE INTO wish(id, name, price_paise, link, want_level, goal_id, added_at, bought_txn_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+allWishes:
+SELECT * FROM wish ORDER BY id;
+
+deleteWish:
+DELETE FROM wish WHERE id = ?;
+
+insertContribution:
+INSERT OR IGNORE INTO contribution(id, goal_id, amount_paise, at, txn_id, note) VALUES (?, ?, ?, ?, ?, ?);
+
+allContributions:
+SELECT * FROM contribution ORDER BY at, id;
+
+contributionById:
+SELECT * FROM contribution WHERE id = ?;
+
+contributionsForGoal:
+SELECT * FROM contribution WHERE goal_id = ? ORDER BY at, id;
+
+deleteContributionsForGoal:
+DELETE FROM contribution WHERE goal_id = ?;
