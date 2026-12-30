@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
+import app.ledgerline.capture.R as CaptureR
 import app.ledgerline.android.system.AndroidPlatform
 import app.ledgerline.android.system.ConfirmDialogs
 import app.ledgerline.android.system.InviteText
@@ -63,7 +64,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        platform = AndroidPlatform(this, ::openSettingsFor, { micPermission.launch(Manifest.permission.RECORD_AUDIO) }, graph.notificationIcon, app.ledgerline.capture.R.drawable.ic_tile_bank)
+        platform = AndroidPlatform(this, ::openSettingsFor, { micPermission.launch(Manifest.permission.RECORD_AUDIO) }, graph.notificationIcon, CaptureR.drawable.ic_tile_bank)
 
         // System back (and predictive back on Android 13+) goes to the in-app stack while it has somewhere to go.
         val back = onBackPressedDispatcher.addCallback(this, enabled = false) { navigator.back() }
