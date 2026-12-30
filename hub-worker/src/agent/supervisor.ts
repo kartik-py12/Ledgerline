@@ -125,7 +125,6 @@ interface Run {
 const COALESCE_MS = 10_000;
 const CRASH_WINDOW_MS = 10 * 60_000;
 const CRASH_LIMIT = 5;
-const DEFAULT_LIMIT_MS = 60 * 60_000;
 
 export class Supervisor {
   private queue: QueueItem[] = [];
@@ -452,7 +451,7 @@ export class Supervisor {
     if (e) await this.recordUsage(run, e);
     let failure = run.failure;
     if (!failure && run.cancelled) failure = { code: "cancelled" };
-    if (!failure && e?.isError) failure = this.classifyError(e, run.isMain);
+    if (!failure && e?.isError) failure = await this.classifyError(e, run.isMain);
     if (!failure && !e) failure = { code: "agent_restarting" };
     if (!failure && !run.turn.answer) failure = { code: "no_answer" };
     const tools = run.turn.toolsUsed.slice(0, 20);
@@ -484,20 +483,14 @@ export class Supervisor {
     else if (run.item.requesters.length) this.d.hooks.answer(run.item.requesters, outcome);
   }
 
-  private classifyError(e: Extract<AgentEvent, { type: "result" }>, isMain: boolean): { code: FailCode; detail?: { until?: number; message?: string } } {
+  private async classifyError(e: Extract<AgentEvent, { type: "result" }>, isMain: boolean): Promise<{ code: FailCode; detail?: { until?: number; message?: string } }> {
     const texts = [e.text, ...e.errors];
     if (texts.some(isUsageLimitText)) {
-      const until = this.d.state.get().limitedUntil ?? this.d.clock.now() + DEFAULT_LIMIT_MS;
-      void this.d.state.update((s) => {
-        s.limitedUntil = until;
-        s.limitKind = s.limitKind ?? "usage";
-      });
+      const until = await this.d.state.markLimited(this.d.clock.now());
       return { code: "usage_limited", detail: { until } };
     }
     if (texts.some(isAuthText)) {
-      void this.d.state.update((s) => {
-        s.authNeeded = true;
-      });
+      await this.d.state.markAuthNeeded();
       return { code: "auth_needed" };
     }
     if (e.subtype === "error_max_budget_usd") {
@@ -586,26 +579,18 @@ export class Supervisor {
           break;
         case "rate_limit":
           if (ev.status === "rejected") {
-            const until = ev.resetsAt ?? this.d.clock.now() + DEFAULT_LIMIT_MS;
-            await this.d.state.update((s) => {
-              s.limitedUntil = until;
-              s.limitKind = ev.rateLimitType ?? "usage";
-            });
+            const until = await this.d.state.markLimited(this.d.clock.now(), ev.resetsAt, ev.rateLimitType);
             if (run && !run.failure) run.failure = { code: "usage_limited", detail: { until } };
             this.d.hooks.stateChanged();
           }
           break;
         case "api_error":
           if (ev.error === "authentication_failed" || ev.error === "oauth_org_not_allowed") {
-            await this.d.state.update((s) => void (s.authNeeded = true));
+            await this.d.state.markAuthNeeded();
             if (run && !run.failure) run.failure = { code: "auth_needed" };
             this.d.hooks.stateChanged();
           } else if (ev.error === "rate_limit" || ev.error === "billing_error") {
-            const until = this.d.state.get().limitedUntil ?? this.d.clock.now() + DEFAULT_LIMIT_MS;
-            await this.d.state.update((s) => {
-              s.limitedUntil = until;
-              s.limitKind = s.limitKind ?? ev.error;
-            });
+            const until = await this.d.state.markLimited(this.d.clock.now(), undefined, ev.error);
             if (run && !run.failure) run.failure = { code: "usage_limited", detail: { until } };
           }
           break;
@@ -621,7 +606,7 @@ export class Supervisor {
             if (ev.error) this.noteCrash(ev.error);
           }
           if (run) {
-            if (!run.failure && ev.error && isUsageLimitText(ev.error)) run.failure = { code: "usage_limited", detail: { until: this.d.clock.now() + DEFAULT_LIMIT_MS } };
+            if (!run.failure && ev.error && isUsageLimitText(ev.error)) run.failure = { code: "usage_limited", detail: { until: await this.d.state.markLimited(this.d.clock.now()) } };
             run.done(null);
           }
           return;

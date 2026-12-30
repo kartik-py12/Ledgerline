@@ -21,6 +21,10 @@ export interface Caps {
   maxBudgetUsdPerEpoch: number;
   /** Waiting asks (excluding the one in flight). */
   maxQueue: number;
+  /** Payment texts read per local day. */
+  readsPerDay: number;
+  /** Waiting payment texts; the phone keeps the rest and sends them later. */
+  maxReadQueue: number;
 }
 
 export interface WorkerConfig {
@@ -35,6 +39,8 @@ export interface WorkerConfig {
   askEffort: EffortLevel;
   jobEffort: EffortLevel;
   jobModel?: string;
+  /** Model for the payment reader (quoting facts from one short text). */
+  readerModel: string;
   caps: Caps;
   /** Allow ledger.* over the relay (§5, Q4). Default false: LAN only. */
   allowRelay: boolean;
@@ -64,6 +70,8 @@ export const DEFAULT_CAPS: Caps = {
   maxTurnsPerAsk: 8,
   maxBudgetUsdPerEpoch: 5,
   maxQueue: 5,
+  readsPerDay: 150,
+  maxReadQueue: 20,
 };
 
 /**
@@ -91,6 +99,7 @@ export function defaultConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfi
     askEffort: (env.LEDGERLINE_EFFORT as EffortLevel) || "low",
     jobEffort: "low",
     jobModel: env.LEDGERLINE_JOB_MODEL || undefined,
+    readerModel: env.LEDGERLINE_READER_MODEL || "sonnet",
     caps: { ...DEFAULT_CAPS },
     allowRelay: env.LEDGERLINE_ALLOW_RELAY === "1",
     epochMaxAgeMs: 7 * 24 * 3600_000,

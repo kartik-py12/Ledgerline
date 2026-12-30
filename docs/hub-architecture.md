@@ -137,7 +137,7 @@ The built-in wristline module registers through the same interface in-process, s
 | App | Device kind | Scopes |
 |---|---|---|
 | wristline | watch (legacy records default here) | `sessions.read`, `sessions.control`, `permissions.answer`, `accounts.read`, `accounts.switch`, `voice.stt` |
-| ledgerline | phone | `ledger.sync`, `ledger.ask`, `insights.read`, `plan.rpc`, `voice.stt` |
+| ledgerline | phone | `ledger.sync`, `ledger.ask`, `insights.read`, `plan.rpc`, `capture.read`, `voice.stt` |
 | ledgerline | watch-direct (later, optional) | `ledger.ask`, `insights.read`, `voice.stt` |
 
 Hub administration (pair, unpair, relay, apps) stays CLI-only on loopback port 47822 with the per-start control token, as today.
@@ -473,11 +473,23 @@ The phone and watch apps share one `applicationId` and signing key, which the Da
 |---|---|
 | Direction | Phone → hub: snapshot ops only. Hub → phone: answers, insight cards, proposals, what-if requests. The hub never writes the ledger |
 | Sent | Transaction `{id (random, not the UTR), ts (minute precision), amountPaise, direction, status (success/failed/pending), accountAlias ("Slice"/"SBI"), category, merchant (normalised display name), merchantKind, personLabel (contact label or pseudonym, Q5), method, tags, confidence, splitId}`; goals; wishes; pockets; split balances per person label; `plan` block; streaks |
-| Never sent | UTR, VPA, account numbers (even last 4), raw notification or screen text, phone numbers, Gmail content, Evidence records, parser fixtures, location |
+| Sent to the reader, never stored | The redacted text of a payment email, screen or notification that no built-in template understood (§9.1) |
+| Never sent | UTR, VPA, account numbers, phone numbers, one-time codes, pictures of the screen, any Gmail or screen text outside §9.1, Evidence records, parser fixtures, location. The ledger copy never holds account digits; reader text can keep the last 4, which name the account |
 | Window | 18 months detailed, older months as monthly aggregates (Q9) |
 | Encryption | In transit: v1 frames. At rest: SQLCipher replica with Keychain DEK; log, notes and SessionStore sealed with the same DEK; live transcript plaintext only in a 0700 dir during an epoch (FileVault checked) |
-| Leaves the Mac | Whatever the agent reads in a turn goes to Claude under the dedicated account; search queries go to the search provider. Shown on the enable screen |
+| Leaves the Mac | Whatever the agent or the reader reads goes to Claude under the dedicated account; search queries go to the search provider. Shown on the enable screen |
 | Off switch | Phone "Turn off Mac AI" or `wristline apps remove ledgerline --wipe` stops the agent, deletes `~/.wristline/apps/ledgerline/` (replica, store, log, notes, agent config and transcripts) and deletes the Keychain DEK and token (crypto-shred). The hub replies `ledger.forgotten{files, bytes, at}`, and the phone shows the receipt. Re-enabling starts from a full resync |
+
+### 9.1 The payment reader
+
+Templates break when an app changes its words. For text they don't understand, the phone asks a reader on the Mac.
+
+- **Which text**: mail from the allowed bank and payment senders, and screens and notifications of the allowed payment apps. Nothing else.
+- **Redacted on the phone first**: UPI ids, phone numbers, numbers of 9+ digits (accounts, cards, UTRs) and one-time codes become placeholders. The phone keeps the real values and puts them back into the result.
+- **A separate session per text**: one reporting tool, no web, no ledger, no memory. The assistant never sees the text, and the text can't reach the assistant.
+- **Quotes only**: the model classifies and quotes. The Mac drops quotes that aren't in the text, the phone checks again and parses the amount.
+- **Not kept on the Mac**: only the day's count. The phone keeps unread texts in an encrypted queue until the Mac answers.
+- LAN only by default, with the same off switch as the rest.
 
 ---
 

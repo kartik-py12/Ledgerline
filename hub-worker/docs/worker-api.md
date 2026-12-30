@@ -47,6 +47,7 @@ type (the hub refuses such a definition; `test/worker.test.ts` checks it with th
 | `ledger.ask` | `ledger.ask*`, `ledger.answer*` |
 | `insights.read` | `insights.*`, `agent.*` |
 | `plan.rpc` | `plan.whatIf.*` |
+| `capture.read` | `capture.read*` |
 | `voice.stt` | `stt.*` (the hub's Deepgram service handles these itself; the worker never sees audio) |
 
 The worker checks scope and route again on every message (defence in depth): a relayed connection
@@ -68,6 +69,7 @@ Phone → worker:
 | `insights.ack` | `ids[], action seen\|dismiss\|accept` | — (idempotent; accept and dismiss are final) |
 | `agent.log.page` | `id, before?, limit?` | `agent.log{id, entries, next}` |
 | `ledger.notes.get` / `ledger.notes.clear` | `id` | `ledger.notes{id, notes, cleared?}` |
+| `capture.read` | `id, kind email\|screen\|notification, app, text ≤6000, seenAt` | `capture.read.result{id, items}` or `capture.read.failed{id, code, until}` (below) |
 | `ledger.forget` | `id` | `ledger.forgotten{id, files, bytes, keychainItems, at}` (the off switch, §9) |
 
 Voice: the phone streams audio through the hub's `stt.*` service and sends the final transcript as
@@ -80,6 +82,26 @@ sources[{title,url}], proposals[{id, kind, payload, title, why}], unverified, du
 
 `ledger.ask.failed` codes: `off, usage_limited, auth_needed, budget_paused, agent_error, queue_full,
 expired, cancelled, too_many_steps, timeout, no_answer, agent_restarting, policy_lan_only`.
+
+### The payment reader (`capture.read`)
+
+Reads one payment email, screen or notification that no built-in template understood. It is separate
+from the assistant: each text gets a fresh one-shot session with one tool (`report`), no web tools,
+no ledger access and no resume. The text is treated as data. The phone redacts UPI ids, phone numbers,
+long numbers and one-time codes first; the worker hides UPI ids and runs of 9+ digits again.
+
+`items[]`: `{type: payment|transfer|balance, amount, basis, direction: out|in|null, status:
+success|pending|failed|null, party, account, toAccount, time, reference, sure}`. All of `amount, basis,
+party, account, toAccount, time, reference` are quotes. A quote that isn't literally in the text is
+dropped; without its amount or basis the item goes too, and any other lost quote sets `sure:false`.
+The model never computes, and the phone parses the amount itself. `items: []` means "nothing about
+money moved here".
+
+`capture.read.failed` codes: `off, auth_needed, usage_limited, budget_paused, queue_full, timeout,
+no_answer, agent_error, agent_restarting, policy_lan_only`. The phone keeps the text and retries.
+Sign-in and usage-limit state is shared with the assistant; the daily cap (`readsPerDay`, 150) is not.
+Nothing about a text is stored or logged; only the day's count is. `LEDGERLINE_READER_MODEL` picks the
+model (default `sonnet`).
 
 ### Replica entities (`ledger.ops` → `entity`)
 
@@ -113,3 +135,5 @@ registered since the hub started) → `agent_error`; `policy_lan_only` → `away
 4. The hub forwards `app.message` without the device's scopes; the worker uses the scopes from
    `app.connected` for its own second check. If scopes can change while connected, the hub should
    send `app.connected` again.
+5. Scopes are fixed when a phone is paired. A phone paired before `capture.read` existed has to pair
+   again to use the reader.

@@ -22,24 +22,26 @@ export const REGISTER = {
   inbound: [
     "ledger.sync.begin", "ledger.ops", "ledger.sync.end", "ledger.ask", "ledger.ask.cancel", "ledger.forget",
     "ledger.notes.get", "ledger.notes.clear", "plan.whatIf.result", "insights.list", "insights.ack", "agent.log.page",
+    "capture.read",
     // The hub's Deepgram service handles these itself; they never reach the worker (HUB-WORKER-API.md §8).
     "stt.*",
   ],
   outbound: [
     "ledger.sync.state", "ledger.ask.queued", "ledger.answer", "ledger.answer.progress", "ledger.ask.failed",
     "ledger.forgotten", "ledger.notes", "plan.whatIf.request", "insights.push", "insights.list.result",
-    "agent.state", "agent.log", "stt.*",
+    "agent.state", "agent.log", "capture.read.result", "capture.read.failed", "stt.*",
   ],
   scopes: {
     "ledger.sync": ["ledger.sync.*", "ledger.ops", "ledger.forget", "ledger.forgotten", "ledger.notes*"],
     "ledger.ask": ["ledger.ask*", "ledger.answer*"],
     "insights.read": ["insights.*", "agent.*"],
     "plan.rpc": ["plan.whatIf.*"],
+    "capture.read": ["capture.read*"],
     "voice.stt": ["stt.*"],
   } as Record<string, string[]>,
   routes: { default: ["lan"], optIn: ["relay"] },
   services: ["stt"],
-  features: ["insights", "whatIf", "agentLog"],
+  features: ["insights", "whatIf", "agentLog", "captureRead"],
 };
 
 export type Route = "lan" | "relay";
@@ -154,3 +156,13 @@ export const WhatIfResultMsg = z.object({ t: z.literal("plan.whatIf.result"), id
 export const LogPageMsg = z.object({ t: z.literal("agent.log.page"), id: id.optional(), before: z.number().int().optional(), limit: z.number().int().min(1).max(100).optional() });
 export const NotesGetMsg = z.object({ t: z.literal("ledger.notes.get"), id: id.optional() });
 export const NotesClearMsg = z.object({ t: z.literal("ledger.notes.clear"), id: id.optional() });
+
+/** One payment email, screen or notification for the reader. The phone redacts it first (§9.1). */
+export const CaptureReadMsg = z.object({
+  t: z.literal("capture.read"),
+  id,
+  kind: z.enum(["email", "screen", "notification"]),
+  app: z.string().min(1).max(120),
+  text: z.string().min(1).max(6000),
+  seenAt: z.number().int(),
+});
