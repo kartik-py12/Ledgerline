@@ -15,6 +15,8 @@ import app.ledgerline.parse.email.GmailSyncPlanner
 import app.ledgerline.parse.email.SyncPlan
 import app.ledgerline.parse.reader.UnreadText
 import app.ledgerline.parse.text.TextResult
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
 /** How a sync run ended; the worker maps it to a WorkManager Result. */
@@ -54,7 +56,10 @@ class GmailSyncRunner(
     /** Mail from an allowed sender that no template understood. */
     private val unread: UnreadTextSink = UnreadTextSink.NONE,
 ) {
-    suspend fun run(now: Long): SyncOutcome {
+    /** One run at a time: the periodic one and one started by a new mail would undo each other's bookkeeping. */
+    suspend fun run(now: Long): SyncOutcome = oneAtATime.withLock { sync(now) }
+
+    private suspend fun sync(now: Long): SyncOutcome {
         if (!store.state().gmailEnabled) return SyncOutcome.Skipped("gmail off")
         val state0 = store.gmailSync()
         val last = store.gmailLastAttemptAt()
@@ -78,7 +83,7 @@ class GmailSyncRunner(
         }
 
         return try {
-            var state = state0
+            var state = GmailSyncPlanner.forSenders(state0, cfg)
             var plan = GmailSyncPlanner.plan(state, now, cfg)
             // Oldest first. Ids from the search are already sender-filtered; the rest get a metadata check.
             val listed = ArrayList<String>()
@@ -183,6 +188,8 @@ class GmailSyncRunner(
         }
         return ids.distinct()
     }
+
+    private companion object { val oneAtATime = Mutex() }
 
     private class AuthException : Exception()
 

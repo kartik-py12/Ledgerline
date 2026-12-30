@@ -22,4 +22,11 @@ class GmailQueryTest {
     @Test fun lookalikeDomainRejected() = assertFalse(GmailQuery.senderAllowed("x <alerts@notsbi.co.in>", listOf("sbi.co.in")))
     @Test fun suffixTrickRejected() = assertFalse(GmailQuery.senderAllowed("x <alerts@sbi.co.in.evil.example>", listOf("sbi.co.in")))
     @Test fun exactAddressOnly() = assertFalse(GmailQuery.senderAllowed("other@bank.example", listOf("alerts@bank.example")))
+
+    @Test fun everyBankDomainIsRead() {
+        assertTrue(GmailQuery.senderAllowed("slice <noreply@slice.bank.in>"))
+        assertTrue(GmailQuery.senderAllowed("SBI <alerts@mail.sbi.bank.in>"))
+        assertFalse(GmailQuery.senderAllowed("x <a@slicebank.in>"))
+        assertFalse(GmailQuery.senderAllowed("x <a@bank.in.example>"))
+    }
 }

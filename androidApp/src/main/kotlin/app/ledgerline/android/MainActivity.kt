@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         graph.hub.hold("foreground", true)
+        GmailSyncWorker.now(this)
         graph.writer.retryOpen() // the ledger may have failed to open (Keystore locked); try again
         lifecycleScope.launch {
             graph.controller.refresh()

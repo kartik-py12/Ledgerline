@@ -93,6 +93,17 @@ class GmailSyncRunnerTest {
         assertEquals(1, got.size)
     }
 
+    @Test fun aNewSenderListSearchesMailSkippedUnderTheOldOne() = runBlocking {
+        val api = FakeApi()
+        val st = store(GmailSyncState(historyId = "1000", lastSuccessAt = now - 60_000, recentIds = listOf("m1", "m2"), senders = listOf("old.example")))
+        val r = GmailSyncRunner(api, Tokens(), st, EvidenceSink { got += it }, config = { cfg })
+        assertEquals(SyncOutcome.Done(1, 1), r.run(now))
+        assertTrue(api.calls.first().startsWith("list:from:(sbi.co.in) newer_than:30d"))
+        api.calls.clear()
+        r.run(now + 1)
+        assertTrue("the same list goes on from where it was", api.calls.first().startsWith("history:"))
+    }
+
     @Test fun firstRunFullSearchParsesAlert() = runBlocking {
         val api = FakeApi(); val st = store()
         val out = GmailSyncRunner(api, Tokens(), st, EvidenceSink { got += it }, config = { cfg }).run(now)
@@ -104,7 +115,7 @@ class GmailSyncRunnerTest {
     }
 
     @Test fun incrementalSkipsNonAllowlistedByMetadata() = runBlocking {
-        val api = FakeApi(); val st = store(GmailSyncState(historyId = "1000"))
+        val api = FakeApi(); val st = store(GmailSyncState(senders = cfg.senders, historyId = "1000"))
         val out = GmailSyncRunner(api, Tokens(), st, EvidenceSink { got += it }, config = { cfg }).run(now)
         assertEquals(SyncOutcome.Done(2, 1), out)
         assertTrue("full:m2" !in api.calls)
@@ -112,14 +123,14 @@ class GmailSyncRunnerTest {
     }
 
     @Test fun alreadyHandledIdsNotFetchedAgain() = runBlocking {
-        val api = FakeApi(); val st = store(GmailSyncState(historyId = "1000", recentIds = listOf("m1", "m2")))
+        val api = FakeApi(); val st = store(GmailSyncState(senders = cfg.senders, historyId = "1000", recentIds = listOf("m1", "m2")))
         GmailSyncRunner(api, Tokens(), st, EvidenceSink { got += it }, config = { cfg }).run(now)
         assertTrue(got.isEmpty())
         assertTrue(api.calls.none { it.startsWith("full:") || it.startsWith("meta:") })
     }
 
     @Test fun expiredHistoryFallsBackToFullInSameRun() = runBlocking {
-        val api = FakeApi().apply { historyCode = 404 }; val st = store(GmailSyncState(historyId = "1", lastSuccessAt = now - 3_600_000L))
+        val api = FakeApi().apply { historyCode = 404 }; val st = store(GmailSyncState(senders = cfg.senders, historyId = "1", lastSuccessAt = now - 3_600_000L))
         val out = GmailSyncRunner(api, Tokens(), st, EvidenceSink { got += it }, config = { cfg }).run(now)
         assertEquals(SyncOutcome.Done(1, 1), out)
         assertTrue(api.calls.any { it.startsWith("list:") && it.contains("newer_than:2d") })

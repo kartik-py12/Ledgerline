@@ -89,9 +89,9 @@ data class Reading(
 data class ReadSource(val app: String, val ownAccount: String?) {
     companion object {
         private val known = listOf(
-            listOf("indwin.c3.shareapp", "sliceit.com") to ReadSource("slice", "Slice"),
+            listOf("indwin.c3.shareapp", "slice.bank.in", "sliceit.com") to ReadSource("slice", "Slice"),
             listOf("sbicard.com") to ReadSource("sbi_card", "SBI Card"),
-            listOf("sbi.co.in") to ReadSource("sbi", "SBI"),
+            listOf("sbi.bank.in", "sbi.co.in") to ReadSource("sbi", "SBI"),
             listOf("com.phonepe.app", "phonepe.com") to ReadSource("phonepe", null),
             listOf("com.google.android.apps.nbu.paisa.user") to ReadSource("gpay", null),
             listOf("net.one97.paytm", "paytm.com") to ReadSource("paytm", null),
