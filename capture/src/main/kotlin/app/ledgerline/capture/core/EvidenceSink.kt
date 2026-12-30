@@ -38,5 +38,7 @@ interface CaptureHost {
     val evidenceSink: EvidenceSink
     val captureStore: CaptureStore
     val unreadTextSink: UnreadTextSink get() = UnreadTextSink.NONE
+    /** Reads windows that hide their text; null where that isn't possible (before Android 14). */
+    fun windowTextReader(service: android.accessibilityservice.AccessibilityService, executor: java.util.concurrent.Executor): app.ledgerline.capture.a11y.WindowTextReader? = null
     val gmailTokenProvider: GmailTokenProvider? get() = null
 }
