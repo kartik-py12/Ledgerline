@@ -52,6 +52,7 @@ object WatchPayloads {
     fun all(book: LedgerBook, capture: CaptureState, mac: MacDto, insights: InsightsDto, now: Long, idOf: (String) -> String = { it }): Map<String, ByteArray> {
         val ledgerTxns = book.ledger.transactions()
         val txns = forWatch(ledgerTxns, idOf)
+        val peers = ledgerTxns.mapNotNull { t -> book.ledger.transferPeer(t.id)?.let { idOf(t.id) to idOf(it) } }.toMap()
         val accounts = book.store.accounts()
         val categories = book.store.categories().ifEmpty { Categories.defaults }
         val today = book.today(now)
@@ -63,7 +64,7 @@ object WatchPayloads {
                     reflectedQuickAdds = WatchMapper.reflectedQuickAdds(book.ledger.evidence(), now),
                 ),
             ),
-            WatchPaths.RECENT to WatchCodec.encodeRecent(WatchMapper.recent(txns, now, categories, accounts, watchTxnIds(book).map(idOf).toSet())),
+            WatchPaths.RECENT to WatchCodec.encodeRecent(WatchMapper.recent(txns, now, categories, accounts, watchTxnIds(book).map(idOf).toSet(), transferPeer = peers::get)),
             WatchPaths.GOALS to WatchCodec.encodeGoals(WatchMapper.goals(book.store.goals(), book.wishlistPlan(now), today.date, now)),
             WatchPaths.INSIGHTS to WatchCodec.encodeInsights(insights),
         )

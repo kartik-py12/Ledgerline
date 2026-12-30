@@ -155,11 +155,22 @@ object WatchMapper {
         watchTxnIds: Set<String> = emptySet(),
         limit: Int = WatchPaths.RECENT_MAX_ITEMS,
         idOf: (String) -> String = { it },
+        /** Ledger.transferPeer: a move between own accounts takes one row, "Slice to SBI". */
+        transferPeer: (String) -> String? = { null },
     ): RecentDto {
+        val byId = transactions.associateBy { it.id }
+        fun name(t: Transaction) = accounts.firstOrNull { it.id == t.accountId }?.name
         val rows = transactions
+            .filterNot { t -> t.direction == Direction.CREDIT && !t.needsReview && transferPeer(t.id)?.let(byId::get)?.needsReview == false }
             .sortedWith(compareByDescending<Transaction> { it.occurredAt }.thenBy { it.id })
             .take(limit)
-            .map { t -> txn(t, categories, accounts, idOf).let { if (t.id in watchTxnIds) it.copy(fromWatch = true) else it } }
+            .map { t ->
+                val dto = txn(t, categories, accounts, idOf)
+                val to = if (t.direction == Direction.DEBIT) transferPeer(t.id)?.let(byId::get)?.takeIf { !it.needsReview && !t.needsReview }?.let(::name) else null
+                val from = name(t)
+                if (to != null && from != null) dto.copy(counterparty = "$from to $to") else dto
+            }
+            .map { if (it.id in watchTxnIds) it.copy(fromWatch = true) else it }
         return RecentDto(items = rows, asOf = now)
     }
 

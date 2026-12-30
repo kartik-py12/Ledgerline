@@ -70,6 +70,43 @@ class RowContext(val repo: LedgerRepository) {
 
     fun isOwnTransfer(t: Transaction): Boolean = categories[t.categoryId]?.kind == CategoryKind.TRANSFER
 
+    /**
+     * [txns] with every own-account transfer once: where both halves are listed, the one that received
+     * goes and [row] draws the one that sent as "Slice to SBI". A half that needs a look stays visible.
+     */
+    fun foldTransfers(txns: List<Transaction>): List<Transaction> {
+        val byId = txns.associateBy { it.id }
+        return txns.filterNot { t -> t.direction == Direction.CREDIT && !t.needsReview && repo.transferPeer(t.id)?.let(byId::get)?.needsReview == false }
+    }
+
+    /** The received half of the transfer [t] sent, or null. */
+    fun receivedHalf(t: Transaction): Transaction? =
+        if (t.direction == Direction.DEBIT) repo.transferPeer(t.id)?.let(repo::transaction) else null
+
+    /** Rows for a list of payments, one per transfer. */
+    fun rows(txns: List<Transaction>): List<RowModel> {
+        val ids = txns.mapTo(HashSet()) { it.id }
+        val folded = foldTransfers(txns)
+        val kept = folded.mapTo(HashSet()) { it.id }
+        return folded.map { t ->
+            val other = receivedHalf(t)?.takeIf { it.id in ids && it.id !in kept }
+            if (other == null) row(t) else transferRow(t, other)
+        }
+    }
+
+    private fun transferRow(sent: Transaction, received: Transaction): RowModel {
+        val r = row(sent)
+        val from = accountShort(sent.accountId)
+        val to = accountShort(received.accountId)
+        val seen = (repo.evidenceOf(sent.id) + repo.evidenceOf(received.id)).sortedBy { it.seenAt }.map { letter(it.source) }.distinct()
+        return r.copy(
+            title = if (from != null && to != null) "$from to $to" else r.title,
+            meta = listOfNotNull(Fmt.time(sent.occurredAt), categories[sent.categoryId]?.name).joinToString(" · "),
+            sources = seen,
+            person = false,
+        )
+    }
+
     fun row(t: Transaction, showDate: Boolean = false): RowModel {
         val evidence = repo.evidenceOf(t.id)
         val sources = evidence.sortedBy { it.seenAt }.map { letter(it.source) }.distinct()

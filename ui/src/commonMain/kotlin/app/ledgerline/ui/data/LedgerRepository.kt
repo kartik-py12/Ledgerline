@@ -111,6 +111,8 @@ interface LedgerRepository {
     fun transactions(): List<Transaction>
     fun transaction(id: String): Transaction?
     fun evidenceOf(txnId: String): List<Evidence>
+    /** The other half of a move between the owner's own accounts (Ledger.transferPeer). */
+    fun transferPeer(txnId: String): String? = null
     fun accounts(): List<Account>
     fun balances(): Map<String, Long>
     /** What each account's own app last showed (LedgerBook.balanceChecks). */

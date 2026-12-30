@@ -104,6 +104,7 @@ class FakeRepository(
     override fun transactions(): List<Transaction> = book.ledger.transactions().sortedByDescending { it.occurredAt }
     override fun transaction(id: String): Transaction? = book.ledger.transaction(id)
     override fun evidenceOf(txnId: String): List<Evidence> = book.ledger.evidenceOf(txnId).sortedBy { it.seenAt }
+    override fun transferPeer(txnId: String): String? = book.ledger.transferPeer(txnId)
     /** Archived (deleted) accounts are kept so old payments still name them; pickers filter them out. */
     override fun accounts(): List<Account> = book.store.accounts()
     override fun balances(): Map<String, Long> = book.model.balances(inputs(), clock + 1)

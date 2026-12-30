@@ -127,7 +127,10 @@ class AppController(
             combine(hub.status, hub.insights) { s, i -> s to i }.distinctUntilChanged().collect { (s, i) ->
                 _snapshot.value = _snapshot.value.copy(hub = s, insights = i)
                 publishWatch(only = setOf(WatchPaths.TODAY, WatchPaths.INSIGHTS))
-                if (s.state.canAsk && s.live) drainHeld()
+                if (s.state.canAsk && s.live) {
+                    drainHeld()
+                    maybeSync() // a change that came while the Mac wasn't ready yet
+                }
             }
         }
         scope.launch {

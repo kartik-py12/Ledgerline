@@ -120,6 +120,8 @@ class AppLedgerRepository(
         val kept: Map<String, String> = emptyMap(),
         val balanceChecks: Map<String, BalanceCheck> = emptyMap(),
         val balanceGaps: Map<String, Long> = emptyMap(),
+        /** Both halves of each own-account transfer, each pointing at the other. */
+        val transferPeers: Map<String, String> = emptyMap(),
     ) {
         companion object {
             val EMPTY = Snapshot(MoneyInputs(emptyList(), emptyList()), emptyMap(), emptyMap(), emptyList(), loaded = false)
@@ -162,6 +164,7 @@ class AppLedgerRepository(
                     inputs = b.moneyInputs(),
                     txnById = txns.associateBy { it.id },
                     evidenceByTxn = txns.associate { t -> t.id to b.ledger.evidenceOf(t.id).sortedBy { it.seenAt } },
+                    transferPeers = txns.mapNotNull { t -> b.ledger.transferPeer(t.id)?.let { t.id to it } }.toMap(),
                     wishes = b.store.wishes(),
                     loaded = true,
                     kept = kept,
@@ -187,6 +190,7 @@ class AppLedgerRepository(
     /** Resolves a kept id (from a notification, a contribution, a bought wish) to the payment that holds it now. */
     override fun transaction(id: String): Transaction? = snap.txnById[id] ?: snap.kept[id]?.let { snap.txnById[it] }
     override fun evidenceOf(txnId: String): List<Evidence> = snap.evidenceByTxn[txnId] ?: emptyList()
+    override fun transferPeer(txnId: String): String? = snap.transferPeers[txnId]
     override fun accounts(): List<Account> = snap.inputs.accounts
     override fun balances(): Map<String, Long> = model.balances(snap.inputs, now() + 1)
     override fun balanceChecks(): Map<String, BalanceCheck> = snap.balanceChecks

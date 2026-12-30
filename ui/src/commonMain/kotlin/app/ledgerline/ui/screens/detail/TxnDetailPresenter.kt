@@ -99,6 +99,10 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
             add(Fact("Category", cat?.name ?: if (t.direction == Direction.CREDIT) "Received" else "Needs a category", action = "Change",
                 tone = if (cat == null && t.direction == Direction.DEBIT) FactTone.Alert else FactTone.Normal))
             add(Fact("Account", listOfNotNull(account?.name, account?.last4?.let { "XX$it" }).joinToString(" · ").ifEmpty { "Not known yet" }))
+            repo.transferPeer(t.id)?.let(repo::transaction)?.let { o ->
+                val name = ctx.accounts[o.accountId]?.name ?: "your other account"
+                add(Fact(if (t.direction == Direction.DEBIT) "Sent to" else "Came from", "$name, ${Fmt.time(o.occurredAt)}\nOne transfer between your own accounts"))
+            }
             t.utr?.let { add(Fact("UTR", it, mono = true, action = "Copy")) }
             add(Fact("Status", when (t.status) {
                 TxnStatus.CONFIRMED -> if (t.needsReview) "Needs a look" else "Confirmed"
