@@ -29,9 +29,9 @@ import java.util.concurrent.TimeUnit
  * first), so the accessibility service, notification listener, tile and Gmail worker reach the
  * ledger through [CaptureHost] without a DI library. CI-only file (WorkManager, SQLCipher).
  */
-class LedgerlineApp : Application(), CaptureHost {
-    lateinit var graph: AppGraph
-        private set
+class LedgerlineApp : Application(), CaptureHost, HasGraph {
+    private lateinit var graphRef: AppGraph
+    override val graph: AppGraph get() = graphRef
     lateinit var gmailAuth: GmailAuth
         private set
 
@@ -52,14 +52,17 @@ class LedgerlineApp : Application(), CaptureHost {
             gmail = gmailAuth,
             watchSender = DataLayerWatchSender(this),
             config = config,
+            notificationIcon = R.drawable.ic_stat_ledgerline,
+            openTxnIntent = { txnId, action -> MainActivity.openTxn(this, txnId, action) },
+            gmailConnected = { config.googleServerClientId.isNotBlank() && !gmailAuth.needsConsent },
         )
-        graph = g
+        graphRef = g
         g.start()
         if (g.settings.gmailEnabled) GmailSyncWorker.schedule(this)
         HubSyncWorker.schedule(this)
     }
 
-    override val evidenceSink: EvidenceSink = EvidenceSink { parsed -> graph.writer.submit(parsed) }
+    override val evidenceSink: EvidenceSink = EvidenceSink { parsed -> graphRef.writer.submit(parsed) }
     override val captureStore: CaptureStore get() = CaptureStateStore.get(this)
     override val gmailTokenProvider: GmailTokenProvider? get() = if (::gmailAuth.isInitialized) gmailAuth else null
 }

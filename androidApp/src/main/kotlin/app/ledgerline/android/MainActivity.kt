@@ -1,55 +1,70 @@
 package app.ledgerline.android
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.lifecycle.lifecycleScope
-import app.ledgerline.android.logic.AppSnapshot
+import app.ledgerline.android.system.AndroidPlatform
 import app.ledgerline.android.system.GoogleIdTokens
+import app.ledgerline.android.system.HeldAnswerNotifier
 import app.ledgerline.android.system.Onboarding
-import app.ledgerline.android.ui.AppActions
-import app.ledgerline.android.ui.AppScreen
-import app.ledgerline.android.ui.ShellState
+import app.ledgerline.android.system.PaymentNotifier
+import app.ledgerline.android.watch.WatchPresence
 import app.ledgerline.capture.gmail.GmailSyncWorker
-import app.ledgerline.hub.AskEvent
-import app.ledgerline.hub.AskMode
 import app.ledgerline.hub.PairResult
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
+import app.ledgerline.sync.PaymentNotificationContract
+import app.ledgerline.ui.components.Tab
+import app.ledgerline.ui.data.Permission
+import app.ledgerline.ui.nav.Navigator
+import app.ledgerline.ui.nav.Route
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import app.ledgerline.ui.LedgerlineApp as LedgerlineUi
 
 /**
- * Hosts the phone UI and handles the two deep links:
+ * Hosts the shared phone UI (:ui [LedgerlineUi]) over the app's repository and [AndroidPlatform],
+ * forwards system back to the [Navigator], and handles:
  *  - `wristline://pair?...` from the Mac's QR (scanned with the camera app): pairs with the hub;
- *  - `ledgerline://invite/<token>` from a sharing invite: signs in to sharing with the invite.
- * CI-only file (androidx.activity, Compose).
+ *  - `ledgerline://invite/<token>` from a sharing invite: signs in to sharing with the invite;
+ *  - taps on the new-payment notification and its Split / Not mine actions: opens that payment.
+ * CI-only file (androidx.activity, Compose host).
  */
 class MainActivity : ComponentActivity() {
     private val app get() = application as LedgerlineApp
     private val graph get() = app.graph
-    private val shell = MutableStateFlow(ShellState())
+    private val navigator = Navigator()
+    private lateinit var platform: AndroidPlatform
     private var pendingInvite: String? = null
 
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshShell() }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { graph.repository.invalidate() }
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) Toast.makeText(this, "Ledgerline needs the microphone to hear questions. Typing works too.", Toast.LENGTH_LONG).show()
+    }
 
     private val gmailConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        val ok = app.gmailAuth.onConsentResult(r.data)
-        if (ok) GmailSyncWorker.schedule(this)
-        refreshShell()
+        if (app.gmailAuth.onConsentResult(r.data)) GmailSyncWorker.schedule(this)
+        graph.repository.invalidate()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        platform = AndroidPlatform(this, ::openSettingsFor, { micPermission.launch(Manifest.permission.RECORD_AUDIO) }, graph.notificationIcon)
+
+        // System back (and predictive back on Android 13+) goes to the in-app stack while it has somewhere to go.
+        val back = onBackPressedDispatcher.addCallback(this, enabled = false) { navigator.back() }
+        lifecycleScope.launch { combine(navigator.stack, navigator.overlay) { _, _ -> navigator.canGoBack }.collect { back.isEnabled = it } }
+
         handle(intent)
         setContent {
-            val snap: AppSnapshot by graph.controller.snapshot.collectAsState()
-            val s: ShellState by shell.collectAsState()
-            AppScreen(snap, s, actions)
+            LedgerlineUi(graph.repository, platform, reducedMotion = systemReducedMotion(), navigator = navigator)
         }
     }
 
@@ -60,9 +75,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshShell()
         graph.hub.hold("foreground", true)
-        lifecycleScope.launch { graph.controller.refresh() }
+        lifecycleScope.launch {
+            graph.controller.refresh()
+            graph.env.watchReachable = WatchPresence.reachable(this@MainActivity)
+            graph.sharingBridge.refresh()
+            graph.repository.invalidate() // permissions may have changed in Settings
+        }
     }
 
     override fun onPause() {
@@ -70,122 +89,101 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun refreshShell() {
-        val g = graph
-        shell.update {
-            it.copy(
-                permissions = Onboarding.status(this),
-                gmailConfigured = g.config.googleServerClientId.isNotBlank(),
-                gmailOn = g.settings.gmailEnabled,
-                gmailNeedsConsent = app.gmailAuth.needsConsent,
-                relayAllowed = g.settings.relayAllowed,
-                macAiOff = g.settings.macAiOff,
-                paired = g.hub.isPaired,
-                sharingConfigured = g.sharing != null,
-                sharingSignedIn = g.sharing?.isSignedIn == true,
-            )
+    override fun onDestroy() {
+        platform.release()
+        super.onDestroy()
+    }
+
+    /** Animator duration scale 0 (Settings > Accessibility > Remove animations) means reduced motion. */
+    private fun systemReducedMotion(): Boolean =
+        Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+
+    private fun openSettingsFor(p: Permission) {
+        when (p) {
+            Permission.NOTIFICATIONS -> Onboarding.open(this, Onboarding.Step.NOTIFICATIONS_ACCESS)
+            Permission.ACCESSIBILITY -> Onboarding.open(this, Onboarding.Step.ACCESSIBILITY)
+            Permission.BATTERY -> {
+                Onboarding.open(this, Onboarding.Step.BATTERY)
+                if (Onboarding.isSamsung()) Toast.makeText(this, "Also add Ledgerline to Never sleeping apps in Device care.", Toast.LENGTH_LONG).show()
+            }
+            Permission.POST_NOTIFICATIONS -> if (android.os.Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            Permission.GMAIL -> connectGmail()
+        }
+    }
+
+    private fun connectGmail() {
+        if (graph.config.googleServerClientId.isBlank()) {
+            Toast.makeText(this, "Gmail capture isn't configured in this build.", Toast.LENGTH_LONG).show()
+            return
+        }
+        graph.settings.gmailEnabled = true
+        lifecycleScope.launch {
+            val pi = runCatching { app.gmailAuth.consentIntent() }.getOrNull()
+            if (pi != null) gmailConsent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+            else { GmailSyncWorker.schedule(this@MainActivity); graph.repository.invalidate() }
         }
     }
 
     private fun handle(intent: Intent?) {
-        val data = intent?.data ?: return
+        intent ?: return
+        val data = intent.data
+        val action = intent.action ?: ""
         when {
-            data.scheme == "wristline" && data.host == "pair" -> actions.pairMac(data.toString())
-            data.scheme == "ledgerline" && data.host == "invite" -> {
+            data != null && data.scheme == "wristline" && data.host == "pair" -> pairMac(data.toString())
+            data != null && data.scheme == "ledgerline" && data.host == "invite" -> {
                 pendingInvite = data.lastPathSegment
-                actions.signInToSharing()
+                signInToSharing()
+            }
+            action == HeldAnswerNotifier.ACTION_ASK -> navigator.openOverlay()
+            action in setOf(PaymentNotifier.ACTION_OPEN, PaymentNotificationContract.ACTION_SPLIT, PaymentNotificationContract.ACTION_NOT_MINE) -> {
+                val txnId = intent.getStringExtra(PaymentNotificationContract.EXTRA_TXN_ID) ?: return
+                graph.notifier?.cancel(txnId)
+                navigator.replaceAll(Route.Root(Tab.Timeline))
+                navigator.push(Route.Txn(txnId))
             }
         }
     }
 
-    private val actions = object : AppActions {
-        override fun openPermission(step: Onboarding.Step) {
-            if (step == Onboarding.Step.POST_NOTIFICATIONS && android.os.Build.VERSION.SDK_INT >= 33) {
-                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-            } else Onboarding.open(this@MainActivity, step)
-        }
-
-        override fun connectGmail() {
-            lifecycleScope.launch {
-                val pi = runCatching { app.gmailAuth.consentIntent() }.getOrNull()
-                if (pi != null) gmailConsent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                else { GmailSyncWorker.schedule(this@MainActivity); refreshShell() }
-            }
-        }
-
-        override fun setGmail(on: Boolean) {
-            graph.settings.gmailEnabled = on
-            if (on) connectGmail() else GmailSyncWorker.cancel(this@MainActivity)
-            refreshShell()
-        }
-
-        override fun pairMac(link: String) {
-            shell.update { it.copy(pairMessage = "Pairing…") }
-            lifecycleScope.launch {
-                when (val r = graph.hub.pairWithQr(link)) {
-                    is PairResult.Paired -> {
-                        shell.update { it.copy(pairMessage = null) }
-                        graph.controller.syncNow()
-                    }
-                    is PairResult.Failed -> shell.update { it.copy(pairMessage = r.reason) }
-                }
-                refreshShell()
-            }
-        }
-
-        override fun ask(text: String) {
-            lifecycleScope.launch {
-                shell.update { it.copy(askLog = it.askLog + "You: $text") }
-                graph.controller.ask(text, AskMode.TEXT).collect { ev ->
-                    val line = when (ev) {
-                        is AskEvent.Queued -> null
-                        is AskEvent.Progress -> null
-                        is AskEvent.Answered -> "Mac: " + ev.answer.display.title + " — " + ev.answer.speech
-                        is AskEvent.Failed -> "Couldn't ask (${ev.code})"
-                    }
-                    if (line != null) shell.update { it.copy(askLog = it.askLog + line) }
-                }
-            }
-        }
-
-        override fun setRelayAllowed(on: Boolean) { graph.settings.relayAllowed = on; refreshShell() }
-
-        override fun setMacAiOff(off: Boolean) {
-            lifecycleScope.launch {
-                if (off) {
-                    val receipt = graph.hub.turnOffMacAi()
-                    graph.settings.macAiOff = true
-                    shell.update { it.copy(askLog = it.askLog + (receipt?.let { r -> "Mac AI off: ${r.files} files deleted on the Mac" } ?: "Mac AI off (the Mac will wipe its copy when it next connects)")) }
-                    graph.hub.disconnect()
-                } else {
+    private fun pairMac(link: String) {
+        Toast.makeText(this, "Pairing with your Mac…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            when (val r = graph.hub.pairWithQr(link)) {
+                is PairResult.Paired -> {
                     graph.settings.macAiOff = false
+                    Toast.makeText(this@MainActivity, "Paired with ${r.macName}", Toast.LENGTH_SHORT).show()
                     graph.controller.syncNow()
                 }
-                refreshShell()
+                is PairResult.Failed -> Toast.makeText(this@MainActivity, r.reason, Toast.LENGTH_LONG).show()
             }
+            graph.repository.invalidate()
         }
+    }
 
-        override fun unpairMac() { lifecycleScope.launch { graph.hub.unpair(); refreshShell() } }
-        override fun pauseCapture() = graph.controller.pauseCapture(30)
-        override fun resumeCapture() = graph.controller.resumeCapture()
-        override fun syncNow() { lifecycleScope.launch { graph.controller.syncNow() } }
-
-        override fun signInToSharing() {
-            val sharing = graph.sharing ?: return
-            lifecycleScope.launch {
-                val invite = pendingInvite
-                if (sharing.isSignedIn) {
-                    if (invite != null) runCatching { sharing.acceptInvite(invite) }.onSuccess { pendingInvite = null }
-                    refreshShell(); return@launch
-                }
+    private fun signInToSharing() {
+        val sharing = graph.sharing ?: return
+        lifecycleScope.launch {
+            val invite = pendingInvite
+            if (sharing.isSignedIn) {
+                if (invite != null) runCatching { sharing.acceptInvite(invite) }.onSuccess { pendingInvite = null }
+            } else {
                 when (val r = GoogleIdTokens(graph.config.googleServerClientId).signIn(this@MainActivity)) {
                     is GoogleIdTokens.Result.Token -> runCatching { sharing.signInWithGoogle(r.idToken, invite) }
-                        .onSuccess { pendingInvite = null; shell.update { s -> s.copy(sharingMessage = null) }; graph.outbox?.flush() }
-                        .onFailure { e -> shell.update { s -> s.copy(sharingMessage = e.message ?: "Sign-in failed") } }
-                    is GoogleIdTokens.Result.Failed -> shell.update { s -> s.copy(sharingMessage = r.reason) }
+                        .onSuccess { pendingInvite = null; graph.outbox?.flush() }
+                        .onFailure { e -> Toast.makeText(this@MainActivity, e.message ?: "Sign-in failed", Toast.LENGTH_LONG).show() }
+                    is GoogleIdTokens.Result.Failed -> Toast.makeText(this@MainActivity, r.reason, Toast.LENGTH_LONG).show()
                 }
-                refreshShell()
             }
+            graph.sharingBridge.refresh()
+            graph.repository.invalidate()
         }
+    }
+
+    companion object {
+        /** The intent a notification uses to open one payment ([PaymentNotifier], [HeldAnswerNotifier]). */
+        fun openTxn(context: Context, txnId: String, action: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .setAction(action)
+                .putExtra(PaymentNotificationContract.EXTRA_TXN_ID, txnId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 }

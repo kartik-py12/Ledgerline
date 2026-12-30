@@ -25,6 +25,15 @@ class Navigator(start: Route = Route.Root(Tab.Today)) {
     val stack: StateFlow<List<Route>> = _stack.asStateFlow()
     val current: Route get() = _stack.value.last()
 
+    private val _overlay = MutableStateFlow(false)
+    /** The Ask sheet over whatever screen is showing; system back closes it first. */
+    val overlay: StateFlow<Boolean> = _overlay.asStateFlow()
+    fun openOverlay() { _overlay.value = true }
+    fun closeOverlay() { _overlay.value = false }
+
+    /** True when [back] would do something (the activity enables its back callback on this). */
+    val canGoBack: Boolean get() = _overlay.value || _stack.value.size > 1
+
     /** The tab whose bar item is lit (the root under any pushed screens). */
     val tab: Tab? get() = (_stack.value.firstOrNull() as? Route.Root)?.tab
 
@@ -32,8 +41,9 @@ class Navigator(start: Route = Route.Root(Tab.Today)) {
     fun push(r: Route) { if (current != r) _stack.value = _stack.value + r }
     fun replaceAll(r: Route) { _stack.value = listOf(r) }
 
-    /** Pops one screen; false when already at a root (the activity then finishes). */
+    /** Closes the Ask sheet, else pops one screen; false when already at a root (the activity then finishes). */
     fun back(): Boolean {
+        if (_overlay.value) { _overlay.value = false; return true }
         val s = _stack.value
         if (s.size <= 1) return false
         _stack.value = s.dropLast(1)

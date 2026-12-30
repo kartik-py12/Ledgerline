@@ -112,6 +112,23 @@ interface LedgerRepository {
     fun updateSettings(s: AppSettings)
     fun setHubState(status: HubStatus)
 
+    /**
+     * "Split this" with everyone in [groupId]. The Android app sends a scrubbed shared expense through
+     * the sharing server's outbox (net.ShareTransaction + SharingOutbox) and links it to the payment;
+     * previews only note it on the payment.
+     */
+    fun shareToGroup(txnId: String, groupId: String) {
+        edit(txnId, mapOf(app.ledgerline.core.TxnFields.NOTE to "Split with ${groups().firstOrNull { it.group.id == groupId }?.group?.name}"))
+    }
+
+    /**
+     * Turns Mac AI off: the Mac deletes its copy and answers with a receipt ([HubStatus.receipt]).
+     * Previews answer at once with a made-up receipt; the app asks the hub and shows OFF when it replies.
+     */
+    fun turnOffMacAi() {
+        setHubState(HubStatus(HubState.OFF, receipt = ForgetReceipt(12, 3_250_000, now() + 10 * 60_000L)))
+    }
+
     /** Asks the assistant; [onStage] reports progress while the Mac works. */
     suspend fun ask(question: String, onStage: (AskStage) -> Unit): AskOutcome
 }

@@ -133,6 +133,9 @@ class LedgerlineHubClient(
     val connection: StateFlow<ConnState> get() = client.state
     val isPaired: Boolean get() = credentials.load() != null
 
+    /** The paired Mac's name as the hub announced it at pairing (null when not paired). */
+    val pairedMacName: String? get() = credentials.load()?.bridgeName?.takeIf { it.isNotBlank() }
+
     // ---- internals ---------------------------------------------------------------------------------
 
     private val asks = ConcurrentHashMap<String, Channel<AskEvent>>()

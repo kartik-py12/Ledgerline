@@ -6,10 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import app.ledgerline.ui.components.AppFrame
 import app.ledgerline.ui.components.Tab
 import app.ledgerline.ui.data.InsightCard
@@ -62,8 +60,24 @@ interface Platform {
     fun copy(text: String) {}
     fun openSettings(permission: Permission) {}
     fun requestAddTile() {}
-    fun speak(text: String) {}
+    /** Says [text] aloud, then calls [onDone] (also when speech is off or fails). */
+    fun speak(text: String, onDone: () -> Unit) { onDone() }
+    fun stopSpeaking() {}
+    /** Starts the speech recogniser for the Ask sheet; results go to [listener] until [stopListening] or [cancelListening]. */
+    fun startListening(listener: SpeechListener) {}
+    fun stopListening() {}
+    fun cancelListening() {}
     fun exit() {}
+}
+
+/** What the platform's speech recogniser reports while the Ask sheet listens. */
+interface SpeechListener {
+    /** Live transcript: [final] is settled text, [partial] the words still changing; [levels] 0..1 for the waveform. */
+    fun onSpeech(final: String, partial: String, levels: List<Float>)
+    /** The recogniser stopped on its own (end of speech): send what was heard. */
+    fun onEnd()
+    /** No speech, no permission or a recogniser error: drop back to typing. */
+    fun onError(message: String)
 }
 
 object NoPlatform : Platform
@@ -76,7 +90,7 @@ object NoPlatform : Platform
 fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reducedMotion: Boolean = false, navigator: Navigator = remember { Navigator() }) {
     val scope = rememberCoroutineScope()
     val stack by navigator.stack.collectAsState()
-    var askOpen by remember { mutableStateOf(false) }
+    val askOpen by navigator.overlay.collectAsState()
     val settings = remember(repo.version.collectAsState().value) { repo.settings() }
     val route = stack.last()
 
@@ -85,7 +99,29 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
     val insights = remember { InsightsPresenter(repo, scope).also { it.start() } }
     val goals = remember { GoalsPresenter(repo, scope).also { it.start() } }
     val shared = remember { SharedPresenter(repo, scope).also { it.start() } }
-    val ask = remember { AskPresenter(repo, scope, platform::speak) }
+    val askRef = remember { arrayOfNulls<AskPresenter>(1) }
+    val ask = remember {
+        AskPresenter(repo, scope) { text -> if (repo.settings().speakAnswers) platform.speak(text) { askRef[0]?.doneSpeaking() } else askRef[0]?.doneSpeaking() }
+            .also { askRef[0] = it }
+    }
+    // The Ask sheet's mic: the platform recogniser feeds the presenter's live transcript.
+    val askActions = remember {
+        object : app.ledgerline.ui.screens.ask.AskActions by ask {
+            override fun close() { platform.cancelListening(); navigator.closeOverlay() }
+            override fun startListening() {
+                ask.startListening()
+                platform.startListening(object : SpeechListener {
+                    override fun onSpeech(final: String, partial: String, levels: List<Float>) = ask.onSpeech(final, partial, levels)
+                    override fun onEnd() = ask.stopListening()
+                    override fun onError(message: String) = ask.cancelListening()
+                })
+            }
+            override fun stopListening() { platform.stopListening(); ask.stopListening() }
+            override fun cancelListening() { platform.cancelListening(); ask.cancelListening() }
+            override fun stopSpeaking() { platform.stopSpeaking(); ask.stopSpeaking() }
+            override fun copy(text: String) = platform.copy(text)
+        }
+    }
 
     LedgerTheme(LedgerMotion(reduced = reducedMotion || settings.reducedMotion)) {
         val todayState by today.state.collectAsState()
@@ -104,9 +140,9 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
             onTab = { navigator.switchTab(it) },
             timelineBadge = badge,
             askConnected = Chips.askDotConnected(repo.hub()),
-            onAsk = { ask.refresh(); askOpen = true },
+            onAsk = { ask.refresh(); navigator.openOverlay() },
             toast = toast,
-            overlay = { if (askOpen) AskSheet(askState, object : app.ledgerline.ui.screens.ask.AskActions by ask { override fun close() { askOpen = false } }) },
+            overlay = { if (askOpen) AskSheet(askState, askActions) },
         ) {
             Crossfade(route, animationSpec = tween(if (reducedMotion) 120 else 160), label = "route") { r ->
                 when (r) {
@@ -128,7 +164,7 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
                         })
                         Tab.Insights -> InsightsScreen(insights.state.collectAsState().value, object : app.ledgerline.ui.screens.insights.InsightsActions by insights {
                             override fun openCategory(id: String?) { timeline.categoryFilter = id; navigator.switchTab(Tab.Timeline) }
-                            override fun askAbout(card: InsightCard) { ask.editInput("Tell me more about: ${card.title}"); askOpen = true }
+                            override fun askAbout(card: InsightCard) { ask.editInput("Tell me more about: ${card.title}"); navigator.openOverlay() }
                             override fun setUpMac() = navigator.push(Route.Settings)
                         })
                         Tab.Goals -> GoalsScreen(goals.state.collectAsState().value, goals)
@@ -168,6 +204,7 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
                             override fun open(key: String) = when (key) {
                                 "capture", "quiet" -> navigator.push(Route.Capture)
                                 "permissions" -> navigator.push(Route.Onboarding)
+                                "gmail" -> platform.openSettings(Permission.GMAIL)
                                 else -> p.open(key)
                             }
                         })

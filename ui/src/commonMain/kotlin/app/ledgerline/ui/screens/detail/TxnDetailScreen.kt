@@ -218,7 +218,9 @@ private fun BoxScope.DetailSheets(s: TxnDetailUiState.Content, actions: TxnDetai
             Spacer(Modifier.height(6.dp))
             SegmentedFilter(listOf("Equal" to null, "Exact" to null, "%" to null, "Shares" to null), method, { method = it })
             val n = s.groupMembers.size.coerceAtLeast(1)
-            val parts = app.ledgerline.core.split.Splits.allocate(s.row.amountPaise, s.groupMembers.indices.map { "m$it" }, app.ledgerline.core.split.SplitMethod.Equal)
+            // No groups yet (sharing off or not signed in): nothing to allocate, and Save stays a no-op.
+            val parts = if (s.groupMembers.isEmpty()) emptyList()
+            else app.ledgerline.core.split.Splits.allocate(s.row.amountPaise, s.groupMembers.indices.map { "m$it" }, app.ledgerline.core.split.SplitMethod.Equal)
             s.groupMembers.forEachIndexed { i, m ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
                     Text(m, style = t.body, modifier = Modifier.weight(1f))
@@ -227,7 +229,7 @@ private fun BoxScope.DetailSheets(s: TxnDetailUiState.Content, actions: TxnDetai
                 Rule()
             }
             Spacer(Modifier.height(16.dp))
-            LButton("Save split", { actions.saveSplit("group_flat") }, Modifier.fillMaxWidth().padding(horizontal = Space.margin))
+            LButton("Save split", { s.groupId?.let(actions::saveSplit) }, Modifier.fillMaxWidth().padding(horizontal = Space.margin))
         }
         DetailSheet.Separate -> Sheet(close, title = "Separate this?") {
             val e = s.separateTarget

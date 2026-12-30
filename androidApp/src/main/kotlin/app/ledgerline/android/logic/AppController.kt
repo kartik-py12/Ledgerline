@@ -1,9 +1,8 @@
 package app.ledgerline.android.logic
 
-import app.ledgerline.android.watch.CaptureView
 import app.ledgerline.android.watch.WatchActions
-import app.ledgerline.android.watch.WatchPaths
 import app.ledgerline.android.watch.WatchPayloads
+import app.ledgerline.core.CaptureState
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.goals.AffordAnswer
 import app.ledgerline.core.goals.Goal
@@ -18,6 +17,8 @@ import app.ledgerline.hub.InsightCard
 import app.ledgerline.hub.LedgerlineHubClient
 import app.ledgerline.hub.WhatIfResult
 import app.ledgerline.hub.replica.SyncOutcome
+import app.ledgerline.parse.health.HealthState
+import app.ledgerline.sync.WatchPaths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
@@ -38,20 +39,21 @@ fun interface WatchSender {
     suspend fun put(path: String, bytes: ByteArray)
 }
 
-/** The capture switch, owned by the capture module (tile, watch and app all go through it). */
+/**
+ * The capture switch, owned by the capture module (tile, watch and app all go through it). The
+ * Android side ([app.ledgerline.android.system.CaptureBridge]) maps the capture module's own state
+ * to the core [CaptureState] the watch contract and the UI use.
+ */
 interface CaptureControl {
-    fun view(now: Long): CaptureView
+    fun state(now: Long): CaptureState
+    fun health(): HealthState = HealthState()
     fun pause(minutes: Int)
     fun resume()
+    fun setQuiet(app: String, quiet: Boolean) {}
     fun onChange(listener: () -> Unit)
 }
 
-/**
- * Everything the phone UI needs, in one immutable value.
- *
- * SEAM for the ui builder: until their presenters/UiState land, MainActivity renders this through
- * [AppModel]. Their presenters can take an [AppModel] (or the same flows) without changing the wiring.
- */
+/** Everything the phone's state-holders read from the controller, in one immutable value. */
 data class AppSnapshot(
     val today: TodayView? = null,
     val recent: List<Transaction> = emptyList(),
@@ -60,7 +62,7 @@ data class AppSnapshot(
     val wishPlans: List<WishPlan> = emptyList(),
     val hub: HubStatus = HubStatus.of(HubUiState.NOT_SET_UP, 0),
     val insights: List<InsightCard> = emptyList(),
-    val capture: CaptureView = CaptureView(paused = false, pausedUntil = null),
+    val capture: CaptureState = CaptureState(),
     val lastSync: SyncOutcome? = null,
 )
 
@@ -91,7 +93,14 @@ class AppController(
     private val log: (String) -> Unit = {},
     private val debounceMs: Long = 1_200,
     private val syncEveryTxns: Int = 10,
+    /** Where answers to held asks go once the Mac is back (a phone notification). */
+    private val onHeldAnswer: (HeldAsks.Held, AskEvent) -> Unit = { _, _ -> },
+    /** New captured payments for the phone notification that bridges to the watch. */
+    private val onPayments: (PaymentAlerts.Batch) -> Unit = {},
 ) : AppModel, WatchActions {
+    private val alerts = PaymentAlerts()
+    /** Questions kept while the Mac is away (hub-architecture.md section 10, "Ask when my Mac is back"). */
+    val held = HeldAsks(now)
     private val _snapshot = MutableStateFlow(AppSnapshot())
     override val snapshot: StateFlow<AppSnapshot> = _snapshot.asStateFlow()
 
@@ -105,10 +114,11 @@ class AppController(
         scope.launch {
             combine(hub.status, hub.insights) { s, i -> s to i }.distinctUntilChanged().collect { (s, i) ->
                 _snapshot.value = _snapshot.value.copy(hub = s, insights = i)
-                publishWatch(only = setOf(WatchPaths.HUB, WatchPaths.INSIGHTS))
+                publishWatch(only = setOf(WatchPaths.TODAY, WatchPaths.INSIGHTS))
+                if (s.state.canAsk && s.live) drainHeld()
             }
         }
-        capture.onChange { scope.launch { _snapshot.value = _snapshot.value.copy(capture = capture.view(now())); publishWatch(only = setOf(WatchPaths.TODAY)) } }
+        capture.onChange { scope.launch { _snapshot.value = _snapshot.value.copy(capture = capture.state(now())); publishWatch(only = setOf(WatchPaths.TODAY)) } }
         scope.launch { refresh() }
     }
 
@@ -117,8 +127,11 @@ class AppController(
         val t = now()
         val s = writer.read { b ->
             val txns = b.ledger.transactions()
+            val today = b.today(t)
+            val batch = alerts.update(txns, b.ledger::evidenceOf, today.leftTodayPaise, b.store.accounts(), b.store.categories().ifEmpty { app.ledgerline.core.category.Categories.defaults }, t)
+            if (batch.alerts.isNotEmpty()) onPayments(batch)
             AppSnapshot(
-                today = b.today(t),
+                today = today,
                 recent = txns.sortedByDescending { it.occurredAt }.take(50),
                 needsReview = txns.count { it.needsReview },
                 goals = b.store.goals(),
@@ -126,7 +139,7 @@ class AppController(
             ) to txns.size
         }
         lastTxnCount = s.second
-        _snapshot.value = s.first.copy(hub = hub.status.value, insights = hub.insights.value, capture = capture.view(t), lastSync = _snapshot.value.lastSync)
+        _snapshot.value = s.first.copy(hub = hub.status.value, insights = hub.insights.value, capture = capture.state(t), lastSync = _snapshot.value.lastSync)
         publishWatch()
         maybeSync()
     }
@@ -157,7 +170,10 @@ class AppController(
     suspend fun publishWatch(only: Set<String>? = null) = publishLock.withLock {
         val t = now()
         val payloads = try {
-            writer.read { WatchPayloads.all(it, capture.view(t), hub.status.value, hub.insights.value, t) }
+            val cards = hub.insights.value
+            val mac = HubBridge.mac(hub.status.value, cards.maxOfOrNull { it.createdAt })
+            val insights = HubBridge.watchInsights(cards, t)
+            writer.read { WatchPayloads.all(it, capture.state(t), mac, insights, t) }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { log("watch payloads failed: ${e.message}"); return@withLock }
         for ((path, bytes) in payloads) {
             if (only != null && path !in only) continue
@@ -179,11 +195,45 @@ class AppController(
     // ---- AppModel / WatchActions --------------------------------------------------------------
 
     override fun ask(text: String, mode: AskMode): Flow<AskEvent> = hub.ask(text, mode, AskFrom.PHONE)
-    override fun ask(text: String, mode: AskMode, from: AskFrom, lang: String?): Flow<AskEvent> = hub.ask(text, mode, from, lang)
+    override fun ask(text: String, mode: AskMode, from: AskFrom, lang: String?, id: String): Flow<AskEvent> = hub.ask(text, mode, from, lang, id = id)
+    override fun cancelAsk(id: String) { hub.cancelAsk(id) }
+    override fun holdAsk(text: String, from: AskFrom, lang: String?): Boolean = held.add(text, from, lang)
     override suspend fun canIAfford(itemName: String, pricePaise: Long): AffordAnswer = writer.read { it.canIAfford(itemName, pricePaise, now()) }
     override fun pauseCapture(minutes: Int) = capture.pause(minutes)
     override fun resumeCapture() = capture.resume()
-    override fun hubStatus(): HubStatus = hub.status.value
+    override fun captureState(now: Long): CaptureState = capture.state(now)
+    fun hubStatus(): HubStatus = hub.status.value
+
+    /** Forgets what was sent, so every DataItem goes out again (the watch asked for a refresh). */
+    override suspend fun republish() {
+        publishLock.withLock { sent.clear() }
+        publishWatch()
+    }
+
+    override suspend fun onQuickAdd(txnId: String?) {
+        refresh()
+    }
+
+    private val draining = Mutex()
+
+    /** Sends held asks once the Mac can answer; each final event goes to [onHeldAnswer]. */
+    suspend fun drainHeld() {
+        if (!draining.tryLock()) return
+        try {
+            while (true) {
+                val h = held.next() ?: break
+                var last: AskEvent? = null
+                try {
+                    hub.ask(h.text, AskMode.TEXT, h.from, h.lang).collect { last = it }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { log("held ask failed: ${e.message}") }
+                val ev = last
+                if (ev is AskEvent.Failed && HubBridge.holdable(ev.code)) { held.putBack(h); break }
+                if (ev != null) onHeldAnswer(h, ev)
+            }
+        } finally {
+            draining.unlock()
+        }
+    }
 
     private fun hash(s: String): String =
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }

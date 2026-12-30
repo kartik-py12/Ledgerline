@@ -1,6 +1,7 @@
 package app.ledgerline.android
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.util.Log
 import app.ledgerline.android.data.AppSettings
@@ -11,10 +12,17 @@ import app.ledgerline.android.data.PrefsReplicaStateStore
 import app.ledgerline.android.data.PrefsSharingTokenStore
 import app.ledgerline.android.data.SecurePrefs
 import app.ledgerline.android.logic.AppController
+import app.ledgerline.android.logic.AppLedgerRepository
+import app.ledgerline.android.logic.HubBridge
 import app.ledgerline.android.logic.LedgerWriter
+import app.ledgerline.android.logic.MacAiSwitch
 import app.ledgerline.android.logic.ReplicaMapper
+import app.ledgerline.android.logic.SharingBridge
 import app.ledgerline.android.logic.WatchSender
+import app.ledgerline.android.system.AndroidPhoneEnv
 import app.ledgerline.android.system.CaptureBridge
+import app.ledgerline.android.system.HeldAnswerNotifier
+import app.ledgerline.android.system.PaymentNotifier
 import app.ledgerline.android.system.HomeNetwork
 import app.ledgerline.android.system.NsdHubDiscovery
 import app.ledgerline.android.watch.WatchMessageHandler
@@ -40,6 +48,11 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
+/** Implemented by the Application, so receivers and services reach the graph without naming the CI-only Application class. */
+interface HasGraph {
+    val graph: AppGraph
+}
+
 /**
  * The app's object graph, built once by [LedgerlineApp] (no DI library). Framework-only on purpose,
  * so it is compile-checked locally by :appCheck; the pieces that need Google Maven libraries (the
@@ -51,6 +64,12 @@ class AppGraph(
     val gmail: GmailTokenProvider?,
     watchSender: WatchSender,
     val config: Config,
+    /** Small icon for notifications and the tile prompt (an R id, which only the CI-built Application can name). */
+    val notificationIcon: Int = android.R.drawable.stat_notify_more,
+    /** The activity intent that opens one payment (notification taps, Split, Not mine). */
+    openTxnIntent: (txnId: String, action: String) -> Intent = { _, _ -> Intent() },
+    /** Whether Gmail read-only capture is authorised (GmailAuth lives in a CI-only file). */
+    gmailConnected: () -> Boolean = { false },
 ) {
     /** Build-time switches (BuildConfig); empty strings turn a feature off. */
     data class Config(val versionName: String, val sharingBaseUrl: String, val googleServerClientId: String)
@@ -84,9 +103,18 @@ class AppGraph(
         untilLabel = { at -> DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH).withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(at)) },
     )
 
-    val controller = AppController(scope, writer, hub, mapper, watchSender, capture, log = { Log.i(TAG, it) }).also { controllerRef = it }
+    val notifier: PaymentNotifier? = PaymentNotifier(context, notificationIcon, openTxnIntent)
+    private val heldAnswers = HeldAnswerNotifier(context, notificationIcon, openTxnIntent)
+
+    val controller = AppController(
+        scope, writer, hub, mapper, watchSender, capture, log = { Log.i(TAG, it) },
+        onHeldAnswer = { held, ev -> heldAnswers.post(held.text, HubBridge.outcome(held.text, ev, System.currentTimeMillis(), held = false)) },
+        onPayments = { batch -> notifier?.post(batch) },
+    ).also { controllerRef = it }
 
     val watchHandler = WatchMessageHandler(writer, controller, now = System::currentTimeMillis)
+
+    val env = AndroidPhoneEnv(context, settings, gmailConnected, macName = { hub.pairedMacName ?: "your Mac" })
 
     /** Null when no sharing server is configured (BuildConfig.SHARING_BASE_URL empty). */
     val sharing: SharingClient? = config.sharingBaseUrl.takeIf { it.isNotBlank() }?.let { url ->
@@ -97,10 +125,21 @@ class AppGraph(
 
     val outbox: SharingOutbox? = sharing?.let { SharingOutbox(it, PrefsOutboxStore(secure), System::currentTimeMillis) { UUID.randomUUID().toString() } }
 
+    val sharingBridge = SharingBridge(sharing, outbox, newId = { UUID.randomUUID().toString() }, log = { Log.i(TAG, it) })
+
+    /** What the shared phone UI (:ui LedgerlineApp) reads and writes. */
+    val repository = AppLedgerRepository(
+        scope, writer, controller, capture, sharingBridge, env,
+        macAi = MacAiSwitch { hub.turnOffMacAi().also { hub.disconnect() } },
+        log = { Log.i(TAG, it) },
+    )
+
     fun start() {
         homeNetwork.start()
         homeNetwork.onChange { if (settings.macAiOff.not()) scope.launch { hub.retryPendingRevoke() } }
         controller.start()
+        repository.start()
+        notifier?.ensureChannel()
         // Remember the home network after a direct (not relayed) connection worked.
         scope.launch { hub.connection.collect { if (it is ConnState.Connected && !it.viaRelay) homeNetwork.markHome() } }
         scope.launch { outbox?.flush() }

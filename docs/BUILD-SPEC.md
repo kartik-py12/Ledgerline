@@ -25,7 +25,7 @@ docs/              architecture, guide, screenshots
 .github/workflows/ CI: gradle tests + assemble APKs, server tests, hub-worker tests
 ```
 
-Package root: `app.ledgerline`. Android applicationId `app.ledgerline` (phone) and `app.ledgerline.wear` (watch, same signing so Data Layer works).
+Package root: `app.ledgerline`. Android applicationId `app.ledgerline` for both the phone and the watch app (the Wear Data Layer only connects apps with the same package name and signing key); the watch module's namespace is `app.ledgerline.wear`.
 
 ## Core domain contract (shared/commonMain, package app.ledgerline.core)
 

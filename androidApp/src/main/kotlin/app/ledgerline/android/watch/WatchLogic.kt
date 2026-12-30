@@ -1,89 +1,80 @@
 package app.ledgerline.android.watch
 
+import app.ledgerline.android.logic.HubBridge
 import app.ledgerline.android.logic.LedgerWriter
-import app.ledgerline.android.logic.ReplicaMapper
-import app.ledgerline.core.Direction
-import app.ledgerline.core.Evidence
-import app.ledgerline.core.Source
-import app.ledgerline.core.TxnStatus
+import app.ledgerline.core.CaptureState
+import app.ledgerline.core.IngestResult
+import app.ledgerline.core.category.Categories
 import app.ledgerline.core.store.LedgerBook
 import app.ledgerline.hub.AskEvent
 import app.ledgerline.hub.AskFrom
 import app.ledgerline.hub.AskMode
-import app.ledgerline.hub.HubStatus
-import app.ledgerline.hub.HubUiState
-import app.ledgerline.hub.InsightCard
+import app.ledgerline.sync.AffordRequest
+import app.ledgerline.sync.AskCancel
+import app.ledgerline.sync.AskReply
+import app.ledgerline.sync.AskRequest
+import app.ledgerline.sync.AskStatus
+import app.ledgerline.sync.CapturePauseRequest
+import app.ledgerline.sync.CaptureReply
+import app.ledgerline.sync.CaptureResumeRequest
+import app.ledgerline.sync.InsightsDto
+import app.ledgerline.sync.MacDto
+import app.ledgerline.sync.QuickAddReply
+import app.ledgerline.sync.QuickAddRequest
+import app.ledgerline.sync.QuickAddStatus
+import app.ledgerline.sync.WatchCodec
+import app.ledgerline.sync.WatchMapper
+import app.ledgerline.sync.WatchPaths
 import kotlinx.coroutines.flow.Flow
 
-/** The capture switch as the watch sees it; from the capture module's state store. */
-data class CaptureView(val paused: Boolean, val pausedUntil: Long?, val off: Boolean = false) {
-    val wire: String get() = when { off -> "off"; paused -> "paused"; else -> "on" }
-}
+/*
+ * Phone side of the watch contract (wear/CONTRACT.md). Every DTO, path, codec and mapping comes
+ * from app.ledgerline.sync in :shared, the same code the watch app uses; nothing here defines wire
+ * formats. Pure Kotlin: the Data Layer classes (DataLayer.kt) only move the bytes.
+ */
 
-/** Builds every watch payload from the ledger and the hub state. Pure; the Android sender just ships the bytes. */
+/** Builds the four DataItems from the ledger, the capture switch and the hub. */
 object WatchPayloads {
-    fun all(book: LedgerBook, capture: CaptureView, hub: HubStatus, insights: List<InsightCard>, now: Long): Map<String, ByteArray> {
+    /** Transactions that started as a watch quick add (the watch marks them on its Recent list). */
+    fun watchTxnIds(book: LedgerBook): Set<String> =
+        book.ledger.evidence().filter(WatchMapper::isWatchEvidence).mapNotNull { book.ledger.transactionForEvidence(it.id)?.id }.toSet()
+
+    fun all(book: LedgerBook, capture: CaptureState, mac: MacDto, insights: InsightsDto, now: Long): Map<String, ByteArray> {
+        val txns = book.ledger.transactions()
+        val accounts = book.store.accounts()
+        val categories = book.store.categories().ifEmpty { Categories.defaults }
         val today = book.today(now)
-        val categories = book.store.categories().associate { it.id to it.name }
-        val goals = book.store.goals()
-        val daily = today.saveBreakdown.associate { it.goalId to it.dailyPaise }
         return linkedMapOf(
-            WatchPaths.TODAY to WatchCodec.encode(
-                WatchToday.serializer(),
-                WatchToday(
-                    safeToSpendPaise = today.safeToSpendTodayPaise, spentPaise = today.spentTodayPaise, leftPaise = today.leftTodayPaise,
-                    savePaise = today.saveTodayPaise, savedPaise = today.savedTodayPaise, streakDays = today.streakDays,
-                    captureState = capture.wire, pausedUntil = capture.pausedUntil, win = today.wins.firstOrNull()?.message, asOf = now,
-                ),
+            WatchPaths.TODAY to WatchCodec.encodeToday(
+                WatchMapper.today(today, capture, now, mac, txns.count { it.needsReview }, accounts, book.store.moneySettings().defaultAccountId),
             ),
-            WatchPaths.RECENT to WatchCodec.encode(
-                WatchRecent.serializer(),
-                WatchRecent(
-                    txns = book.ledger.transactions().sortedByDescending { it.occurredAt }.take(10).map { t ->
-                        WatchTxn(
-                            id = t.id, amountPaise = t.amountPaise, direction = if (t.direction == Direction.CREDIT) "credit" else "debit",
-                            merchant = ReplicaMapper.merchantName(t.counterparty), category = t.categoryId?.let { categories[it] }, at = t.occurredAt,
-                            status = t.status.name.lowercase(), needsReview = t.needsReview,
-                        )
-                    },
-                    asOf = now,
-                ),
-            ),
-            WatchPaths.GOALS to WatchCodec.encode(
-                WatchGoals.serializer(),
-                WatchGoals(
-                    goals = goals.map { WatchGoal(it.id, it.name, it.targetPaise, it.savedPaise, daily[it.id], it.targetDate?.toString()) },
-                    wishes = book.wishlistPlan(now).map { p ->
-                        WatchWish(p.wish.id, p.wish.name, p.wish.pricePaise, p.answer.lane.name, p.answer.dailySetAsidePaise, p.answer.readyBy?.toString())
-                    },
-                    asOf = now,
-                ),
-            ),
-            WatchPaths.INSIGHTS to WatchCodec.encode(
-                WatchInsights.serializer(),
-                WatchInsights(cards = insights.take(5).map { WatchInsight(it.id, it.title, it.body, it.speech) }, asOf = now),
-            ),
-            WatchPaths.HUB to hub(hub, now),
+            WatchPaths.RECENT to WatchCodec.encodeRecent(WatchMapper.recent(txns, now, categories, accounts, watchTxnIds(book))),
+            WatchPaths.GOALS to WatchCodec.encodeGoals(WatchMapper.goals(book.store.goals(), book.wishlistPlan(now), today.date, now)),
+            WatchPaths.INSIGHTS to WatchCodec.encodeInsights(insights),
         )
     }
-
-    fun hub(hub: HubStatus, now: Long): ByteArray = WatchCodec.encode(
-        WatchHub.serializer(),
-        WatchHub(state = hub.state.wire, text = hub.watch, until = hub.until, canAsk = hub.state.canAsk, asOf = now),
-    )
 }
 
-/** What the watch can ask the phone to do. Implemented by the app; faked in tests. */
+/** What the watch can ask the phone to do. Implemented by the app ([app.ledgerline.android.logic.AppController]); faked in tests. */
 interface WatchActions {
     fun pauseCapture(minutes: Int)
     fun resumeCapture()
-    fun ask(text: String, mode: AskMode, from: AskFrom, lang: String?): Flow<AskEvent>
-    fun hubStatus(): HubStatus
+    fun captureState(now: Long): CaptureState
+    /** Asks the Mac; [id] lets a later `/ledgerline/ask/cancel` reach the same ask. */
+    fun ask(text: String, mode: AskMode, from: AskFrom, lang: String?, id: String): Flow<AskEvent>
+    fun cancelAsk(id: String)
+    /** Keeps a question for when the Mac is back (TTL 6 h); its answer is posted as a notification. Returns false when full. */
+    fun holdAsk(text: String, from: AskFrom, lang: String?): Boolean = false
+    /** Republish every DataItem (the watch opened with stale data). */
+    suspend fun republish()
+    /** A quick add from the watch was saved; republish `/today` so the ring moves. */
+    suspend fun onQuickAdd(txnId: String?) = republish()
 }
 
 /**
- * Handles one message from the watch and produces the replies to send back to the asking node
- * (request path + "/result"). Pure: the WearableListenerService passes bytes in and ships bytes out.
+ * Handles one message from the watch and sends the replies to the asking node on
+ * [WatchPaths.replyPathFor] (`<request>/reply`, capture requests on `/ledgerline/capture/reply`).
+ * Pure: the WearableListenerService passes bytes in and ships bytes out. Malformed input gets no reply.
  */
 class WatchMessageHandler(
     private val writer: LedgerWriter,
@@ -91,93 +82,82 @@ class WatchMessageHandler(
     private val now: () -> Long,
 ) {
     suspend fun handle(path: String, data: ByteArray, reply: suspend (path: String, bytes: ByteArray) -> Unit) {
+        val out = WatchPaths.replyPathFor(path)
         when (path) {
             WatchPaths.QUICK_ADD -> {
-                val q = WatchCodec.decode(QuickAdd.serializer(), data) ?: return
-                reply(path + WatchPaths.RESULT_SUFFIX, WatchCodec.encode(QuickAddReply.serializer(), quickAdd(q)))
+                val q = WatchCodec.decodeOrNull(QuickAddRequest.serializer(), data) ?: return
+                val r = quickAdd(q)
+                reply(out, WatchCodec.encodeMessage(out, QuickAddReply.serializer(), r))
+                if (r.status == QuickAddStatus.SAVED) actions.onQuickAdd(r.txnId)
             }
-            WatchPaths.PAUSE -> actions.pauseCapture((WatchCodec.decode(PauseRequest.serializer(), data)?.minutes ?: 30).coerceIn(5, 24 * 60))
-            WatchPaths.RESUME -> actions.resumeCapture()
+            WatchPaths.CAPTURE_PAUSE -> {
+                val p = WatchCodec.decodeOrNull(CapturePauseRequest.serializer(), data) ?: CapturePauseRequest()
+                // The capture switch caps a pause at 24 h; "until resumed" uses the longest pause it allows.
+                actions.pauseCapture(if (p.untilResumed) MAX_PAUSE_MINUTES else p.minutes.coerceIn(1, MAX_PAUSE_MINUTES))
+                captureReply(p.requestId, out, reply)
+            }
+            WatchPaths.CAPTURE_RESUME -> {
+                val r = WatchCodec.decodeOrNull(CaptureResumeRequest.serializer(), data) ?: CaptureResumeRequest()
+                actions.resumeCapture()
+                captureReply(r.requestId, out, reply)
+            }
             WatchPaths.AFFORD -> {
-                val a = WatchCodec.decode(AffordRequest.serializer(), data) ?: return
-                if (a.pricePaise <= 0) return
-                val ans = writer.read { it.canIAfford(a.itemName ?: "this", a.pricePaise, now()) }
-                reply(
-                    path + WatchPaths.RESULT_SUFFIX,
-                    WatchCodec.encode(
-                        AffordReply.serializer(),
-                        AffordReply(
-                            requestId = a.requestId, lane = ans.lane.name, reason = ans.reason, dailySetAsidePaise = ans.dailySetAsidePaise,
-                            readyBy = ans.readyBy?.toString(), safeToSpendAfterPaise = ans.safeToSpendAfterPaise,
-                        ),
-                    ),
-                )
+                val a = WatchCodec.decodeOrNull(AffordRequest.serializer(), data) ?: return
+                if (a.price <= 0) return
+                val ans = writer.read { it.canIAfford(a.item.ifBlank { "this" }.take(60), a.price, now()) }
+                reply(out, WatchCodec.encodeMessage(out, app.ledgerline.sync.AffordReply.serializer(), WatchMapper.afford(ans, a.requestId, now())))
             }
             WatchPaths.ASK -> {
-                val q = WatchCodec.decode(AskRequest.serializer(), data) ?: return
-                val out = path + WatchPaths.RESULT_SUFFIX
-                val mode = if (q.mode == "text") AskMode.TEXT else AskMode.VOICE
-                actions.ask(q.text, mode, AskFrom.WATCH, q.lang).collect { ev ->
-                    val r = when (ev) {
-                        is AskEvent.Queued -> AskReply(requestId = q.requestId, status = "queued")
-                        is AskEvent.Progress -> AskReply(requestId = q.requestId, status = "progress", stage = ev.stage)
-                        is AskEvent.Answered -> AskReply(
-                            requestId = q.requestId, status = "answer", speech = ev.answer.speech,
-                            title = ev.answer.display.title, lines = ev.answer.display.lines.take(4),
-                        )
-                        is AskEvent.Failed -> AskReply(requestId = q.requestId, status = "failed", code = ev.code, text = failureText(ev.code))
+                val q = WatchCodec.decodeOrNull(AskRequest.serializer(), data) ?: return
+                if (q.text.isBlank()) return
+                var final: AskReply? = null
+                actions.ask(q.text.take(500), AskMode.VOICE, AskFrom.WATCH, q.lang, askId(q.requestId)).collect { ev ->
+                    var r = HubBridge.askReply(q.requestId, ev)
+                    if (ev is AskEvent.Failed && q.queueIfAway && HubBridge.holdable(ev.code) && actions.holdAsk(q.text, AskFrom.WATCH, q.lang)) {
+                        r = r.copy(queuedForLater = true)
                     }
-                    reply(out, WatchCodec.encode(AskReply.serializer(), r))
+                    if (r.status == AskStatus.ANSWER || r.status == AskStatus.FAILED) final = r
+                    reply(out, WatchCodec.encodeMessage(out, AskReply.serializer(), r))
                 }
+                if (final == null) reply(out, WatchCodec.encodeMessage(out, AskReply.serializer(), AskReply(requestId = q.requestId, status = AskStatus.FAILED, failure = app.ledgerline.sync.AskFailure.PHONE_ERROR)))
             }
+            WatchPaths.ASK_CANCEL -> {
+                val c = WatchCodec.decodeOrNull(AskCancel.serializer(), data) ?: return
+                actions.cancelAsk(askId(c.requestId))
+            }
+            WatchPaths.REFRESH -> actions.republish()
         }
     }
 
-    private suspend fun quickAdd(q: QuickAdd): QuickAddReply {
-        if (q.amountPaise <= 0 || q.amountPaise > 100_000_000_000L) return QuickAddReply(requestId = q.requestId, ok = false, error = "amount")
-        val at = q.at ?: now()
-        val e = Evidence(
-            id = "ev_watch_" + q.requestId.filter { it.isLetterOrDigit() || it == '-' }.take(40),
-            source = Source.MANUAL,
-            sourceRef = "watch:" + q.requestId.take(64),
-            direction = if (q.direction == "credit") Direction.CREDIT else Direction.DEBIT,
-            amountPaise = q.amountPaise,
-            accountHint = null,
-            counterpartyRaw = q.note?.take(60),
-            vpa = null,
-            utr = null,
-            occurredAt = at,
-            seenAt = now(),
-            status = TxnStatus.CONFIRMED,
-            app = "watch",
-            parserVersion = "manual/watch@1",
-        )
-        return try {
-            val txnId = writer.write { b ->
-                val r = b.ingest(e)
-                val id = b.ledger.transactions().firstOrNull { e.id in it.evidenceIds }?.id
-                if (id != null && q.categoryId != null && r !is app.ledgerline.core.IngestResult.Duplicate) b.edit(id, mapOf(app.ledgerline.core.TxnFields.CATEGORY to q.categoryId), now())
-                id
-            }
-            QuickAddReply(requestId = q.requestId, ok = true, txnId = txnId)
-        } catch (ex: Exception) {
-            QuickAddReply(requestId = q.requestId, ok = false, error = "write")
-        }
+    private suspend fun captureReply(requestId: String, out: String, reply: suspend (String, ByteArray) -> Unit) {
+        val dto = WatchMapper.capture(actions.captureState(now()), now())
+        reply(out, WatchCodec.encodeMessage(out, CaptureReply.serializer(), CaptureReply(requestId = requestId, captureState = dto)))
     }
 
-    private fun failureText(code: String): String {
-        val st = when (code) {
-            "not_set_up" -> HubUiState.NOT_SET_UP
-            "away_lan_only", "policy_lan_only" -> HubUiState.AWAY_LAN_ONLY
-            "mac_unreachable", "disconnected" -> HubUiState.MAC_UNREACHABLE
-            "usage_limited" -> HubUiState.USAGE_LIMITED
-            "budget_paused" -> HubUiState.BUDGET_PAUSED
-            "auth_needed" -> HubUiState.AUTH_NEEDED
-            "off" -> HubUiState.OFF
-            "version_mismatch" -> HubUiState.VERSION_MISMATCH
-            "revoked" -> HubUiState.REVOKED
-            else -> null
+    /** Validate, ingest `(MANUAL, "watch:<clientId>")`, then apply the category/account edits (wear/CONTRACT.md). */
+    private suspend fun quickAdd(q: QuickAddRequest): QuickAddReply = try {
+        writer.write { b ->
+            val accounts = b.store.accounts().filterNot { it.archived }.map { it.id }.toSet()
+            val categories = b.store.categories().ifEmpty { Categories.defaults }.map { it.id }.toSet()
+            val problem = WatchMapper.validate(q, accounts, categories)
+            if (problem != null) return@write QuickAddReply(clientId = q.clientId, status = QuickAddStatus.REJECTED, message = problem)
+            val e = WatchMapper.quickAddEvidence(q, now())
+            val r = b.ingest(e)
+            val txnId = b.ledger.transactionForEvidence(e.id)?.id
+                ?: (r as? IngestResult.Duplicate)?.let { d -> b.ledger.transactionForEvidence(d.existingEvidenceId)?.id }
+            if (r is IngestResult.Duplicate) return@write QuickAddReply(clientId = q.clientId, status = QuickAddStatus.DUPLICATE, txnId = txnId)
+            val edits = WatchMapper.quickAddEdits(q)
+            if (txnId != null && edits.isNotEmpty()) b.edit(txnId, edits, now())
+            QuickAddReply(clientId = q.clientId, status = QuickAddStatus.SAVED, txnId = txnId)
         }
-        return st?.let { HubStatus.fill(it.watch ?: it.phone, null) } ?: "Couldn't answer"
+    } catch (e: Exception) {
+        QuickAddReply(clientId = q.clientId, status = QuickAddStatus.REJECTED, message = "Couldn't save on the phone")
+    }
+
+    companion object {
+        const val MAX_PAUSE_MINUTES = 24 * 60
+
+        /** Hub ask id for a watch request id, so a cancel finds it. */
+        fun askId(requestId: String): String = "w" + requestId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(40)
     }
 }

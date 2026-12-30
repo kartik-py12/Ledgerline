@@ -112,7 +112,7 @@ class SettingsPresenter(repo: LedgerRepository, scope: CoroutineScope) :
     }
     override fun confirmTurnOff() {
         // The hub wipes ~/.wristline/apps/ledgerline and replies ledger.forgotten; the fake answers at once.
-        repo.setHubState(HubStatus(HubState.OFF, receipt = ForgetReceipt(12, 3_250_000, repo.now() + 10 * 60_000L)))
+        repo.turnOffMacAi()
         sheet = SettingsSheet.Receipt
         refresh()
     }

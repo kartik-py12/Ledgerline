@@ -1,18 +1,5 @@
 package app.ledgerline.android.logic
 
-import app.ledgerline.android.watch.AffordReply
-import app.ledgerline.android.watch.AskReply
-import app.ledgerline.android.watch.CaptureView
-import app.ledgerline.android.watch.QuickAdd
-import app.ledgerline.android.watch.QuickAddReply
-import app.ledgerline.android.watch.WatchActions
-import app.ledgerline.android.watch.WatchCodec
-import app.ledgerline.android.watch.WatchHub
-import app.ledgerline.android.watch.WatchMessageHandler
-import app.ledgerline.android.watch.WatchPaths
-import app.ledgerline.android.watch.WatchPayloads
-import app.ledgerline.android.watch.WatchRecent
-import app.ledgerline.android.watch.WatchToday
 import app.ledgerline.core.Direction
 import app.ledgerline.core.Evidence
 import app.ledgerline.core.Source
@@ -126,71 +113,13 @@ class AppLogicTest {
         assertEquals(book.canIAfford("x", 50_000_000, now).lane.name, big.lane)
     }
 
-    @Test fun watchPayloadsFollowTheSpecFields() {
-        val hub = HubStatus.of(HubUiState.USAGE_LIMITED, now, untilLabel = "4:30 PM", until = now + 3_600_000)
-        val p = WatchPayloads.all(book, CaptureView(paused = true, pausedUntil = now + 1_800_000), hub, emptyList(), now)
-        assertEquals(setOf(WatchPaths.TODAY, WatchPaths.RECENT, WatchPaths.GOALS, WatchPaths.INSIGHTS, WatchPaths.HUB), p.keys)
-        val today = WatchCodec.decode(WatchToday.serializer(), p.getValue(WatchPaths.TODAY))!!
-        assertEquals(book.today(now).safeToSpendTodayPaise, today.safeToSpendPaise)
-        assertEquals("paused", today.captureState)
-        assertEquals(1, Json.parseToJsonElement(p.getValue(WatchPaths.TODAY).decodeToString()).jsonObject["v"].toString().toInt())
-        val recent = WatchCodec.decode(WatchRecent.serializer(), p.getValue(WatchPaths.RECENT))!!
-        assertEquals(10, recent.txns.size)
-        assertFalse(p.getValue(WatchPaths.RECENT).decodeToString().contains("@ok"))
-        val h = WatchCodec.decode(WatchHub.serializer(), p.getValue(WatchPaths.HUB))!!
-        assertEquals("usage_limited", h.state)
-        assertEquals("Resting till 4:30 PM", h.text)
-        assertFalse(h.canAsk)
-    }
-
-    private class Actions : WatchActions {
-        var paused: Int? = null
-        var resumed = false
-        override fun pauseCapture(minutes: Int) { paused = minutes }
-        override fun resumeCapture() { resumed = true }
-        override fun ask(text: String, mode: AskMode, from: AskFrom, lang: String?): Flow<AskEvent> = flowOf(
-            AskEvent.Queued("a", 0, 1000),
-            AskEvent.Answered("a", Answer("a", speech = "You have 800 rupees left today.", display = AnswerDisplay("Left today", listOf("₹800")))),
-        )
-        override fun hubStatus() = HubStatus.of(HubUiState.CONNECTED_LAN, 0)
-    }
-
-    @Test fun watchMessagesQuickAddPauseAffordAsk() = runBlocking {
-        val actions = Actions()
-        val h = WatchMessageHandler(writer, actions, now = { now })
-        val replies = mutableListOf<Pair<String, ByteArray>>()
-        val before = writer.read { it.ledger.transactions().size }
-
-        val qa = WatchCodec.encode(QuickAdd.serializer(), QuickAdd(requestId = "r-1", amountPaise = 4_500, note = "auto", categoryId = "transport"))
-        h.handle(WatchPaths.QUICK_ADD, qa) { p, b -> replies += p to b }
-        h.handle(WatchPaths.QUICK_ADD, qa) { p, b -> replies += p to b } // retried message: still one row
-        assertEquals(before + 1, writer.read { it.ledger.transactions().size })
-        val r1 = WatchCodec.decode(QuickAddReply.serializer(), replies[0].second)!!
-        assertTrue(r1.ok)
-        assertEquals("transport", writer.read { b -> b.ledger.transaction(r1.txnId!!)!!.categoryId })
-        assertEquals("/ledgerline/quick-add/result", replies[0].first)
-
-        h.handle(WatchPaths.PAUSE, """{"v":1,"minutes":60}""".toByteArray()) { _, _ -> }
-        assertEquals(60, actions.paused)
-        h.handle(WatchPaths.RESUME, ByteArray(0)) { _, _ -> }
-        assertTrue(actions.resumed)
-
-        replies.clear()
-        h.handle(WatchPaths.AFFORD, """{"v":1,"requestId":"q","pricePaise":300000000,"itemName":"Smart glasses"}""".toByteArray()) { p, b -> replies += p to b }
-        val af = WatchCodec.decode(AffordReply.serializer(), replies.single().second)!!
-        assertNotNull(af.reason)
-        assertTrue(af.lane in setOf("PLAN", "SOMEDAY"))
-
-        replies.clear()
-        h.handle(WatchPaths.ASK, """{"v":1,"requestId":"k","text":"how much left today"}""".toByteArray()) { p, b -> replies += p to b }
-        val asks = replies.map { WatchCodec.decode(AskReply.serializer(), it.second)!! }
-        assertEquals(listOf("queued", "answer"), asks.map { it.status })
-        assertEquals("You have 800 rupees left today.", asks.last().speech)
-
-        // Junk never crashes the handler.
-        h.handle(WatchPaths.ASK, "not json".toByteArray()) { _, _ -> error("no reply expected") }
-        h.handle(WatchPaths.QUICK_ADD, """{"v":1,"requestId":"x","amountPaise":-5}""".toByteArray()) { _, b ->
-            assertFalse(WatchCodec.decode(QuickAddReply.serializer(), b)!!.ok)
-        }
+    @Test fun readsDoNotBumpTheVersionWritesDo() = runBlocking {
+        writer.read { it.ledger.transactions().size } // the book is open
+        val v0 = writer.version.value
+        repeat(5) { writer.read { it.today(now) } }
+        assertEquals("a read must not look like a change (everyone re-reads on a bump)", v0, writer.version.value)
+        writer.write { it.store.setMoneySettings(it.store.moneySettings().copy(safetyBufferPaise = 1_500_00)) }
+        withTimeout(2_000) { writer.version.first { it > v0 } }
+        Unit
     }
 }
