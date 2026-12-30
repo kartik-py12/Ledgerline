@@ -18,9 +18,8 @@ class ScreenFixtureSelfTest {
     @Test fun paytm() = check("paytm.payment_result")
     @Test fun phonePe() = check("phonepe.payment_result")
     @Test fun googlePay() = check("gpay.payment_result")
-    @Test fun yonoSbi() = check("yono.payment_result")
     @Test fun bhim() = check("bhim.payment_result")
     @Test fun genericUpi() = check("generic.upi_result")
-    @Test fun everyRuleCovered() = assertEquals(7, engine.rules.size)
-    @Test fun fixtureCount() = assertTrue(engine.rules.sumOf { it.fixtures.size } >= 40)
+    @Test fun everyRuleCovered() = assertEquals(6, engine.rules.size)
+    @Test fun fixtureCount() = assertTrue(engine.rules.sumOf { it.fixtures.size } >= 35)
 }

@@ -34,8 +34,8 @@ class RuleEngineTest {
         }
     }
 
-    @Test fun allowlistIsTheSixApps() = assertEquals(
-        setOf("indwin.c3.shareapp", "net.one97.paytm", "com.phonepe.app", "com.google.android.apps.nbu.paisa.user", "com.sbi.lotusintouch", "in.org.npci.upiapp"),
+    @Test fun allowlistIsTheFiveApps() = assertEquals(
+        setOf("indwin.c3.shareapp", "net.one97.paytm", "com.phonepe.app", "com.google.android.apps.nbu.paisa.user", "in.org.npci.upiapp"),
         engine.packages,
     )
 

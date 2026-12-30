@@ -31,6 +31,8 @@ class CaptureProcessor(
 ) {
     private val health = HealthBuffer(store, healthFlushMs)
     private val lastScreen = HashMap<String, Long>()
+    /** Screens no rule read: what to do with them, and their way to the reader. */
+    val unreadScreens = UnreadScreens(store, unread)
 
     /**
      * How long to wait before evaluating [packageName]'s window again (0 = now). Screens with

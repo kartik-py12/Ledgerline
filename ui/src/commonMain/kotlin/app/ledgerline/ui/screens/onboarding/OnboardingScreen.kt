@@ -220,8 +220,8 @@ fun OnboardingScreen(s: OnboardingUiState, actions: OnboardingActions) {
                 }
                 OnboardingStep.Accessibility -> PermissionStep(
                     s, Permission.ACCESSIBILITY, "Let me read payment screens",
-                    "When a UPI or bank app shows a payment, I read the amount and payee from the screen. Never passwords, never other apps.",
-                    listOf("Slice", "PhonePe", "Google Pay", "Paytm", "YONO SBI", "BHIM"), null, "Open accessibility settings", actions,
+                    "When a UPI or bank app shows a payment, I read the amount and payee from the screen. If the app hides its text I read a picture of that screen here on the phone and drop it at once. Never passwords, never other apps.",
+                    listOf("Slice", "PhonePe", "Google Pay", "Paytm", "BHIM"), null, "Open accessibility settings", actions,
                 )
                 OnboardingStep.Notifications -> PermissionStep(
                     s, Permission.NOTIFICATIONS, "Let me see bank pings",

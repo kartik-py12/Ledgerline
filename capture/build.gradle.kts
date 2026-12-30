@@ -31,6 +31,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.service)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    // Text recognition with the model inside the APK: works offline, pictures never leave the phone.
+    implementation(libs.mlkit.text.recognition)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit)

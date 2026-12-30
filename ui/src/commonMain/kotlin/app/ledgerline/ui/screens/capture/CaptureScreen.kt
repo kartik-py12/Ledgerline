@@ -57,7 +57,7 @@ data class QuietApp(val pkg: String, val label: String)
 val KnownApps = listOf(
     QuietApp("indwin.c3.shareapp", "Slice"), QuietApp("com.phonepe.app", "PhonePe"),
     QuietApp("com.google.android.apps.nbu.paisa.user", "Google Pay"), QuietApp("net.one97.paytm", "Paytm"),
-    QuietApp("com.sbi.lotusintouch", "YONO SBI"), QuietApp("in.org.npci.upiapp", "BHIM"),
+    QuietApp("in.org.npci.upiapp", "BHIM"),
     QuietApp("com.dreamplug.androidapp", "CRED"), QuietApp("com.mobikwik_new", "MobiKwik"),
 )
 
@@ -115,7 +115,7 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
                 else -> Chips.sourceName(s.key)
             }
             val detail = when (s.key) {
-                "ACCESSIBILITY" -> "Slice, PhonePe, Google Pay, YONO, Paytm, BHIM"
+                "ACCESSIBILITY" -> "Slice, PhonePe, Google Pay, Paytm, BHIM"
                 "NOTIFICATION" -> "Bank and UPI app pings · last ${Fmt.ago(s.lastSeenAt, now)}"
                 "GMAIL" -> "Bank alert emails · checked ${s.lastSeenAt?.let { Fmt.time(it) } ?: "never"}"
                 else -> "Statement lines · last ${s.lastSeenAt?.let { Fmt.shortDate(Fmt.date(it)) } ?: "never"}"

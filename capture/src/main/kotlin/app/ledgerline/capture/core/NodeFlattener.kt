@@ -2,6 +2,9 @@ package app.ledgerline.capture.core
 
 import app.ledgerline.parse.screen.ScreenNode
 
+/** Whether a password field was met anywhere in this (flattened) tree. */
+fun ScreenNode.hasPassword(): Boolean = isPassword || children.any { it.hasPassword() }
+
 /** Read access to a UI tree; the Android adapter wraps AccessibilityNodeInfo, tests use fakes. */
 interface NodeSource<N> {
     fun isPassword(n: N): Boolean

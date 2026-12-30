@@ -548,7 +548,7 @@ debit to that UPI ID within 10 min, the sheet auto-updates: "Seen: ₹360 to Rav
    now" primary + "Paused until 8:30 PM"). Explanation `label`: "While paused, nothing on screen or in notifications is
    read. Bank emails catch up later."
 4. **Sources** (ruled rows, dot + name + detail + right status):
-   - Screen reading (accessibility) · "Slice, PhonePe, Google Pay, YONO, Paytm, BHIM" · "On"
+   - Screen reading (accessibility) · "Slice, PhonePe, Google Pay, Paytm, BHIM" · "On"
    - Notifications · "Bank and UPI app pings" · "On"
    - Gmail · "Bank alert emails · checked 7:10 PM" · "On"
    - Bank statements · "Not connected" · "Set up" (outline)

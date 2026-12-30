@@ -80,7 +80,7 @@ The ring shows how much of today's room is left; over budget it becomes an empty
 
 ## What still needs a real phone
 
-- Real payment screens from Slice, Paytm, PhonePe, Google Pay, YONO and BHIM: the parsers are tested on recorded-style fixtures, and real layouts vary by app version.
+- Real payment screens from Slice, Paytm, PhonePe, Google Pay and BHIM: the parsers are tested on recorded-style fixtures, and real layouts vary by app version.
 - Your banks' real SMS and email formats.
 - Watch pairing, the bezel's sensitivity, the tile and complication as the system draws them.
 - The link to your Mac and voice on both devices.

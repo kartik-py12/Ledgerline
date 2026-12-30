@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Upper bound of what the accessibility service may see. The service narrows it further at
-  runtime to the packages its rules know. It never performs actions or gestures.
-  Packages: Slice, Paytm, PhonePe, Google Pay, YONO SBI, BHIM, then two UPI apps read only by the
+  runtime to the packages its rules know. It never performs actions or gestures. canTakeScreenshot is for payment screens that put no text in
+  the accessibility tree (Slice): the picture is read on the phone and dropped at once (ScreenPicture).
+  Packages: Slice, Paytm, PhonePe, Google Pay, BHIM, then two UPI apps read only by the
   generic fallback (CRED, MobiKwik). Confirm package names on the phone.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
@@ -11,8 +12,9 @@
     android:accessibilityFlags="flagReportViewIds"
     android:canPerformGestures="false"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:description="@string/ledgerline_a11y_description"
     android:isAccessibilityTool="false"
     android:notificationTimeout="250"
-    android:packageNames="indwin.c3.shareapp,net.one97.paytm,com.phonepe.app,com.google.android.apps.nbu.paisa.user,com.sbi.lotusintouch,in.org.npci.upiapp,com.dreamplug.androidapp,com.mobikwik_new"
+    android:packageNames="indwin.c3.shareapp,net.one97.paytm,com.phonepe.app,com.google.android.apps.nbu.paisa.user,in.org.npci.upiapp,com.dreamplug.androidapp,com.mobikwik_new"
     android:summary="@string/ledgerline_a11y_summary" />
