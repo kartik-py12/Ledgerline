@@ -1,3 +1,5 @@
+<img src="docs/images/icon.svg" width="88" alt="">
+
 # Ledgerline
 
 **A spend tracker that notices every rupee, without ever touching your bank.**
