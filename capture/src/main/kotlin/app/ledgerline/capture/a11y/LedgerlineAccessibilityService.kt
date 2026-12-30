@@ -32,6 +32,9 @@ class LedgerlineAccessibilityService : AccessibilityService() {
     private lateinit var worker: Handler
     @Volatile private var processor: CaptureProcessor? = null
     private val pendingPackage = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    /** The window each app's last event came from. */
+    private val windowOf = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var windowTries = 0
     private val settle = Settle(DEBOUNCE_MS, MAX_WAIT_MS)
     private val captureRunnable = Runnable { synchronized(settle) { settle.looked() }; captureNow() }
     /** The activity each package last opened, to recognise the UPI PIN page. */
@@ -64,6 +67,8 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         val p = processor ?: return
         if (!p.wantsScreen(pkg, System.currentTimeMillis())) return
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) e.className?.toString()?.takeIf(UnreadScreens::isActivity)?.let { activities[pkg] = it }
+        if (e.windowId >= 0) windowOf[pkg] = e.windowId
+        windowTries = 0
         pendingPackage.set(pkg)
         val delay = synchronized(settle) { settle.changed(android.os.SystemClock.uptimeMillis()) }
         worker.removeCallbacks(captureRunnable)
@@ -78,8 +83,16 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         val wait = p.screenDelay(pkg, now)
         if (wait > 0) { worker.removeCallbacks(captureRunnable); worker.postDelayed(captureRunnable, wait); return }
         pendingPackage.compareAndSet(pkg, null)
-        val root = rootInActiveWindow ?: return why(pkg, "no window")
-        if (root.packageName?.toString() != pkg) return why(pkg, "another app is in front")
+        val root = rootOf(pkg)
+        if (root == null) {
+            // Android often can't hand over a window that has just opened. The page may never change again, so no
+            // event will bring us back: ask again ourselves.
+            val again = ++windowTries <= MAX_WINDOW_TRIES
+            why(pkg, "no window yet, try $windowTries")
+            if (again) { pendingPackage.compareAndSet(null, pkg); worker.removeCallbacks(captureRunnable); worker.postDelayed(captureRunnable, WINDOW_RETRY_MS) }
+            return
+        }
+        windowTries = 0
         if (!p.wantsScreen(pkg, now)) return
         val tree = NodeFlattener.flatten(root, AndroidNodes)
         val res = p.onScreen(pkg, tree, now)
@@ -103,6 +116,14 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** The app's window in front: the active one, or else the window its last event came from. */
+    private fun rootOf(pkg: String): AccessibilityNodeInfo? {
+        rootInActiveWindow?.takeIf { it.packageName?.toString() == pkg }?.let { return it }
+        val all = try { windows.orEmpty() } catch (e: RuntimeException) { emptyList() }
+        return (all.filter { it.id == windowOf[pkg] } + all.filter { it.isFocused || it.isActive })
+            .firstNotNullOfOrNull { w -> w.root?.takeIf { it.packageName?.toString() == pkg } }
+    }
+
     /** One line on what was decided and why, for `adb logcat`. Never what the screen says. */
     private fun why(pkg: String, what: String) { Log.i("LedgerlineScreen", "$pkg: $what") }
 
@@ -111,8 +132,8 @@ class LedgerlineAccessibilityService : AccessibilityService() {
 
     /** Checked again once the picture is taken: same window, still wanted, and no secret on it. */
     private fun mayRead(p: CaptureProcessor, pkg: String, window: Int): Boolean {
-        val root = rootInActiveWindow ?: return false
-        if (root.windowId != window || root.packageName?.toString() != pkg || !p.wantsScreen(pkg, System.currentTimeMillis())) return false
+        val root = rootOf(pkg) ?: return false
+        if (root.windowId != window || !p.wantsScreen(pkg, System.currentTimeMillis())) return false
         if (UnreadScreens.isPinPage(activities[pkg]) || typing(root)) return false
         return !NodeFlattener.flatten(root, AndroidNodes).hasPassword()
     }
@@ -150,5 +171,7 @@ class LedgerlineAccessibilityService : AccessibilityService() {
     companion object {
         const val DEBOUNCE_MS = 450L
         const val MAX_WAIT_MS = 1_000L
+        const val WINDOW_RETRY_MS = 700L
+        const val MAX_WINDOW_TRIES = 15
     }
 }
