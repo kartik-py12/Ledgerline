@@ -87,6 +87,7 @@ class Ledger(
     private var resolver = AccountResolver(accounts)
     private var engine = MatchEngine(config, resolver)
 
+    private var suggestions: Map<String, String> = emptyMap()
     private val evidenceById = HashMap<String, Evidence>()
     private val evidenceByKey = HashMap<String, Evidence>()
     private val buckets = HashMap<String, MutableList<Evidence>>()
@@ -243,6 +244,15 @@ class Ledger(
         recluster(bucketKey(e), rest.firstOrNull() ?: e)
         refreshTransfers()
         return true
+    }
+
+    /**
+     * Categories the assistant chose for payments nothing else sorts ([suggested]: txn id to category id).
+     * The owner's edit and every rule come first; a payment they cover ignores its suggestion.
+     */
+    fun suggest(suggested: Map<String, String>) {
+        suggestions = suggested
+        for (id in clusters.keys.toList()) rematerialize(id)
     }
 
     /** Replaces the categorizer (e.g. after rules learned something) and re-derives categories. */
@@ -439,7 +449,7 @@ class Ledger(
         }
         if (TxnFields.CATEGORY !in edited) {
             val own = id in transferPeers
-            t = t.copy(categoryId = if (own) Categories.TRANSFER else categorizer.categorize(t.direction, t.counterparty, t.vpa))
+            t = t.copy(categoryId = if (own) Categories.TRANSFER else categorizer.categorize(t.direction, t.counterparty, t.vpa) ?: suggestions[id])
         }
         return t.copy(userEditedFields = edited)
     }
@@ -502,8 +512,10 @@ class Ledger(
             config: MatchConfig = MatchConfig(),
             categorizer: Categorizer = Categorizer.None,
             identities: Collection<TxnIdentity> = emptyList(),
+            suggested: Map<String, String> = emptyMap(),
         ): Ledger {
             val l = Ledger(accounts, config, categorizer)
+            l.suggestions = suggested
             for (ed in edits.sortedBy { it.seq }) l.addEdit(ed)
             l.separated.addAll(separated)
             for (id in identities) l.restoreIdentity(id)

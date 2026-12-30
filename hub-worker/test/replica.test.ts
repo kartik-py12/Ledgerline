@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Replica, SyncError } from "../src/replica/replica.js";
+import { DatabaseSync } from "node:sqlite";
+import { sealJson } from "../src/crypto/seal.js";
+import { briefing } from "../src/agent/briefing.js";
+import { Replica, rowContext, SyncError } from "../src/replica/replica.js";
 import { resolvePeriod } from "../src/replica/period.js";
 import { dayKey, localParts, localToUtc, startOfLocalDay } from "../src/util/tz.js";
 import { key, seedOps, seedPlan, tmp, T0, ZONE, DAY } from "./helpers.js";
@@ -62,7 +65,7 @@ test("sync: incremental with seq check, idempotent replays, deletes", () => {
   }
 });
 
-test("minimisation: forbidden keys dropped, identifiers redacted, minute precision", () => {
+test("everything about a payment is kept; account secrets and raw text are dropped", () => {
   const { t, k, file, r } = fresh();
   try {
     r.begin(1, 0, true);
@@ -77,25 +80,29 @@ test("minimisation: forbidden keys dropped, identifiers redacted, minute precisi
           amountPaise: 9900,
           direction: "debit",
           merchant: "pay chai.wala@okaxis now",
-          personLabel: "Ref 123456789012",
-          utr: "123456789012",
-          vpa: "chai.wala@okaxis",
-          accountNumber: "XX1234",
+          personLabel: "Asha Verma",
+          upiId: "chai.wala@okaxis",
+          reference: "123456789012",
+          upiPin: "0000",
+          otp: "111111",
           rawExcerpt: "Rs 99 debited from A/c XX1234",
         },
       },
     ]);
-    assert.equal(res.forbiddenDropped, 4);
+    assert.equal(res.forbiddenDropped, 3);
     r.end(1, null, T0, 18);
     const [row] = r.transactions({ period: "all" }, T0);
     assert.equal(row.ts % 60_000, 0);
-    assert.equal(row.merchant, "pay [redacted] now");
-    assert.equal(row.personLabel, "Ref [redacted]");
-    assert.ok(!("utr" in row) && !("vpa" in row) && !("rawExcerpt" in row));
+    assert.equal(row.merchant, "pay chai.wala@okaxis now");
+    assert.equal(row.personLabel, "Asha Verma");
+    assert.equal(row.upiId, "chai.wala@okaxis");
+    assert.equal(row.reference, "123456789012");
+    assert.ok(!("upiPin" in row) && !("otp" in row) && !("rawExcerpt" in row));
+    for (const q of ["CHAI.WALA", "123456789012", "asha"]) assert.equal(r.transactions({ merchantContains: q }, T0).length, 1, q);
     r.close();
     // At rest: rows are sealed; nothing payee-written is readable in the file.
     const raw = readFileSync(file).toString("latin1");
-    assert.ok(!raw.includes("redacted") && !raw.includes("chai"), "rows are sealed at rest");
+    assert.ok(!raw.includes("Asha") && !raw.includes("chai"), "rows are sealed at rest");
     const again = new Replica(file, k, ZONE);
     assert.equal(again.transactions({ period: "all" }, T0).length, 1, "reopens from the sealed file");
     again.close();
@@ -215,6 +222,27 @@ test("B7: identifier-shaped ids (a UTR, a VPA, a masked account) never reach dis
     r.close();
     const raw = readFileSync(file).toString("latin1");
     for (const bad of [utr, "okaxis", "XX1234"]) assert.ok(!raw.includes(bad), `${bad} on disk`);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("rows saved by a build with fewer fields open with the new ones filled in", () => {
+  const { t, k, file, r } = fresh();
+  try {
+    r.begin(1, 0, true);
+    r.apply([{ seq: 1, op: "upsert", entity: "transaction", data: { id: "o1", ts: T0, amountPaise: 100, direction: "debit" } }]);
+    r.end(1, null, T0, 120);
+    r.close();
+    const db = new DatabaseSync(file);
+    const old = { id: "o1", ts: T0, amountPaise: 100, direction: "debit", status: "success", accountAlias: null, category: null, merchant: "Old Shop", tags: [], confidence: 0.7 };
+    db.prepare("UPDATE rows SET blob = ? WHERE id = 'o1'").run(sealJson(k, "replica", old, rowContext("transaction", "o1")));
+    db.close();
+    const again = new Replica(file, k, ZONE);
+    assert.deepEqual(again.transaction("o1")!.seenIn, []);
+    assert.equal(again.transaction("o1")!.upiId, null);
+    assert.equal(briefing(again, T0, ZONE).latestPayments.length, 1);
+    again.close();
   } finally {
     t.cleanup();
   }

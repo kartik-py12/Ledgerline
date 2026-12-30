@@ -21,7 +21,7 @@ Not verified (marked "verify" where it matters): whether the SDK sends usage-lim
 | D7 | Ledgerline AI is **LAN-only by default**. Relay is a per-app opt-in. Either way it stays end-to-end encrypted (the relay sees ciphertext, timing and room ids). | Matches the owner's "same Wi-Fi, only if connected". Over the relay the only added risk is metadata, so it can be a toggle, not a hard ban. |
 | D8 | The single money assistant runs on the **Claude Agent SDK (TypeScript) in streaming-input mode**, inside the Ledgerline worker. It is one long-lived `query()` fed by a queue the hub controls, and it resumes after crashes from an **encrypted SessionStore**. | No process spawn per question. It allows interrupt, in-process MCP tools, hooks and a budget cap. The bridge already depends on the SDK. `claude -p` per question loses all of that. |
 | D9 | The agent runs with its **own `CLAUDE_CONFIG_DIR`**, a **long-lived token from `claude setup-token`** for one dedicated account, `settingSources: []`, and an empty working directory. | Wristline reads every transcript under `~/.claude/projects` and shares `settings.json` hooks across account folders. A money session there would appear on the Wristline watch with its text. |
-| D10 | The agent gets **no side-effect tools**: only read tools over a minimised replica, WebSearch, WebFetch limited to search-result URLs, `respond`, `propose` and `notes_append`. Its tool list is checked at startup, and it refuses to run if anything else appears. | Prompt injection (merchant names are chosen by payees, web pages are hostile) can at worst produce a wrong answer. It can't move money, send messages, write the ledger or leak data through arbitrary fetches. |
+| D10 | The agent gets **no side-effect tools**: only read tools over the replica, WebSearch, WebFetch limited to search-result URLs, `calculate`, `respond`, `propose`, `memory_write` and `categorise` (a suggestion the phone may use where the owner has no rule). Its tool list is checked at startup, and it refuses to run if anything else appears. | Prompt injection (merchant names are chosen by payees, web pages are hostile) can at worst produce a wrong answer. It can't move money, send messages, write the ledger or leak data through arbitrary fetches. |
 | D11 | **Money math is deterministic and lives on the phone** (KMP core). The AI narrates and researches. Tile and complication numbers never come from the model. Each number in an answer card must cite a tool result from that turn. | LLM context drifts (compaction can drop exact figures). The ledger and plan engine are the source of truth. |
 | D12 | "Single session" means **one agent identity**: one queue, one notes file, one append-only log, and continuous **session epochs** (rotate weekly or near the compaction threshold, seeded from notes and log). | A transcript that runs for months gets silently compacted. Durable memory has to be explicit and visible to the user. |
 | D13 | Voice: phone speech-to-text goes through the **Mac's Deepgram proxy** (key stays on the Mac, as in Wristline). Text-to-speech is **on-device**. Watch v1 uses **system voice input** and sends text through the phone. Quick add works fully offline. | Assistant answers need the Mac anyway. Spoken replies as text are tiny and quick on Bluetooth, and work without any audio plumbing. |
@@ -66,7 +66,7 @@ flowchart LR
     CORE["Hub core: listener :47821, handshake v1,<br/>device registry + scopes, router,<br/>relay link, mDNS, Deepgram proxy, audit"]
     WAPP["wristline module (in-process):<br/>sessions, hooks :47822, accounts"]
     LWK["ledgerline worker (child process)"]
-    REP[("Replica (minimised)<br/>SQLCipher, key in Keychain")]
+    REP[("Replica (full payments)<br/>SQLCipher, key in Keychain")]
     AG["Agent SDK streaming session<br/>→ Claude Code CLI subprocess"]
     CORE <--> WAPP
     CORE <-->|"IPC, scope-checked"| LWK
@@ -88,7 +88,7 @@ flowchart LR
 
 Trust boundaries:
 1. **Phone**: the full ledger, raw evidence, Gmail token.
-2. **Mac hub**: a minimised replica, only while Ledgerline AI is on.
+2. **Mac hub**: an encrypted copy of the ledger, only while Ledgerline AI is on.
 3. **Anthropic**: whatever the agent reads in a turn.
 4. **Relay**: ciphertext only.
 5. **Sharing server**: shared splits and profiles only.
@@ -304,7 +304,10 @@ The hub knows the route from where the socket came from: its own listener, or `R
   - Personal use on his own Mac fits the second.
   - If Ledgerline is released, each user runs it under their own login or API key. Never a hosted, shared login (Q2).
 
-### 6.4 Context: tools over a minimised replica, not dumps
+### 6.4 Context: a short briefing with each question, tools for the rest
+
+Each question carries a briefing worked out by code (balances, totals, recent payments, plan) and the
+assistant's Markdown memory, so common questions need no tool call. Everything older comes from the tools.
 
 The in-process MCP server `ledger`:
 
@@ -471,11 +474,11 @@ The phone and watch apps share one `applicationId` and signing key, which the Da
 
 | Aspect | Rule |
 |---|---|
-| Direction | Phone → hub: snapshot ops only. Hub → phone: answers, insight cards, proposals, what-if requests. The hub never writes the ledger |
-| Sent | Transaction `{id (random, not the UTR), ts (minute precision), amountPaise, direction, status (success/failed/pending), accountAlias ("Slice"/"SBI"), category, merchant (normalised display name), merchantKind, personLabel (contact label or pseudonym, Q5), method, tags, confidence, splitId}`; goals; wishes; pockets; split balances per person label; `plan` block; streaks |
+| Direction | Phone → hub: snapshot ops only. Hub → phone: answers, insight cards, proposals, what-if requests. The hub never writes the ledger; `ledger.sync.categories` carries suggested categories, which the phone applies only where the owner chose none |
+| Sent | Transaction `{id, ts, amountPaise, direction, status, accountAlias, category, merchant, merchantKind, personLabel, upiId, reference, note, goalId, seenIn, needsReview, method, tags, confidence, splitId}`; accounts with their last 4 digits; the owner's categories; goals; wishes; pockets; split balances per person label; `plan` block; streaks |
 | Sent to the reader, never stored | The redacted text of a payment email, screen or notification that no built-in template understood (§9.1) |
-| Never sent | UTR, VPA, account numbers, phone numbers, one-time codes, pictures of the screen, any Gmail or screen text outside §9.1, Evidence records, parser fixtures, location. The ledger copy never holds account digits; reader text can keep the last 4, which name the account |
-| Window | 18 months detailed, older months as monthly aggregates (Q9) |
+| Never sent | PINs, passwords, CVVs, one-time codes, pictures of the screen, any Gmail or screen text outside §9.1, Evidence records, parser fixtures, location. A web search holding a UPI ID, reference or long number is refused |
+| Window | Everything, up to 10 years, in detail |
 | Encryption | In transit: v1 frames. At rest: SQLCipher replica with Keychain DEK; log, notes and SessionStore sealed with the same DEK; live transcript plaintext only in a 0700 dir during an epoch (FileVault checked) |
 | Leaves the Mac | Whatever the agent or the reader reads goes to Claude under the dedicated account; search queries go to the search provider. Shown on the enable screen |
 | Off switch | Phone "Turn off Mac AI" or `wristline apps remove ledgerline --wipe` stops the agent, deletes `~/.wristline/apps/ledgerline/` (replica, store, log, notes, agent config and transcripts) and deletes the Keychain DEK and token (crypto-shred). The hub replies `ledger.forgotten{files, bytes, at}`, and the phone shows the receipt. Re-enabling starts from a full resync |
@@ -598,7 +601,7 @@ wristline/ (public)                      ledgerline/ (private until MVP; Q8)
 |---|---|---|---|
 | Money agent shows up on the Wristline watch (F4) | High if run in an account folder | High | D9 isolation, `settingSources: []`, private-sessions exclusion, a test that discovery sees nothing from the agent dir |
 | Phone or other device approves Claude Code tool runs (F1) | Certain without the fix | High | Scopes PR before any second app; negative tests |
-| Prompt injection exfiltrates data via WebFetch | Medium | Medium | Search-result-only fetch hook, minimised replica, init tool assertion |
+| Prompt injection exfiltrates data via WebFetch | Medium | Medium | Search-result-only fetch hook, searches with identifiers refused, init tool assertion |
 | Wrong numbers from compaction or hallucination | Medium | High (money decisions) | Numbers only from tools, provenance check, epochs, deterministic plan on phone |
 | Subscription terms or limits for an always-on agent | Medium | Medium | Dedicated account, caps, `usage_limited` state; API-key mode for others (Q2) |
 | Mac asleep most of the day (MacBook Air, lid closed) | High | Medium | Queue with TTL, catch-up jobs on wake, clear `mac_unreachable` state, keep-awake only on charger |
@@ -609,7 +612,7 @@ wristline/ (public)                      ledgerline/ (private until MVP; Q8)
 | Version skew between phone and worker | Medium | Low | Negotiation, N-1 support, same-repo releases, explicit update command |
 | Deepgram spend or a missing key | Low | Low | Key on Mac, daily STT minutes cap, on-device fallback |
 | Relay metadata (IPs, timing) | Low | Low | Self-hosted, opt-in, LAN-only default |
-| A compromised Mac exposes the replica | Low | Medium | Out of scope like Wristline's model. Data is minimised and the off switch crypto-shreds; there is no money-moving capability anywhere |
+| A compromised Mac exposes the replica | Low | Medium | Out of scope like Wristline's model. The copy is encrypted with a Keychain key and the off switch crypto-shreds; there is no money-moving capability anywhere |
 
 ---
 
@@ -621,7 +624,7 @@ wristline/ (public)                      ledgerline/ (private until MVP; Q8)
 | Q2 | Subscription token or paid API key for the agent? And if Ledgerline goes public, how do others authenticate? | Own subscription via `claude setup-token` for personal use; others bring their own login or key; never a hosted shared login |
 | Q3 | Model and effort: same model for voice asks and scheduled jobs? | Start with Opus at low effort for asks and measure latency; owner decides whether scheduled jobs use a smaller model |
 | Q4 | Ledgerline AI LAN-only by default, relay as opt-in? | Yes |
-| Q5 | Send real contact names for people (needed for "how much does X owe me") or pseudonyms? | Real contact labels, never VPAs or numbers; toggle in settings |
+| Q5 | Send real contact names for people (needed for "how much does X owe me") or pseudonyms? | Real names, with UPI IDs (owner's decision, 30 Dec 2026: the assistant should know everything) |
 | Q6 | Watch voice v1 through system voice input instead of Deepgram streaming? | Yes; add streaming in v2 if Hinglish accuracy is poor |
 | Q7 | Pair the phone by QR (camera) instead of typing the 8-digit code? | QR for the phone, typed code stays for the watch |
 | Q8 | Ledgerline repo public or private, and does the hub worker live there? | Private until MVP; worker in the Ledgerline repo |

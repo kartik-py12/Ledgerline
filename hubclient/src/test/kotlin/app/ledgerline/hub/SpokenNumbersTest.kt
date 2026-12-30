@@ -26,7 +26,8 @@ class SpokenNumbersTest {
         say("Account XX1234 may change, A2 paper.", "Account XX1234 may change, A2 paper.")
         say("9876543210", "nine eight seven six five four three two one zero")
         val hindi = "\u0906\u091c \u20b9381 \u092c\u091a\u0947 \u0939\u0948\u0902"
-        say(hindi, hindi)
+        say(hindi, "\u0906\u091c three hundred eighty-one rupees \u092c\u091a\u0947 \u0939\u0948\u0902")
+        say("\u20b92.5k, \u20b930k and \u20b91.2L", "two thousand five hundred rupees, thirty thousand rupees and one point two lakh rupees")
         say("", "")
     }
 }

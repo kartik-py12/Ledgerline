@@ -67,7 +67,7 @@ export class FakeClock implements Clock {
 
 export function testConfig(home: string, over: Partial<WorkerConfig> = {}): WorkerConfig {
   const base = defaultConfig({ LEDGERLINE_HOME: home } as NodeJS.ProcessEnv);
-  return { ...base, zone: ZONE, model: "opus", whatIfTimeoutMs: 300, ...over, caps: { ...base.caps, ...(over.caps ?? {}) } };
+  return { ...base, zone: ZONE, model: "opus", whatIfTimeoutMs: 300, ...over, caps: { ...base.caps, maxTurnsPerAsk: 8, maxBudgetUsdPerEpoch: 5, ...(over.caps ?? {}) } };
 }
 
 export const PHONE: DeviceInfo = {

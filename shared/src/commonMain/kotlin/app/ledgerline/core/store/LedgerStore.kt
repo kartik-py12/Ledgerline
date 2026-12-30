@@ -89,6 +89,10 @@ interface LedgerStore {
     // what each account was last seen to hold
     fun balanceChecks(): List<BalanceCheck>
     fun setBalanceChecks(all: List<BalanceCheck>)
+
+    // categories the assistant chose: txn id -> category id
+    fun suggestedCategories(): Map<String, String>
+    fun setSuggestedCategories(all: Map<String, String>)
 }
 
 /** A plain in-memory store for tests, previews and the desktop app. Not thread-safe. */
@@ -180,6 +184,9 @@ class InMemoryLedgerStore : LedgerStore {
     private var checks: List<BalanceCheck> = emptyList()
     override fun balanceChecks(): List<BalanceCheck> = checks
     override fun setBalanceChecks(all: List<BalanceCheck>) { checks = all.toList() }
+    private var suggested = emptyMap<String, String>()
+    override fun suggestedCategories(): Map<String, String> = suggested
+    override fun setSuggestedCategories(all: Map<String, String>) { suggested = all.toMap() }
 
     companion object {
         val NEWEST_FIRST: Comparator<Transaction> = compareByDescending<Transaction> { it.occurredAt }.thenBy { it.id }

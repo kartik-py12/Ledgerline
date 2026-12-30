@@ -23,6 +23,8 @@ export interface Caps {
   maxQueue: number;
   /** Payment texts read per local day. */
   readsPerDay: number;
+  /** Background runs a day that sort new payments and look for something worth telling the owner. */
+  reviewsPerDay: number;
   /** Waiting payment texts; the phone keeps the rest and sends them later. */
   maxReadQueue: number;
 }
@@ -67,10 +69,11 @@ export const DEFAULT_CAPS: Caps = {
   webSearchesPerAsk: 3,
   jobsPerDay: 4,
   eventCardsPerDay: 2,
-  maxTurnsPerAsk: 8,
-  maxBudgetUsdPerEpoch: 5,
+  maxTurnsPerAsk: 14,
+  maxBudgetUsdPerEpoch: 20,
   maxQueue: 5,
   readsPerDay: 150,
+  reviewsPerDay: 60,
   maxReadQueue: 20,
 };
 
@@ -95,9 +98,9 @@ export function defaultConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfi
     legacyHomes,
     offMarker: `${base}.off`,
     zone: env.LEDGERLINE_ZONE || "Asia/Kolkata",
-    model: env.LEDGERLINE_MODEL || "opus",
-    askEffort: (env.LEDGERLINE_EFFORT as EffortLevel) || "low",
-    jobEffort: "low",
+    model: env.LEDGERLINE_MODEL || "sonnet",
+    askEffort: (env.LEDGERLINE_EFFORT as EffortLevel) || "medium",
+    jobEffort: "medium",
     jobModel: env.LEDGERLINE_JOB_MODEL || undefined,
     readerModel: env.LEDGERLINE_READER_MODEL || "sonnet",
     caps: { ...DEFAULT_CAPS },
@@ -106,7 +109,7 @@ export function defaultConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfi
     epochContextTokens: 140_000,
     oldEpochRetentionMs: 30 * 24 * 3600_000,
     logRetentionMonths: 12,
-    replicaDetailMonths: 18,
+    replicaDetailMonths: 120,
     askTtlMs: 6 * 3600_000,
     whatIfTimeoutMs: 4000,
     claudeBin: env.LEDGERLINE_CLAUDE_BIN || undefined,

@@ -36,6 +36,8 @@ import { Supervisor, type FailCode, type Outcome, type Requester } from "./agent
 import { PaymentReader } from "./capture/reader.js";
 import { InsightStore, type InsightCard } from "./insights/store.js";
 import { Scheduler } from "./insights/scheduler.js";
+import { Reviewer } from "./insights/reviewer.js";
+import type { JobKind } from "./agent/prompt.js";
 import { deriveState, type AgentStateMsg } from "./state.js";
 
 export interface RuntimeContext {
@@ -73,6 +75,7 @@ interface Opened {
   supervisor: Supervisor;
   reader: PaymentReader;
   scheduler: Scheduler;
+  reviewer: Reviewer;
   token: string | null;
 }
 
@@ -174,6 +177,10 @@ export class LedgerlineWorker {
     const tools = buildTools({
       replica, notes, log, turns, clock: this.clock, zone: this.d.cfg.zone,
       whatIf: (amount, byDate) => this.whatIf(amount, byDate),
+      categorise: async (items) => {
+        await state.update((s) => items.forEach((i) => void (s.assigned[i.id] = i.category)));
+        for (const dev of this.devices.values()) this.sendCategories(dev);
+      },
     });
     const gate = new ToolGateImpl(turns, [...TOOL_NAMES], { webSearchesPerTurn: this.d.cfg.caps.webSearchesPerAsk, maxToolRounds: this.d.cfg.caps.maxTurnsPerAsk });
     const runtime = this.d.runtimeFactory({ token: token ?? "", paths: p, sessionStore: sessions });
@@ -202,14 +209,20 @@ export class LedgerlineWorker {
         stateChanged: () => this.emitState(),
       },
     });
+    const runJob = (k: JobKind, prompt: string) => (this.o?.token ? supervisor.runJob(k, prompt) : Promise.resolve(null));
+    const enabled = () => !this.off && !!this.o?.token;
+    const reviewer = new Reviewer({ clock: this.clock, zone: this.d.cfg.zone, replica, state, insights, runJob, publish: (card) => this.publish(card), enabled,
+      onError: (e) => void log.append({ ts: this.clock.now(), kind: "error", code: "review", text: e instanceof Error ? e.message : "review failed" }) });
     const scheduler = new Scheduler({
       clock: this.clock, zone: this.d.cfg.zone, state, insights, log,
-      runJob: (k, prompt) => (this.o?.token ? supervisor.runJob(k, prompt) : Promise.resolve(null)),
+      runJob,
       publish: (card) => this.publish(card),
       seq: () => replica.syncState().haveSeq,
-      enabled: () => !this.off && !!this.o?.token,
+      enabled,
+      hasPayments: () => replica.allTransactions().length > 0,
+      review: () => void reviewer.kick(),
     });
-    this.o = { dek, replica, log, notes, insights, state, sessions, turns, gate, supervisor, reader, scheduler, token };
+    this.o = { dek, replica, log, notes, insights, state, sessions, turns, gate, supervisor, reader, scheduler, reviewer, token };
     await this.maintenance();
     if (this.d.schedule) {
       scheduler.start();
@@ -224,6 +237,7 @@ export class LedgerlineWorker {
     if (!o) return;
     this.o = null;
     o.scheduler.stop();
+    o.reviewer.stop();
     await Promise.all([o.supervisor.shutdown(), o.reader.shutdown()]);
     await o.insights.flush();
     await o.state.flush();
@@ -293,6 +307,7 @@ export class LedgerlineWorker {
     }
     this.send(dev.id, this.stateMsg(dev.route));
     if (this.o && dev.scopes.includes("ledger.sync")) this.send(dev.id, { t: "ledger.sync.state", haveSeq: this.o.replica.syncState().haveSeq, schema: REPLICA_SCHEMA });
+    this.sendCategories(dev);
     void this.flushInsights(dev);
   }
 
@@ -387,7 +402,10 @@ export class LedgerlineWorker {
         } finally {
           this.releaseSync();
         }
+        await this.settleCategories();
+        this.sendCategories(dev);
         if (m.anomalies?.length) void o.scheduler.onAnomalies(m.anomalies);
+        if (this.d.schedule) void o.reviewer.kick();
         return;
       }
       case "ledger.ask": {
@@ -495,6 +513,22 @@ export class LedgerlineWorker {
   private failAsk(rs: Requester[], code: FailCode, detail?: { until?: number; message?: string }): void {
     this.toRequesters(rs, (r) => ({ t: "ledger.ask.failed", id: r.askId, code, until: detail?.until ?? null }));
     if (code === "usage_limited" || code === "auth_needed" || code === "budget_paused" || code === "agent_error") this.emitState();
+  }
+
+  /** The chosen categories the phone's ledger doesn't show yet. Repeated until it does, so none is lost while it is away. */
+  private sendCategories(dev: DeviceInfo): void {
+    const o = this.o;
+    if (!o || !dev.scopes.includes("ledger.sync") || !this.allowedRoute(dev)) return;
+    const items = Object.entries(o.state.get().assigned).map(([id, category]) => ({ id, category }));
+    if (items.length) this.send(dev.id, { t: "ledger.sync.categories", items: items.slice(0, 500) });
+  }
+
+  /** Forgets choices whose payment now has a category (ours or the owner's) or is gone. */
+  private async settleCategories(): Promise<void> {
+    const o = this.o;
+    if (!o) return;
+    const settled = Object.keys(o.state.get().assigned).filter((id) => o.replica.transaction(id)?.category !== null);
+    if (settled.length) await o.state.update((s) => settled.forEach((id) => delete s.assigned[id]));
   }
 
   private publish(card: InsightCard): void {

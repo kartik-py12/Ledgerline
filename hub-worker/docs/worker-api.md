@@ -108,10 +108,16 @@ model (default `sonnet`).
 ### Replica entities (`ledger.ops` → `entity`)
 
 `transaction {id, ts, amountPaise, direction, status, accountAlias, category, merchant, merchantKind,
-personLabel, method, tags, confidence, splitId}`, `goal`, `wish`, `account {alias, kind, balancePaise}`,
+personLabel, upiId, reference, note, goalId, seenIn, needsReview, method, tags, confidence, splitId}`, `category {name, kind}`, `goal`, `wish`, `account {alias, kind, balancePaise, last4}`,
 `pocket`, `split_balance {personLabel, netPaise}`, `month_agg`. Plan block in `ledger.sync.end.plan`
-(`src/replica/schema.ts` `PlanSchema`). Never sent (§9) and dropped if present: UTR, VPA, account
-numbers, phone, email, raw text, evidence. Identifier-shaped text inside allowed fields is redacted.
+(`src/replica/schema.ts` `PlanSchema`). Never sent (§9) and dropped if present: PIN, password,
+one-time code, CVV, raw text, location.
+
+### Suggested categories (`ledger.sync.categories`, worker → phone)
+
+Categories the assistant chose for payments that have none. The phone uses them only where the owner has no
+choice or rule of their own, and the next sync brings the category back, which settles the suggestion.
+The exact fields are `SyncCategories` in `src/ipc/protocol.ts`.
 
 ### `agent.state`
 

@@ -20,11 +20,11 @@ test("speech rounding and exact card amounts (Indian grouping)", () => {
 
 test("speech shape checks", () => {
   assert.deepEqual(speechProblems("About ₹30k. You can buy it by 12 Feb."), []);
-  assert.ok(speechProblems("One. Two. Three.").some((p) => p.includes("sentences")));
-  assert.ok(speechProblems("word ".repeat(40)).some((p) => p.includes("words")));
+  assert.ok(speechProblems("One. Two. Three. Four.").some((p) => p.includes("sentences")));
+  assert.ok(speechProblems("word ".repeat(61)).some((p) => p.includes("words")));
   assert.ok(speechProblems("**Bold** answer").some((p) => p.includes("markdown")));
   assert.ok(speechProblems("See https://example.com").length > 0);
-  assert.equal(trimSpeech("A. B. C."), "A. B.");
+  assert.equal(trimSpeech("A. B. C. D."), "A. B. C.");
   assert.deepEqual(parseAmounts("₹30k and Rs. 420 and 1.2 lakh rupees"), [3000000, 42000, 12000000]);
   assert.ok(isRoundingOf(3000000, [2990000]));
   assert.ok(!isRoundingOf(3500000, [2990000]));

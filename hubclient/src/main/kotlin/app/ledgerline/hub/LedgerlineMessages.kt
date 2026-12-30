@@ -218,6 +218,8 @@ sealed interface LedgerIn {
         val announce: Boolean = false,
     ) : LedgerIn
 
+    /** Categories the assistant chose: the replica's transaction id to a category name. */
+    data class Categories(val items: Map<String, String>) : LedgerIn
     data class AskQueued(val id: String, val position: Int, val etaMs: Long) : LedgerIn
     data class AnswerProgress(val id: String, val stage: String) : LedgerIn
     data class Answered(val answer: Answer) : LedgerIn
@@ -261,6 +263,10 @@ sealed interface LedgerIn {
                     planAccepted = o.b("planAccepted") ?: false,
                     enabled = o.b("enabled") ?: false,
                     announce = o["ok"] == null,
+                )
+                "ledger.sync.categories" -> Categories(
+                    (o["items"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+                        .mapNotNull { i -> i.s("id")?.let { id -> i.s("category")?.let { id to it } } }.toMap(),
                 )
                 "ledger.ask.queued" -> AskQueued(o.s("id") ?: "", o.l("position")?.toInt() ?: 0, o.l("etaMs") ?: 0)
                 "ledger.answer.progress" -> AnswerProgress(o.s("id") ?: "", o.s("stage") ?: "thinking")

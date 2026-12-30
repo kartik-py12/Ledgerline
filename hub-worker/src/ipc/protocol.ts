@@ -27,7 +27,7 @@ export const REGISTER = {
     "stt.*", "tts.*",
   ],
   outbound: [
-    "ledger.sync.state", "ledger.ask.queued", "ledger.answer", "ledger.answer.progress", "ledger.ask.failed",
+    "ledger.sync.state", "ledger.sync.categories", "ledger.ask.queued", "ledger.answer", "ledger.answer.progress", "ledger.ask.failed",
     "ledger.forgotten", "ledger.notes", "plan.whatIf.request", "insights.push", "insights.list.result",
     "agent.state", "agent.log", "capture.read.result", "capture.read.failed", "stt.*", "tts.*",
   ],

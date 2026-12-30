@@ -1,9 +1,9 @@
 package app.ledgerline.hub
 
 /**
- * Writes the numbers in an English text as English words before it is spoken. The Indian voices read
- * digits in Hindi ("\u20b9381" becomes "teen sau ikyaasi rupaye") even inside an English sentence. Text with
- * Devanagari in it is left alone: there the Hindi reading is right.
+ * Writes the numbers in a text as English words before it is spoken, with Indian grouping (thousand, lakh,
+ * crore). The Indian voices read digits in Hindi ("\u20b9381" becomes "teen sau ikyaasi rupaye"), and the owner
+ * wants numbers in English in every language, Hindi sentences included.
  */
 object SpokenNumbers {
     private val ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen " +
@@ -13,7 +13,7 @@ object SpokenNumbers {
     private const val MONTH = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
     private const val NUM = """\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?"""
 
-    private val MONEY = Regex("""(-)?(?:\u20b9|\bRs\.?)\s?($NUM)(?:\s?(lakh|crore|thousand)\b)?""", RegexOption.IGNORE_CASE)
+    private val MONEY = Regex("""(-)?(?:\u20b9|\bRs\.?)\s?($NUM)(?:\s?(lakhs?|crores?|thousand|k|L|Cr)\b)?""", RegexOption.IGNORE_CASE)
     private val DATE = Regex("""\b(\d{1,2})(?:st|nd|rd|th)?\s$MONTH\b(?:,?\s((?:19|20)\d{2})\b)?""")
     private val TIME = Regex("""\b(\d{1,2}):(\d{2})\b""")
     private val ORDINAL = Regex("""\b(\d{1,3})(?:st|nd|rd|th)\b""")
@@ -21,7 +21,6 @@ object SpokenNumbers {
     private val PLAIN = Regex("""(?<![\w.,])(?:$NUM)(?![\w]|[.,]\d)""")
 
     fun of(text: String): String {
-        if (text.any { it in '\u0900'..'\u097F' }) return text
         return text
             .replace(MONEY) { m -> (if (m.groupValues[1].isEmpty()) "" else "minus ") + money(m.groupValues[2], m.groupValues[3]) }
             .replace(DATE) { m ->
@@ -40,7 +39,11 @@ object SpokenNumbers {
     }
 
     private fun money(n: String, unit: String): String {
-        if (unit.isNotEmpty()) return decimal(n) + " " + unit.lowercase() + " rupees"
+        if (unit.isNotEmpty()) {
+            // "\u20b92.5k" is a sum of money people say in full: two thousand five hundred.
+            if (unit.lowercase() == "k") return money(java.math.BigDecimal(n.replace(",", "")).movePointRight(3).stripTrailingZeros().toPlainString(), "")
+            return decimal(n) + " " + (if (unit.startsWith("l", true)) "lakh" else if (unit.startsWith("c", true)) "crore" else "thousand") + " rupees"
+        }
         val (whole, part) = split(n)
         val rupees = whole.toLongOrNull() ?: return decimal(n) + " rupees"
         val paise = part.padEnd(2, '0').take(2).toInt()

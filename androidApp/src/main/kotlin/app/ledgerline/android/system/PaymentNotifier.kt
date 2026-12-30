@@ -156,27 +156,35 @@ class HeldAnswerNotifier(private val context: Context, private val smallIcon: In
     private val nm = context.getSystemService(NotificationManager::class.java)
 
     fun post(question: String, outcome: app.ledgerline.ui.data.AskOutcome) {
-        val manager = nm ?: return
         val text = when (outcome) {
             is app.ledgerline.ui.data.AskOutcome.Answer -> outcome.speech
             is app.ledgerline.ui.data.AskOutcome.Failed -> outcome.message
             else -> return
         }
+        show("held-" + question.hashCode(), question.take(60), text, LockScreen.ANSWER)
+    }
+
+    /** Something the assistant noticed by itself; tapping opens Ask to follow up. The same card shows once. */
+    fun insight(card: app.ledgerline.hub.InsightCard) =
+        show("insight-" + card.id, card.title.ifBlank { LockScreen.TITLE }, card.body.ifBlank { card.speech.orEmpty() }, LockScreen.INSIGHT)
+
+    private fun show(tag: String, title: String, text: String, onLockScreen: String) {
+        val manager = nm ?: return
         val n = Notification.Builder(context, PaymentNotificationContract.CHANNEL_ID)
             .setSmallIcon(smallIcon)
-            .setContentTitle(question.take(60))
+            .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setAutoCancel(true)
             .setLocalOnly(false)
-            .setContentIntent(PendingIntent.getActivity(context, question.hashCode(), openTxn("", ACTION_ASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setContentIntent(PendingIntent.getActivity(context, tag.hashCode(), openTxn("", ACTION_ASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(
                 Notification.Builder(context, PaymentNotificationContract.CHANNEL_ID).setSmallIcon(smallIcon)
-                    .setContentTitle(LockScreen.TITLE).setContentText(LockScreen.ANSWER).build(),
+                    .setContentTitle(LockScreen.TITLE).setContentText(onLockScreen).build(),
             )
             .build()
-        manager.notify("held-" + question.hashCode(), PaymentNotificationContract.NOTIFICATION_ID + 1, n)
+        manager.notify(tag, PaymentNotificationContract.NOTIFICATION_ID + 1, n)
     }
 
     companion object {
@@ -189,4 +197,5 @@ object LockScreen {
     const val TITLE = "Ledgerline"
     const val PAYMENT = "New payment captured"
     const val ANSWER = "Your answer is ready"
+    const val INSIGHT = "Something new about your money"
 }

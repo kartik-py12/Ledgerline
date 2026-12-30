@@ -141,6 +141,7 @@ class AppGraph(
         scope, writer, hub, mapper, watchSender, capture, log = { Log.i(TAG, it) },
         onHeldAnswer = { held, ev -> heldAnswers.post(held.text, HubBridge.outcome(held.text, ev, System.currentTimeMillis(), held = false)) },
         onPayments = { batch -> notifier?.post(batch) },
+        onInsights = { cards -> cards.forEach(heldAnswers::insight) },
     ).also { controllerRef = it }
 
     val watchHandler = WatchMessageHandler(writer, controller, now = System::currentTimeMillis, idOf = mapper::opaqueTxnId)

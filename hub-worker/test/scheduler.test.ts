@@ -37,6 +37,7 @@ async function setup(start: number, results: (k: JobKind) => Outcome | null = ()
     publish: (c) => published.push(c.kind),
     seq: () => 42,
     enabled: () => true,
+    hasPayments: () => true,
   });
   return { t, clock, state, insights, s, runs, published };
 }

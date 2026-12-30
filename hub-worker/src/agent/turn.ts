@@ -57,6 +57,11 @@ export class TurnContext {
     return id;
   }
 
+  /** Records what the turn was told up front (the briefing) under a fixed id. */
+  recordGiven(id: string, value: unknown): void {
+    this.results.set(id, { id, tool: "briefing", values: collectNumbers(value), origin: "ledger" });
+  }
+
   /** Records a web result (search or fetch) under its tool_use id. */
   recordWeb(toolUseId: string, tool: string, text: string): void {
     this.results.set(toolUseId, { id: toolUseId, tool, values: new Set(rupeeNumbersInText(text)), origin: "web" });

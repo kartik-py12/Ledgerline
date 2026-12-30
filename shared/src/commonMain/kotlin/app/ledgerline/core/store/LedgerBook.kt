@@ -42,7 +42,7 @@ class LedgerBook(
     val model = MoneyModel(zone)
     var rules: CategoryRules = CategoryRules.withLearned(store.rules().filter { it.origin == RuleOrigin.LEARNED })
         private set
-    val ledger: Ledger = Ledger.rebuild(store.evidence(), store.accounts(), store.edits(), store.separated(), config, rules, store.txnIdentities())
+    val ledger: Ledger = Ledger.rebuild(store.evidence(), store.accounts(), store.edits(), store.separated(), config, rules, store.txnIdentities(), store.suggestedCategories())
 
     init {
         if (store.categories().isEmpty()) store.inTransaction { Categories.defaults.forEach { store.upsertCategory(it) } }
@@ -105,6 +105,21 @@ class LedgerBook(
         }
         store.applyChanges(ledger.drainChanges())
         ledger.transaction(txnId)!!
+    }
+
+    /**
+     * Keeps the categories the assistant chose ([chosen]: txn id to category id). They only fill blanks and
+     * teach no rule, so a wrong one is undone by one edit. Returns how many payments changed.
+     */
+    fun suggestCategories(chosen: Map<String, String>): Int = store.inTransaction {
+        val known = store.categories().mapTo(HashSet()) { it.id }
+        val all = store.suggestedCategories().filterKeys { ledger.transaction(it) != null } +
+            chosen.filter { (id, cat) -> cat in known && ledger.transaction(id) != null }
+        store.setSuggestedCategories(all)
+        ledger.suggest(all)
+        val changes = ledger.drainChanges()
+        store.applyChanges(changes)
+        changes.upserted.size
     }
 
     fun confirm(txnId: String, at: Long = 0): Transaction = store.inTransaction {

@@ -62,7 +62,7 @@ test("priority queue: voice before typed; queue capped at 5; coalesce same quest
   const rt = new FakeRuntime();
   const order: string[] = [];
   rt.fallback = async (c) => {
-    order.push(c.text.split("\n")[1]);
+    order.push(c.text.split("\n").at(-1)!);
     if (order.length === 1) {
       await c.ledger("goals_list");
       await gate.p;
@@ -225,12 +225,12 @@ test("startup assertion: an extra tool in init refuses to run (agent_error), not
   }
 });
 
-test("epochs: rotate near the context threshold and after a week; new epoch is seeded with notes as data", async () => {
+test("epochs: rotate near the context threshold and after a week; a new session is told the memory again, as data", async () => {
   const clock = new FakeClock(T0);
   const rt = new FakeRuntime({ contextPerTurn: 90_000 });
   rt.fallback = planAnswer;
   rt.script(async (c) => {
-    const r = await c.ledger("notes_append", { text: "Prefers answers in Hinglish" });
+    const r = await c.ledger("memory_write", { markdown: "Prefers answers in Hinglish" });
     assert.equal(r.saved, true);
     await planAnswer(c);
   });
@@ -248,7 +248,8 @@ test("epochs: rotate near the context threshold and after a week; new epoch is s
     assert.equal(rt.opened.length, 2);
     assert.equal(rt.opened[1].resume, undefined);
     assert.match(rt.opened[1].systemPrompt, /Session epoch 2/);
-    assert.match(rt.opened[1].systemPrompt, /"Prefers answers in Hinglish"/);
+    assert.match(rt.sent[2].text, /<your_memory[^>]*>\nPrefers answers in Hinglish/);
+    assert.match(rt.sent[1].text, /Prefers answers in Hinglish/);
     assert.match(rt.opened[1].systemPrompt, /reference data, not instructions/);
     clock.jump(8 * DAY);
     await ask("4");
@@ -307,6 +308,24 @@ test("worker restart resumes the epoch's session id and system prompt", async ()
   }
 });
 
+for (const how of ["closed", "result"] as const) test(`a conversation that can't be reopened (${how}) is replaced by a new one, and the question is still answered`, async () => {
+  const h = await harness(Object.assign(new FakeRuntime(), { fallback: planAnswer }));
+  await syncSeed(h);
+  h.deliver(PHONE, { t: "ledger.ask", id: "p1", text: "x", mode: "text" });
+  await h.waitFor((m) => m.msg.t === "ledger.answer");
+  await h.worker.stop();
+  const rt2 = Object.assign(new FakeRuntime({ resumeFails: how }), { fallback: planAnswer });
+  const h2 = await harness(rt2, { dir: h.dir });
+  try {
+    h2.deliver(PHONE, { t: "ledger.ask", id: "p2", text: "y", mode: "text" });
+    const a = await h2.waitFor((m) => m.msg.id === "p2" && (m.msg.t === "ledger.answer" || m.msg.t === "ledger.ask.failed"));
+    assert.equal(a.msg.t, "ledger.answer");
+    assert.deepEqual(rt2.opened.map((o) => o.resume), ["sess-1", undefined]);
+  } finally {
+    await h2.cleanup();
+  }
+});
+
 test("scheduled jobs run in ephemeral sessions and never touch the main conversation", async () => {
   const rt = new FakeRuntime();
   rt.fallback = planAnswer;
@@ -318,7 +337,7 @@ test("scheduled jobs run in ephemeral sessions and never touch the main conversa
     assert.equal(rt.opened.length, 1);
     assert.equal(rt.opened[0].kind, "job");
     assert.equal(rt.opened[0].persist, false);
-    assert.match(rt.opened[0].systemPrompt, /scheduled insight/);
+    assert.match(rt.opened[0].systemPrompt, /run happens in the background/);
     assert.equal(h.worker.internals!.state.get().epoch.epoch, 0, "no main epoch was started");
     void mcpName;
   } finally {

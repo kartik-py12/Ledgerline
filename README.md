@@ -33,7 +33,7 @@ So Ledgerline never trusts one source. Every source produces **evidence**; a mat
 | **Goals and wishlist** | Goals with a reason and a date. Wishes sorted into **Buy now**, **Plan for it** (a daily set-aside and a date) and **Someday**, from real free cash. "Can I afford this?" answers with the trade-off. |
 | **Shared** | Splitwise-style groups, exact paise splits, debt simplification, settle up through your own UPI app. Ledgerline never moves money. |
 | **Watch** | A ring tile, recent payments, quick add with the rotating bezel, goals, "Can I buy it?", push-to-talk Ask, and a pause button. |
-| **Ask (optional)** | Questions answered by one long-running Claude Code session on your own Mac, reached over the [Wristline](https://github.com/kartik-py12/wristline) hub. It only gets a minimised copy of the ledger and every number it says must come from the phone's own maths. |
+| **Ask (optional)** | Questions answered by one long-running Claude Code session on your own Mac, reached over the [Wristline](https://github.com/kartik-py12/wristline) hub. It gets your full payment history, sorts new payments into categories, keeps its own notes and points things out by itself. Every number it says is checked against the ledger or worked out by code. |
 
 ![More screens](docs/images/screens-2.png)
 
@@ -56,7 +56,7 @@ flowchart LR
   X -->|no match| T[New transaction]
   L & R & T --> P[Money model: safe to spend, goals, wishlist]
   P --> W[Watch tile and app]
-  P --> Q[Optional: minimised replica to your Mac]
+  P --> Q[Optional: encrypted copy on your Mac]
 ```
 
 What the Accessibility service **never** does: read password or PIN fields, read apps outside the allow-list, perform taps or gestures, or keep the raw screen after parsing. Bank apps that object to accessibility services can be put on a quiet list, or capture can be paused in one tap.
@@ -66,7 +66,7 @@ What the Accessibility service **never** does: read password or PIN fields, read
 - The personal ledger lives only on the phone, in SQLite encrypted with SQLCipher; the key is wrapped by the Android Keystore.
 - The sharing server stores only what you share: groups, splits and settlements. It rejects UTRs, account numbers and long digit runs outright.
 - The watch receives scrubbed payee names and opaque ids.
-- The Mac assistant is off by default, home Wi-Fi only by default, and gets a minimised replica (no UTRs, UPI ids or account numbers; friends appear as pseudonyms). Turning it off deletes the Mac's copy, even if the phone is away from home at that moment.
+- The Mac assistant is off by default, home Wi-Fi only by default, and keeps an encrypted copy of the ledger: every payment with its payee, UPI ID, bank reference and notes, plus the last four digits of accounts. What it reads to answer you goes to Claude under your own account. PINs, passwords, one-time codes and the raw text of messages are not part of that copy. Turning it off deletes the Mac's copy, even if the phone is away from home at that moment.
 
 ## Architecture
 

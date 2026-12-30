@@ -117,44 +117,36 @@ class EndToEndTest {
         assertEquals(setOf("₹150 · Chai Wala", "₹4,500 · Asha Verma"), batch.alerts.map { it.title }.toSet())
         assertEquals("2 payments · ₹4,650", batch.summary)
 
-        // 5. Mac replica: passes the hub worker's own minimiser rules.
+        // 5. Mac replica: everything about the payments, and none of the keys the hub worker refuses.
         val rules = WorkerRules.load()
         val replica = rig.writer.read { ReplicaMapper(ByteArray(32) { 9 }).map(it, rig.now) }.snapshot
         val docs = replica.entities().values.flatMap { it.values } + listOfNotNull(replica.planJson())
         val everything = docs.joinToString("\n")
-        for (secret in listOf(chaiUtr, ashaUtr, "chai.wala", "asha.verma@", "1234", chai.id)) assertFalse("replica leaks $secret", everything.contains(secret))
-        val keys = mutableListOf<String>(); val texts = mutableListOf<String>()
+        for (fact in listOf(chaiUtr, ashaUtr, "chai.wala@okaxis", "asha.verma@oksbi")) assertTrue("the assistant isn't told $fact", everything.contains(fact))
+        val keys = mutableListOf<String>()
         fun walk(e: JsonElement, key: String?) {
             when (e) {
                 is JsonObject -> e.forEach { (k, v) -> keys += k; walk(v, k) }
                 is JsonArray -> e.forEach { walk(it, key) }
-                is JsonPrimitive -> if (e.isString && key?.endsWith("id", ignoreCase = true) != true) texts += e.content // ids are opaque keyed hashes
+                is JsonPrimitive -> Unit
             }
         }
         docs.forEach { walk(it, null) }
         assertTrue("the replica has transactions", replica.transactions.size == 2)
         assertEquals(emptyList<String>(), keys.filter { it in rules.forbiddenKeys })
-        for (t in texts) for ((name, re) in rules.patterns) assertFalse("$name matches replica text '$t'", re.containsMatchIn(t))
         assertTrue(replica.transactions.any { it.merchant == "Chai Wala" })
     }
 
-    /** The worker's rules (hub-worker/src/replica/schema.ts FORBIDDEN_KEYS, util/text.ts *_RE), read from the source. */
-    private class WorkerRules(val forbiddenKeys: Set<String>, val patterns: Map<String, Regex>) {
+    /** The keys the worker refuses (hub-worker/src/replica/schema.ts FORBIDDEN_KEYS), read from the source. */
+    private class WorkerRules(val forbiddenKeys: Set<String>) {
         companion object {
             fun load(): WorkerRules {
-                val root = generateSequence(File("").absoluteFile) { it.parentFile }.firstOrNull { File(it, "hub-worker/src/util/text.ts").isFile }
+                val root = generateSequence(File("").absoluteFile) { it.parentFile }.firstOrNull { File(it, "hub-worker/src/replica/schema.ts").isFile }
                     ?: throw AssertionError("hub-worker sources not found above ${File("").absolutePath}")
-                val text = File(root, "hub-worker/src/util/text.ts").readText()
-                val patterns = Regex("""export const (VPA_RE|LONG_DIGITS_RE|MASKED_ACCOUNT_RE) = /(.+)/([a-z]*);""").findAll(text).associate { m ->
-                    val flags = if ('i' in m.groupValues[3]) setOf(RegexOption.IGNORE_CASE) else emptySet()
-                    m.groupValues[1] to Regex(m.groupValues[2], flags)
-                }
-                check(patterns.size == 3) { "worker patterns changed: ${patterns.keys}" }
-                val schema = File(root, "hub-worker/src/replica/schema.ts").readText()
-                val block = schema.substringAfter("export const FORBIDDEN_KEYS = new Set([").substringBefore("]);")
+                val block = File(root, "hub-worker/src/replica/schema.ts").readText().substringAfter("export const FORBIDDEN_KEYS = new Set([").substringBefore("]);")
                 val keys = Regex("\"([^\"]+)\"").findAll(block).map { it.groupValues[1] }.toSet()
-                check("utr" in keys && "vpa" in keys) { "worker FORBIDDEN_KEYS changed" }
-                return WorkerRules(keys, patterns)
+                check("upiPin" in keys && "rawText" in keys) { "worker FORBIDDEN_KEYS changed" }
+                return WorkerRules(keys)
             }
         }
     }

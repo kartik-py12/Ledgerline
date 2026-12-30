@@ -41,6 +41,8 @@ export interface FakeOptions {
   web?: FakeWeb;
   /** Context tokens reported per result (cumulative growth simulates a long session). */
   contextPerTurn?: number;
+  /** Opening an earlier conversation fails, as when its files are gone. */
+  resumeFails?: "closed" | "result";
   costPerTurn?: number;
 }
 
@@ -108,6 +110,12 @@ export class FakeSession implements AgentSession {
 
   private async run(msg: { uuid: string; text: string }): Promise<void> {
     await Promise.resolve();
+    const lost = "No conversation found with session ID";
+    if (this.spec.resume && this.rt.opts.resumeFails === "closed") return this.crash(lost);
+    if (this.spec.resume && this.rt.opts.resumeFails === "result") {
+      // What the CLI really sends: an error result that names no message, and no init before it.
+      return this.push({ type: "result", uuids: [], isError: true, subtype: "error_during_execution", text: "", errors: [lost], costUsd: 0, inputTokens: 0, outputTokens: 0, contextTokens: 0, sessionId: this.sessionId });
+    }
     if (!this.initSent) {
       this.initSent = true;
       const tools = [...this.spec.builtinTools, ...this.spec.tools.map((t) => mcpName(t.name)), ...(this.rt.opts.extraInitTools ?? [])];

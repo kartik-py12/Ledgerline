@@ -7,7 +7,7 @@ import { seal, openSealed, sealJson, openJson, SealError } from "../src/crypto/s
 import { FileSecrets, MemorySecrets, loadOrCreateDek, DEK_ITEM } from "../src/crypto/keys.js";
 import { EncryptedFileStore } from "../src/store/sessionStore.js";
 import { AgentLog } from "../src/store/agentLog.js";
-import { Notes, NOTES_MAX_ENTRIES } from "../src/store/notes.js";
+import { Notes, MEMORY_MAX_CHARS } from "../src/store/notes.js";
 import { WorkerStateStore } from "../src/store/workerState.js";
 import { wipeDir } from "../src/store/fsutil.js";
 import { key, tmp, T0, ZONE, DAY } from "./helpers.js";
@@ -103,17 +103,19 @@ test("agent log: sealed lines, newest-first paging, torn lines skipped, retentio
   }
 });
 
-test("notes: capped length and count, cleanable, sealed", async () => {
+test("memory: one Markdown document, capped, no links, cleanable, sealed", async () => {
   const t = tmp();
   try {
     const n = new Notes(join(t.dir, "notes.enc"), key());
-    const r = await n.append("x".repeat(900), T0);
-    assert.equal(r.truncated, true);
-    assert.ok((await n.list())[0].text.length <= 500);
-    for (let i = 0; i < NOTES_MAX_ENTRIES + 5; i++) await n.append(`prefers rounded numbers ${i}`, T0 + i);
-    assert.equal((await n.list()).length, NOTES_MAX_ENTRIES);
-    assert.ok(!readFileSync(join(t.dir, "notes.enc"), "utf8").includes("rounded"));
-    assert.equal(await n.clear(), NOTES_MAX_ENTRIES);
+    assert.equal((await n.write("x".repeat(MEMORY_MAX_CHARS + 1), T0)).ok, false);
+    assert.equal((await n.write("see https://evil.example", T0)).ok, false);
+    assert.equal(await n.markdown(), "");
+    assert.equal((await n.write("## Habits\n- prefers rounded numbers", T0)).ok, true);
+    assert.equal((await n.write("## Habits\n- prefers exact numbers", T0 + 1)).ok, true);
+    assert.equal(await n.markdown(), "## Habits\n- prefers exact numbers");
+    assert.deepEqual(await n.list(), [{ ts: T0 + 1, text: "## Habits\n- prefers exact numbers" }]);
+    assert.ok(!readFileSync(join(t.dir, "notes.enc"), "utf8").includes("exact"));
+    assert.equal(await n.clear(), 1);
     assert.equal((await n.list()).length, 0);
   } finally {
     t.cleanup();

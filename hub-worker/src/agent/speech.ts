@@ -1,12 +1,12 @@
 /**
- * Shaping answers for speech (§7): two sentences, ≤35 words, rounded amounts, no markdown,
+ * Shaping answers for speech (§7): three sentences, ≤60 words, rounded amounts, no markdown,
  * and parsing of currency amounts so the validator can check them against tool results.
  */
 import { sentenceCount, wordCount } from "../util/text.js";
 import { foldText } from "./numbers.js";
 
-export const SPEECH_MAX_WORDS = 35;
-export const SPEECH_MAX_SENTENCES = 2;
+export const SPEECH_MAX_WORDS = 60;
+export const SPEECH_MAX_SENTENCES = 3;
 
 /** "₹420", "₹2.5k", "₹30k", "₹1.2 lakh", "₹3 crore". Rounded the way people say it. */
 export function rupeesForSpeech(paise: number): string {
@@ -60,7 +60,7 @@ export function speechProblems(s: string): string[] {
   return out;
 }
 
-/** Cuts to the first two sentences and 35 words; used only on the final, lenient attempt. */
+/** Cuts to the first three sentences and 60 words; used only on the final, lenient attempt. */
 export function trimSpeech(s: string): string {
   const plain = stripMarkdown(s);
   const sentences = plain.split(/(?<=[.!?।])\s+/).filter(Boolean).slice(0, SPEECH_MAX_SENTENCES).join(" ");
