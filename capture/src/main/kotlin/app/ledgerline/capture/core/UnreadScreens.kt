@@ -42,9 +42,12 @@ class UnreadScreens(
         val snap = ScreenSnapshot.of(tree)
         if (snap.hadPasswordNode) return Source.NONE
         if (UnreadTexts.hasAmount(snap.text)) return Source.TREE
-        // An app that hides its text leaves a few descriptions ("Back", "Help"); one that doesn't has plenty and simply shows no amount.
-        return if (snap.text.length < HIDDEN_TEXT_CHARS) Source.PICTURE else Source.NONE
+        // Only what the nodes show counts. Descriptions don't: an app that hides its text can still label
+        // every part of the screen for its own tests ("transactionStatusSuccessRoot").
+        return if (shownChars(tree) < HIDDEN_TEXT_CHARS) Source.PICTURE else Source.NONE
     }
+
+    private fun shownChars(n: ScreenNode): Int = (n.text?.trim()?.length ?: 0) + n.children.sumOf(::shownChars)
 
     fun treeText(tree: ScreenNode): String = ScreenSnapshot.of(tree).text
 

@@ -40,6 +40,18 @@ class UnreadScreensTest {
         assertEquals("paused", Source.NONE, source(hidden()))
     }
 
+    /** The shape of Slice's real result page: no text at all, but a long test label on every part. */
+    @Test fun labelsForTheAppsOwnTestsAreNotText() {
+        val labels = listOf(
+            "transactionStatusV2Root", "transactionStatusSuccessRoot", "transactionStatusTerminalLottie_view", "terminal_branding_icon_view",
+            "view_details_cta", "depositswidgetaction_list_item", "transaction_status_close_btn",
+        )
+        val page = ScreenNode(children = labels.map { ScreenNode(viewIdResourceName = it, contentDescription = it) })
+        assertEquals(Source.PICTURE, source(page))
+        assertEquals("the PIN page stays unread", Source.NONE, source(page, activity = "org.npci.upi.security.pinactivitycomponent.GetCredential"))
+        assertEquals(Source.NONE, source(ScreenNode(children = page.children + ScreenNode(isPassword = true))))
+    }
+
     @Test fun aPopupDoesNotHideWhichPageItIsOn() {
         assertEquals(listOf(true, false, false), listOf("org.npci.upi.Pin", "android.app.Dialog", "Toast").map(UnreadScreens::isActivity))
     }
