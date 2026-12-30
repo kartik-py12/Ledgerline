@@ -1,0 +1,196 @@
+package app.ledgerline.ui.screens.accounts
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import app.ledgerline.core.AccountKind
+import app.ledgerline.core.Source
+import app.ledgerline.ui.Fmt
+import app.ledgerline.ui.components.Caps
+import app.ledgerline.ui.components.EmptyLine
+import app.ledgerline.ui.components.EmptyState
+import app.ledgerline.ui.components.Header
+import app.ledgerline.ui.components.HighlightNumber
+import app.ledgerline.ui.components.Rule
+import app.ledgerline.ui.components.Stamp
+import app.ledgerline.ui.components.TextAction
+import app.ledgerline.ui.data.LedgerRepository
+import app.ledgerline.ui.state.Presenter
+import app.ledgerline.ui.state.RowContext
+import app.ledgerline.ui.theme.Ledger
+import app.ledgerline.ui.theme.Space
+import kotlinx.coroutines.CoroutineScope
+
+data class AccountRow(
+    val id: String,
+    val stamp: String,
+    val name: String,
+    val line: String,
+    val balancePaise: Long?,
+    val spendable: Boolean,
+    /** Source letter to: seen in the last 7 days (true) / seen before (false) / never (absent). */
+    val coverage: Map<Char, Boolean>,
+    val note: String?,
+)
+
+sealed interface AccountsUiState {
+    data object Loading : AccountsUiState
+    data object Empty : AccountsUiState
+    data class Content(
+        val spendablePaise: Long,
+        val rows: List<AccountRow>,
+        val cashTracked: Boolean,
+        val mismatch: String?,
+        val footer: String,
+    ) : AccountsUiState
+}
+
+interface AccountsActions {
+    fun back() {}
+    fun addCash() {}
+    fun fixBalance() {}
+}
+
+class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private val mismatch: String? = null) :
+    Presenter<AccountsUiState>(repo, scope, AccountsUiState.Loading), AccountsActions {
+    override fun errorState(e: Throwable) = AccountsUiState.Empty
+
+    override fun build(): AccountsUiState {
+        val accounts = repo.accounts().filterNot { it.archived }
+        if (accounts.isEmpty()) return AccountsUiState.Empty
+        val balances = repo.balances()
+        val now = repo.now()
+        val txns = repo.transactions()
+        val rows = accounts.filter { it.kind != AccountKind.CASH }.map { a ->
+            val ev = txns.filter { it.accountId == a.id }.flatMap { repo.evidenceOf(it.id) }
+            val cov = HashMap<Char, Boolean>()
+            for (e in ev) {
+                if (e.source == Source.MANUAL) continue
+                val l = RowContext.letter(e.source)
+                cov[l] = (cov[l] ?: false) || now - e.seenAt < 7 * 86_400_000L
+            }
+            val words = listOfNotNull(
+                if ('S' in cov) "${a.name.substringBefore(' ')} app" else null,
+                if ('N' in cov) "notifications" else null,
+                if ('E' in cov) "email" else null,
+                if ('B' in cov) "statement" else null,
+            )
+            AccountRow(
+                a.id, a.name.split(' ').let { w -> if (w.size > 1) (w[0].take(1) + w[1].take(1)) else a.name.take(2) }.uppercase(),
+                a.name,
+                listOfNotNull(a.last4?.let { "XX$it" }, words.joinToString(", ").ifEmpty { null }).joinToString(" · "),
+                balances[a.id], a.spendable, cov,
+                if (!a.spendable) "Card dues · not counted as spendable" else if ('B' !in cov) "No statement link" else null,
+            )
+        }
+        val lastStatement = txns.flatMap { repo.evidenceOf(it.id) }.filter { it.source == Source.ACCOUNT_AGGREGATOR && it.seenAt <= now }.maxByOrNull { it.seenAt }
+        val footer = "Balances are worked out from opening balance + every payment seen." +
+            (lastStatement?.let { " Last checked against a statement: ${it.accountHint?.let { h -> if (h.contains("5678")) "SBI" else "Slice" } ?: ""} ${Fmt.shortDate(Fmt.date(it.seenAt))}." } ?: "")
+        return AccountsUiState.Content(
+            spendablePaise = accounts.filter { it.spendable }.sumOf { balances[it.id] ?: 0 },
+            rows = rows,
+            cashTracked = accounts.any { it.kind == AccountKind.CASH },
+            mismatch = mismatch,
+            footer = footer,
+        )
+    }
+}
+
+@Composable
+fun AccountsScreen(state: AccountsUiState, actions: AccountsActions) {
+    val c = Ledger.colors
+    val t = Ledger.type
+    Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
+        Header("Accounts", onBack = actions::back)
+        when (state) {
+            AccountsUiState.Loading -> { Spacer(Modifier.height(30.dp)); Rule(); repeat(4) { EmptyLine(height = 76.dp) } }
+            AccountsUiState.Empty -> EmptyState("No accounts yet", "Add the accounts you pay from. I only need a name and the last 4 digits to match payments.", action = "Add an account")
+            is AccountsUiState.Content -> {
+                Spacer(Modifier.height(20.dp))
+                Text("SPENDABLE NOW", style = t.caps, modifier = Modifier.padding(horizontal = Space.margin))
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.padding(horizontal = Space.margin)) { HighlightNumber(state.spendablePaise, t.display, showPaise = false) }
+                Spacer(Modifier.height(20.dp))
+                if (state.mismatch != null) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = Space.margin).height(2.dp).background(c.tangerine))
+                    Row(Modifier.padding(horizontal = Space.margin, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(state.mismatch, style = t.body, modifier = Modifier.weight(1f))
+                        TextAction("Check", actions::fixBalance)
+                    }
+                }
+                Rule()
+                state.rows.forEach { r ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(horizontal = Space.margin, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Stamp(r.stamp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(r.name, style = t.subtitle)
+                            Text(r.line, style = t.label, maxLines = 2)
+                            if (r.note != null) Text(r.note, style = t.label.copy(color = c.ink2))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        r.balancePaise?.let { b ->
+                            if (r.spendable) Text(Fmt.whole(b), style = t.num)
+                            else Column(horizontalAlignment = Alignment.End) { Text(Fmt.whole(-b), style = t.num.copy(color = c.ink2)); Text("due", style = t.label) }
+                        }
+                    }
+                    Rule()
+                }
+                if (!state.cashTracked) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(horizontal = Space.margin, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Stamp("₹", mono = true)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) { Text("Cash", style = t.subtitle); Text("Not tracked yet", style = t.label) }
+                        TextAction("Add", actions::addCash)
+                    }
+                    Rule()
+                }
+                Spacer(Modifier.height(32.dp))
+                Caps("Source coverage")
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin)) {
+                    Spacer(Modifier.weight(1f))
+                    listOf('S', 'N', 'E', 'B').forEach { Text(it.toString(), style = t.numS, modifier = Modifier.width(32.dp), textAlign = TextAlign.Center) }
+                }
+                state.rows.forEach { r ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(r.name, style = t.body, modifier = Modifier.weight(1f))
+                        listOf('S', 'N', 'E', 'B').forEach { l ->
+                            Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
+                                val seen = r.coverage[l]
+                                Box(Modifier.size(14.dp).let { m -> if (seen == true) m.background(c.ink) else if (seen == false) m.background(c.ink3) else m.border(1.5.dp, c.rule2) })
+                            }
+                        }
+                    }
+                    Rule()
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("■ seen in the last 7 days   □ never", style = t.label, modifier = Modifier.padding(horizontal = Space.margin))
+                Spacer(Modifier.height(8.dp))
+                Text(state.footer, style = t.label, modifier = Modifier.padding(horizontal = Space.margin))
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.padding(horizontal = 14.dp)) { TextAction("Fix a balance", actions::fixBalance) }
+                Spacer(Modifier.height(40.dp))
+            }
+        }
+    }
+}
+

@@ -6,13 +6,16 @@ plugins {
 val androidEnabled = extra["ledgerlineAndroid"] as Boolean
 if (androidEnabled) {
     extra["ledgerlineNamespace"] = "app.ledgerline.ui"
+    extra["ledgerlineAndroidResDir"] = file("fonts/res")
     apply(plugin = "com.android.library")
     apply(from = rootProject.file("gradle/android-kmp-target.gradle"))
 }
 
-// :ui deliberately does NOT apply the Compose Multiplatform Gradle plugin: its 1.6.11 resources wiring
-// predates AGP 9 and breaks the Android build (the Kotlin plugin's resource publication needs the removed
-// processJavaResources task). Bundled files such as fonts are plain Android and desktop resources.
+// The fonts live once in fonts/res/font: Android packs them as font resources (R.font.*), desktop
+// reads them from the classpath (font/*.ttf). :ui deliberately does NOT apply the Compose Multiplatform
+// Gradle plugin: its 1.6.11 resources wiring predates AGP 9 and breaks the Android build either way
+// (KGP resource publication needs the removed processJavaResources task; the single-module path adds a
+// Provider to the Android SourceSet API, which AGP 9 rejects). Fonts were the only resources.
 
 // compose.desktop.currentOs without the Compose plugin: the Skiko-backed desktop runtime for this machine.
 val desktopTarget: String = run {
@@ -40,8 +43,10 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)
         }
+        getByName("desktopMain").resources.srcDir("fonts/res")
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
         }
         getByName("desktopTest").dependencies {
             implementation(libs.compose.ui.test.junit4)

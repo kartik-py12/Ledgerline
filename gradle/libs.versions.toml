@@ -7,7 +7,8 @@
 #    only androidx annotation/collection/lifecycle/arch-core, which tools/androidx-shim provides from
 #    AOSP source when Google Maven is unreachable. CMP >= 1.7 pulls the whole androidx Compose runtime.
 #  - The Android side of :shared/:ui uses the classic com.android.library + androidTarget() setup with
-#    AGP 9's opt-out flags (gradle.properties), because CMP 1.6.11 resources only support that setup.
+#    AGP 9's opt-out flags (gradle.properties), which CMP 1.6.11's androidTarget() needs.
+#    :ui does not use CMP resources (they break on AGP 9); fonts are plain Android/desktop resources.
 [versions]
 kotlin = "2.5.0"
 agp = "9.5.3"
