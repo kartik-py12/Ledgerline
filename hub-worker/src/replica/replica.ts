@@ -5,11 +5,18 @@
  * row). node:sqlite has no SQLCipher, so encryption is per row rather than per page; only the
  * entity name and id are plaintext. On open, rows are decrypted into an in-memory database that
  * serves the read tools. The hub never writes the phone's ledger; this is a one-way copy.
+ *
+ * Review B7: each blob's AAD names its entity and id, so rows can't be swapped on disk, and an id
+ * that looks like an identifier (a UTR, phone or account number, a VPA, a masked account) is
+ * replaced by a keyed hash before it is stored or shown to the model.
  */
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { openJson, sealJson } from "../crypto/seal.js";
+import { createHmac } from "node:crypto";
+import { openJson, sealJson, SealError } from "../crypto/seal.js";
+import { normaliseDigits } from "../agent/numbers.js";
+import { MASKED_ACCOUNT_RE, VPA_RE } from "../util/text.js";
 import { monthKey } from "../util/tz.js";
 import {
   ENTITY_SCHEMAS, PlanSchema, REPLICA_SCHEMA, forbiddenKeysIn, isEntity,
@@ -52,6 +59,24 @@ export interface SummaryRow {
 
 const MINUTE = 60_000;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * True when a row id carries an identifier §9 keeps on the phone: a VPA, a masked account, or a
+ * part (between separators) made only of 6+ digits (UTRs, phone and account numbers). Canonical
+ * UUIDs are random, so an all-digit group in one is not an identifier.
+ */
+export function idLooksLikeIdentifier(id: string): boolean {
+  if (UUID_RE.test(id)) return false;
+  const s = normaliseDigits(id);
+  if (VPA_RE.test(s) || MASKED_ACCOUNT_RE.test(s)) return true;
+  return s.split(/[^\p{L}\p{N}]+/u).some((part) => part.length >= 6 && /^\d+$/.test(part));
+}
+
+/** Row context for the blob's AAD. */
+const rowContext = (entity: string, id: string) => `${entity}:${id}`;
+const metaContext = (k: string) => `meta:${k}`;
+
 export class SyncError extends Error {
   constructor(public code: "schema_unsupported" | "seq_mismatch" | "no_session", public haveSeq: number) {
     super(code);
@@ -72,7 +97,10 @@ export class Replica {
   private plan: Plan | null = null;
   private state: SyncState = { haveSeq: 0, schema: REPLICA_SCHEMA, sessionFrom: null, snapshot: false, lastSyncAt: null };
 
+  private readonly idKey: Buffer;
+
   constructor(private file: string, private dek: Buffer, private zone: string) {
+    this.idKey = createHmac("sha256", dek).update("ledgerline:replica-id").digest();
     if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     this.disk = new DatabaseSync(file);
     this.disk.exec(`
@@ -93,15 +121,80 @@ export class Replica {
   // ---------- loading / persistence ----------
 
   private load(): void {
-    for (const r of this.disk.prepare("SELECT entity, id, blob FROM rows").all() as Array<{ entity: string; id: string; blob: string }>) {
+    const rows = this.disk.prepare("SELECT entity, id, blob FROM rows").all() as Array<{ entity: string; id: string; blob: string }>;
+    const reseal: Array<{ entity: string; oldId: string; data: { id: string } }> = [];
+    for (const r of rows) {
       if (!isEntity(r.entity)) continue;
-      const data = openJson(this.dek, "replica", r.blob);
-      this.putMem(r.entity, data as never);
+      let data: { id: string };
+      let legacy = false;
+      try {
+        data = openJson(this.dek, "replica", r.blob, rowContext(r.entity, r.id));
+      } catch (e) {
+        if (!(e instanceof SealError)) throw e;
+        // Sealed by an older build (purpose-only AAD): accepted only if the blob is this row's.
+        data = openJson(this.dek, "replica", r.blob);
+        legacy = true;
+      }
+      if (data?.id !== r.id) throw new SealError(`replica row ${r.entity} does not match its entity and id`);
+      const clean = this.withSafeIds(r.entity, data);
+      if (legacy || clean.replaced) reseal.push({ entity: r.entity, oldId: r.id, data });
+      this.putMem(r.entity, clean.data as never);
     }
     const st = this.disk.prepare("SELECT blob FROM meta WHERE k = 'state'").get() as { blob: string } | undefined;
-    if (st) this.state = { ...this.state, ...openJson<SyncState>(this.dek, "replica", st.blob), sessionFrom: null };
+    if (st) this.state = { ...this.state, ...this.openMeta<SyncState>("state", st.blob), sessionFrom: null };
     const pl = this.disk.prepare("SELECT blob FROM meta WHERE k = 'plan'").get() as { blob: string } | undefined;
-    if (pl) this.plan = openJson<Plan>(this.dek, "replica", pl.blob);
+    if (pl) this.plan = this.openMeta<Plan>("plan", pl.blob);
+    if (reseal.length) {
+      // Re-seal migrated rows under the bound AAD and re-key any identifier-shaped id.
+      const del = this.disk.prepare("DELETE FROM rows WHERE entity = ? AND id = ?");
+      const put = this.disk.prepare("INSERT OR REPLACE INTO rows (entity, id, blob) VALUES (?,?,?)");
+      this.disk.exec("BEGIN");
+      try {
+        for (const x of reseal) {
+          const clean = this.withSafeIds(x.entity, x.data);
+          del.run(x.entity, x.oldId);
+          put.run(x.entity, clean.id, sealJson(this.dek, "replica", clean.data, rowContext(x.entity, clean.id)));
+        }
+        this.disk.exec("COMMIT");
+      } catch (e) {
+        this.disk.exec("ROLLBACK");
+        throw e;
+      }
+    }
+  }
+
+  private openMeta<T>(k: string, blob: string): T {
+    try {
+      return openJson<T>(this.dek, "replica", blob, metaContext(k));
+    } catch (e) {
+      if (!(e instanceof SealError)) throw e;
+      const v = openJson<T>(this.dek, "replica", blob); // older build; re-sealed on the next save
+      this.disk.prepare("INSERT OR REPLACE INTO meta (k, blob) VALUES (?, ?)").run(k, sealJson(this.dek, "replica", v, metaContext(k)));
+      return v;
+    }
+  }
+
+  /** The id under which the replica keeps a phone id: itself, or a keyed hash if it looks like an identifier. */
+  safeId(id: string): string {
+    if (!idLooksLikeIdentifier(id)) return id;
+    return "h_" + createHmac("sha256", this.idKey).update(id).digest("hex").slice(0, 24);
+  }
+
+  /** The row with its own id and its references (goalId, splitId) made safe. Counts replacements. */
+  private withSafeIds(_entity: string, data: { id: string; [k: string]: unknown }): { id: string; data: any; replaced: number } {
+    let replaced = 0;
+    const out: Record<string, unknown> = { ...data };
+    for (const k of ["id", "goalId", "splitId"]) {
+      const v = out[k];
+      if (typeof v === "string" && v) {
+        const safe = this.safeId(v);
+        if (safe !== v) {
+          out[k] = safe;
+          replaced++;
+        }
+      }
+    }
+    return { id: out.id as string, data: out, replaced };
   }
 
   private putMem(entity: EntityName, data: any): void {
@@ -123,7 +216,7 @@ export class Replica {
 
   private saveState(): void {
     const { sessionFrom: _s, ...persist } = this.state;
-    this.disk.prepare("INSERT OR REPLACE INTO meta (k, blob) VALUES ('state', ?)").run(sealJson(this.dek, "replica", persist));
+    this.disk.prepare("INSERT OR REPLACE INTO meta (k, blob) VALUES ('state', ?)").run(sealJson(this.dek, "replica", persist, metaContext("state")));
   }
 
   private clearAll(): void {
@@ -187,7 +280,8 @@ export class Replica {
           continue;
         }
         if (op.op === "delete") {
-          const id = typeof (op.data as { id?: unknown })?.id === "string" ? (op.data as { id: string }).id : null;
+          const raw = typeof (op.data as { id?: unknown })?.id === "string" ? (op.data as { id: string }).id : null;
+          const id = raw ? this.safeId(raw) : null;
           if (!id) {
             res.rejected.push({ seq: op.seq, reason: "missing_id" });
             continue;
@@ -203,9 +297,11 @@ export class Replica {
           res.rejected.push({ seq: op.seq, reason: "invalid_" + op.entity });
           continue;
         }
-        let data: any = parsed.data;
+        const safe = this.withSafeIds(op.entity, parsed.data as { id: string });
+        res.forbiddenDropped += safe.replaced;
+        let data: any = safe.data;
         if (op.entity === "transaction") data = { ...data, ts: Math.floor(data.ts / MINUTE) * MINUTE };
-        upsert.run(op.entity, data.id, sealJson(this.dek, "replica", data));
+        upsert.run(op.entity, data.id, sealJson(this.dek, "replica", data, rowContext(op.entity, data.id)));
         this.putMem(op.entity, data);
         res.applied++;
       }
@@ -228,7 +324,7 @@ export class Replica {
       const p = PlanSchema.safeParse(plan);
       if (p.success) {
         this.plan = p.data;
-        this.disk.prepare("INSERT OR REPLACE INTO meta (k, blob) VALUES ('plan', ?)").run(sealJson(this.dek, "replica", p.data));
+        this.disk.prepare("INSERT OR REPLACE INTO meta (k, blob) VALUES ('plan', ?)").run(sealJson(this.dek, "replica", p.data, metaContext("plan")));
         planAccepted = true;
       }
     }
@@ -265,7 +361,7 @@ export class Replica {
             count: cur.count + 1,
           };
           this.maps.month_agg.set(id, next);
-          upsert.run("month_agg", id, sealJson(this.dek, "replica", next));
+          upsert.run("month_agg", id, sealJson(this.dek, "replica", next, rowContext("month_agg", id)));
         }
         del.run(t.id);
         this.mem.prepare("DELETE FROM txn WHERE id = ?").run(t.id);

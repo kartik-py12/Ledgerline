@@ -28,6 +28,11 @@ data class TextTemplate(
     val subjects: List<String> = emptyList(),
     val patterns: List<String>,
     val direction: String = "DEBIT",
+    /**
+     * Fixed status for every match, e.g. "REVERSED" for a reversal notice (which is about a debit
+     * even though money comes back). Null: CONFIRMED, or FAILED when the text says so.
+     */
+    val status: String? = null,
     val creditWords: String = "credit|credited|received|cr\\b",
     /** Template-specific "this is not a transaction" regexes (in addition to the global ones). */
     val rejectIf: List<String> = emptyList(),

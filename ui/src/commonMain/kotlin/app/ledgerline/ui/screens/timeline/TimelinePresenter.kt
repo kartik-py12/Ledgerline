@@ -45,6 +45,10 @@ sealed interface TimelineUiState {
         val query: String?,
         val toast: String? = null,
         val categoryFilter: String? = null,
+        /** The toast carries "Undo" (8 s): the last review decision can be taken back. */
+        val toastUndo: Boolean = false,
+        /** Payments matching the search, for the count under the field. */
+        val matchCount: Int? = null,
     ) : TimelineUiState
 }
 
@@ -57,6 +61,7 @@ interface TimelineActions {
     fun openRow(txnId: String) {}
     fun search(q: String?) {}
     fun checkCapture() {}
+    fun undo() {}
 }
 
 class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<TimelineUiState>(repo, scope, TimelineUiState.Loading), TimelineActions {
@@ -65,6 +70,10 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
     private var query: String? = null
     private var toast: String? = null
     private var deferred = setOf<String>()
+    /** "Same payment" is held until its toast ends, so Undo can take it back (a confirm has no inverse). */
+    private var pendingConfirm: String? = null
+    /** "Two payments" writes at once; Undo puts the evidence back with [LedgerRepository.unseparate]. */
+    private var lastSeparated: String? = null
     var categoryFilter: String? = null
         set(v) { field = v; refresh() }
 
@@ -74,16 +83,17 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
         val all = repo.transactions()
         if (all.isEmpty()) return TimelineUiState.Empty
         val ctx = RowContext(repo)
-        val reviewTxns = all.filter { it.needsReview }
+        val reviewTxns = all.filter { it.needsReview && it.id != pendingConfirm }
         val reviewTxn = reviewTxns.firstOrNull { it.id !in deferred }
         val review = if (reviewTxn != null && query == null && (filter == TimelineFilter.All || filter == TimelineFilter.NeedsReview)) reviewCard(reviewTxn, ctx) else null
         val q = query?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val shown = all.filter { t ->
             when (filter) {
                 TimelineFilter.All -> true
-                TimelineFilter.Out -> t.direction == Direction.DEBIT
-                TimelineFilter.In -> t.direction == Direction.CREDIT
-                TimelineFilter.NeedsReview -> t.needsReview
+                // Own transfers (a wallet top-up from your bank) are neither money in nor money out.
+                TimelineFilter.Out -> t.direction == Direction.DEBIT && !ctx.isOwnTransfer(t)
+                TimelineFilter.In -> t.direction == Direction.CREDIT && !ctx.isOwnTransfer(t)
+                TimelineFilter.NeedsReview -> t.needsReview && t.id != pendingConfirm
             } && (account == null || t.accountId == account) && (categoryFilter == null || t.categoryId == categoryFilter) && (q == null || matches(t, q, ctx))
         }
         val today = repo.today().date
@@ -101,7 +111,7 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
             }
             val txns = byDay[d].orEmpty().sortedByDescending { it.occurredAt }
             val spent = txns.filter { ctx.isDayToDay(it) }.sumOf { it.amountPaise }
-            val inflow = txns.filter { it.direction == Direction.CREDIT && it.countsInTotals }.sumOf { it.amountPaise }
+            val inflow = txns.filter { it.direction == Direction.CREDIT && it.countsInTotals && !ctx.isOwnTransfer(it) }.sumOf { it.amountPaise }
             if (txns.isNotEmpty() || (showEmptyDays && d < today)) {
                 val noSpend = spent == 0L && txns.none { it.direction == Direction.DEBIT && it.countsInTotals }
                 items += TimelineItem.Day(DayGroup(d, dayLabel(d, today), spent, inflow, txns.map { ctx.row(it) }, noSpend))
@@ -121,6 +131,8 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
             query = query,
             toast = toast,
             categoryFilter = categoryFilter?.let { id -> ctx.categories[id]?.name },
+            toastUndo = toast != null && (pendingConfirm != null || lastSeparated != null),
+            matchCount = if (q != null) shown.size else null,
         )
     }
 
@@ -161,17 +173,36 @@ class TimelinePresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
     override fun decideLater() { (state.value as? TimelineUiState.Content)?.review?.let { deferred = deferred + it.txnId }; refresh() }
 
     override fun samePayment(txnId: String) {
+        commitPending()
         val t = repo.transaction(txnId)
-        repo.confirm(txnId)
+        pendingConfirm = txnId
         toast = "Kept as one ${t?.let { Fmt.money(it.amountPaise) } ?: ""} payment"
         refresh()
     }
 
     override fun twoPayments(evidenceId: String) {
+        commitPending()
         repo.separate(evidenceId)
+        lastSeparated = evidenceId
         toast = "Split into two payments"
         refresh()
     }
 
-    fun clearToast() { toast = null; refresh() }
+    override fun undo() {
+        lastSeparated?.let { repo.unseparate(it) }
+        pendingConfirm = null
+        lastSeparated = null
+        toast = null
+        refresh()
+    }
+
+    /** Writes a held "Same payment" (the toast ended, or another decision came). */
+    private fun commitPending() {
+        pendingConfirm?.let { repo.confirm(it) }
+        pendingConfirm = null
+        lastSeparated = null
+    }
+
+    /** The toast ended: the decision stands. */
+    fun clearToast() { commitPending(); toast = null; refresh() }
 }

@@ -15,6 +15,8 @@ import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
 import androidx.wear.tiles.TileService
 import app.ledgerline.wear.data.WatchGraph
+import app.ledgerline.wear.logic.RingArc
+import app.ledgerline.wear.logic.RingModel
 import app.ledgerline.wear.logic.TileModel
 import app.ledgerline.wear.logic.TileUi
 import app.ledgerline.wear.logic.WatchTokens
@@ -150,14 +152,14 @@ class LedgerTileService : TileService() {
             .build()
 
         val box = LayoutElementBuilders.Box.Builder().setWidth(expand()).setHeight(expand())
-            .addContent(arc(360f, WatchTokens.NIGHT2))
-        if (!ui.loading) {
-            if (ui.over) {
-                box.addContent(arc(360f, WatchTokens.LIME))
-                box.addContent(arc(360f * ui.overFraction, WatchTokens.TANGERINE_N))
-            } else if (ui.leftFraction > 0f) {
-                box.addContent(arc(360f * ui.leftFraction, WatchTokens.LIME))
-            }
+        // The same arcs as the app's ring (RingModel): over = empty track plus a tangerine arc, no lime.
+        val arcs = if (ui.loading) RingModel.arcs(0f, 0f) else RingModel.arcs(ui.leftFraction, ui.overFraction)
+        for (a in arcs) {
+            box.addContent(arc(a.sweepDeg, when (a.role) {
+                RingArc.Role.TRACK -> WatchTokens.NIGHT2
+                RingArc.Role.LEFT -> WatchTokens.LIME
+                RingArc.Role.OVER -> WatchTokens.TANGERINE_N
+            }))
         }
         return box.addContent(column).build()
     }

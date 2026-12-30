@@ -131,8 +131,18 @@ data class TodayDto(
     val needsReview: Int = 0,
     /** Accounts Quick add can pick from, default first. Empty: the phone picks. */
     val accounts: List<AccountChoiceDto> = emptyList(),
-    /** When the phone computed this. */
+    /** When the phone computed this (the phone's clock: for "as of" labels, never compared with the watch's clock). */
     val asOf: Long = 0,
+    /**
+     * Client ids of the watch quick adds this snapshot already counts ([WatchMapper.reflectedQuickAdds]:
+     * the ledger's watch evidence of the last day, newest first, at most [WatchMapper.QUICK_ADD_ACK_MAX]).
+     * The watch drops a queued quick add from its optimistic ring once its id is listed here, so the ring
+     * never counts it twice, whatever the two clocks say and in whatever order the reply and this item
+     * arrive. It also makes the bytes change when a quick add merges into an already captured payment
+     * (totals unchanged), so the phone's unchanged-bytes skip still republishes. Null: an older phone
+     * that doesn't list ids (the watch then falls back to comparing times).
+     */
+    val reflectedQuickAdds: List<String>? = null,
 )
 
 /** An account the watch's Quick add can pick ("Slice", "SBI", "Cash"). */
@@ -370,6 +380,8 @@ enum class AskFailure {
     @SerialName("auth_needed") AUTH_NEEDED,
     @SerialName("version_mismatch") VERSION_MISMATCH,
     @SerialName("agent_error") AGENT_ERROR,
+    /** The Mac forgot this phone (hub `revoked`, `bad_device`): pair again. Older watches read UNKNOWN. */
+    @SerialName("revoked") REVOKED,
     @SerialName("timeout") TIMEOUT,
     @SerialName("phone_error") PHONE_ERROR,
     @SerialName("unknown") UNKNOWN,

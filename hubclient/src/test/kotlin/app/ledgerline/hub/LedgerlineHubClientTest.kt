@@ -60,6 +60,8 @@ class LedgerlineHubClientTest {
         scope = scope, credentials = creds, replicaState = replica, settings = { settings }, discovery = discovery,
         whatIf = whatIf, deviceName = "Galaxy S23 (test)", timings = fast, lingerMs = 60_000, connectTimeoutMs = 5_000,
         askTimeoutMs = 5_000, syncReplyTimeoutMs = 3_000, revokeSender = revokeSender,
+        // The fake hub listens on loopback; the real rule (home Wi-Fi only) is tested in PairingGateTest.
+        pairAddressCheck = { _, _ -> null },
     )
 
     private suspend fun LedgerlineHubClient.awaitState(s: HubUiState, ms: Long = 5_000) = withTimeout(ms) { status.first { it.state == s } }
@@ -250,7 +252,7 @@ class LedgerlineHubClientTest {
         val id = creds.credentials!!.deviceId
         assertTrue(c.unpair())
         assertFalse(hub.devices.containsKey(id))
-        assertNull(creds.revoke)
+        assertTrue(creds.revokes.isEmpty())
         assertEquals(HubUiState.NOT_SET_UP, c.status.value.state)
 
         // Pair again, then unpair while the Mac is unreachable: only a revoke token stays.
@@ -259,11 +261,11 @@ class LedgerlineHubClientTest {
         c.disconnect()
         val c2 = client(revokeSender = { p -> app.ledgerline.hub.protocol.Revoke.send(p, timeoutMs = 2_000) })
         assertFalse(c2.unpair())
-        val pending = creds.revoke!!
+        val pending = creds.revokes.single()
         assertNull(creds.credentials)
         assertTrue(c2.retryPendingRevoke())
         assertTrue(hub.revoked.contains(pending.deviceId))
-        assertNull(creds.revoke)
+        assertTrue(creds.revokes.isEmpty())
     }
 
     @Test fun relayIsNeverDialledForLedgerlineUnlessTheOwnerAllowsIt() = runBlocking {

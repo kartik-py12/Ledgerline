@@ -45,6 +45,8 @@ sealed interface InsightsUiState {
         val macChip: ChipModel?,
         val mac: MacSection,
         val emptyNote: String?,
+        /** Counted payments in the period (0: the empty state, no hero). */
+        val count: Int = 0,
     ) : InsightsUiState
 }
 
@@ -79,7 +81,7 @@ class InsightsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
             val mid = from.plusDays(9)
             val a = dayToDay.filter { Fmt.date(it.occurredAt) <= mid }.sumOf { it.amountPaise }
             val b = dayToDay.filter { Fmt.date(it.occurredAt) > mid }.sumOf { it.amountPaise }
-            bars = listOf(Bar("1–10 ${Fmt.shortDate(from).substringAfter(' ')}", a), Bar("11–${today.day} ${Fmt.shortDate(today).substringAfter(' ')}", b))
+            bars = listOf(Bar(Fmt.range("1", "10 ${Fmt.shortDate(from).substringAfter(' ')}"), a), Bar(Fmt.range("11", "${today.day} ${Fmt.shortDate(today).substringAfter(' ')}"), b))
             compareTitle = "First and second ten days"
         } else {
             bars = (0..6).map { i -> val d = from.plusDays(i); Bar(Fmt.dayDate(d).substringBefore(' '), dayToDay.filter { Fmt.date(it.occurredAt) == d }.sumOf { it.amountPaise }) }
@@ -132,7 +134,8 @@ class InsightsPresenter(repo: LedgerRepository, scope: CoroutineScope) : Present
             places = places,
             macChip = Chips.hub(hub),
             mac = mac,
-            emptyNote = if (out.size < 3) "Only ${out.size} ${if (out.size == 1) "payment" else "payments"} so far this ${if (period == Period.Month) "month" else "week"}. Check back in a few days for patterns." else null,
+            emptyNote = if (out.size in 1..2) "Only ${out.size} ${if (out.size == 1) "payment" else "payments"} so far this ${if (period == Period.Month) "month" else "week"}. Check back in a few days for patterns." else null,
+            count = out.size,
         )
     }
 

@@ -27,9 +27,16 @@ class SampleDataTest {
         assertEquals(month.evidence.size, book.ledger.evidence().size)
         assertTrue(month.evidence.all { it.parserVersion == "sample-1" })
         assertTrue(month.evidence.mapNotNull { it.utr }.all { it.length == 12 && it.startsWith("6345") })
-        assertTrue(month.accounts.all { it.last4 in setOf("1234", "5678") })
+        assertTrue(month.accounts.all { it.last4 in setOf("1234", "5678", "9012") })
         assertTrue(txns.size in 60..140, "got ${txns.size} transactions")
         assertTrue(txns.all { it.occurredAt <= month.now })
+    }
+
+    @Test
+    fun noEvidenceIsDatedAfterNow() {
+        // Review: a bank-statement line for a 20 Dec payment was dated 21 Dec 09:00, after "now" (20 Dec 19:30).
+        val late = month.evidence.filter { it.occurredAt > month.now || it.seenAt > month.now }
+        assertTrue(late.isEmpty(), "evidence after now: ${late.map { it.id }}")
     }
 
     @Test
@@ -96,5 +103,26 @@ class SampleDataTest {
         val s = Splits.settleUp(month.group, month.expenses, month.settlements)
         assertEquals(0L, s.balances.values.sum())
         assertEquals(mapOf("me" to 1_080_00L, "asha" to 0L, "ravi" to -360_00L, "neha" to -720_00L), s.balances)
+    }
+}
+
+/** The one sample every preview reads: the card's dues are kept aside and the day still has room. */
+class SampleFixturesTest {
+    private val month = app.ledgerline.core.sample.SampleData.month()
+    private val book = month.book()
+
+    @Test
+    fun theCardIsKeptAsideAndTodayStillHasRoom() {
+        val v = book.today(month.now)
+        assertEquals(1_240_00, v.cardDuesPaise)
+        assertTrue(v.safeToSpendTodayPaise > v.spentTodayPaise, "the sample day is not overspent: $v")
+    }
+
+    @Test
+    fun theWishlistCarriesTheMacsPriceCheck() {
+        val w = book.store.wishes().single { it.id == app.ledgerline.core.sample.SampleData.PRICE_CHECK_WISH }
+        assertEquals(app.ledgerline.core.sample.SampleData.PRICE_CHECK_PAISE, w.pricePaise)
+        assertTrue(app.ledgerline.core.sample.SampleData.PRICE_CHECK_AT < month.now)
+        assertTrue(app.ledgerline.core.sample.SampleData.AI_RESUMES_AT > month.now)
     }
 }

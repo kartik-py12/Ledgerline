@@ -69,8 +69,8 @@ class AskMachineTest {
         assertEquals(AskFailure.PHONE_ERROR, (AskMachine.reduce(s, AskEvent.Tick(NOW + 16_000)) as AskState.Failed).reason)
         var w = AskMachine.reduce(s, AskEvent.Sent("q1", true, NOW))
         w = AskMachine.reduce(w, AskEvent.Reply(AskReply(requestId = "q1", status = AskStatus.PROGRESS), NOW + 40_000))
-        assertIs<AskState.Waiting>(AskMachine.reduce(w, AskEvent.Tick(NOW + 80_000)), "progress resets the silence timer")
-        assertEquals(AskFailure.TIMEOUT, (AskMachine.reduce(w, AskEvent.Tick(NOW + 86_000)) as AskState.Failed).reason)
+        assertIs<AskState.Waiting>(AskMachine.reduce(w, AskEvent.Tick(NOW + 86_000)), "the phone's own deadline hasn't passed")
+        assertEquals(AskFailure.TIMEOUT, (AskMachine.reduce(w, AskEvent.Tick(NOW + AskMachine.ANSWER_DEADLINE_MS + 1)) as AskState.Failed).reason)
         val unknown = AskMachine.reduce(w, AskEvent.Reply(AskReply(requestId = "q1", status = AskStatus.UNKNOWN), NOW + 85_000))
         assertIs<AskState.Waiting>(AskMachine.reduce(unknown, AskEvent.Tick(NOW + 100_000)), "an unknown status still counts as a sign of life")
     }
@@ -165,7 +165,7 @@ class ListModelsTest {
         var q = QuickAddQueue().enqueue(req, NOW - MIN).release(NOW)
         val lines = RecentModel.lines(recent, q.items, NOW, f, names)
         val top = lines[1] as RecentLine.Row
-        assertEquals("Chai", top.payee); assertTrue(top.waiting); assertEquals("waiting for phone", top.tag)
+        assertEquals("Chai", top.payee); assertTrue(top.waiting); assertEquals("Not synced yet", top.tag)
         q = q.onReply(QuickAddReply(clientId = "c1", status = QuickAddStatus.SAVED, txnId = "t9"), NOW)
         val confirmed = RecentModel.lines(recent, q.items, NOW, f, names)[1] as RecentLine.Row
         assertEquals(false, confirmed.waiting, "confirmed but not yet in the phone's list: shown, not waiting")
@@ -196,7 +196,8 @@ class ListModelsTest {
             ),
         )
         val g = GoalsModel.goals(dto, f).single()
-        assertEquals("₹33,655 of ₹90,000 · by 1 May", g.detail)
+        assertEquals("₹33,655 of ₹90,000", g.detail)
+        assertEquals("by 1 May", g.dateLine)
         assertEquals(0.37f, g.fraction)
         val w = GoalsModel.wishes(dto, f)
         assertEquals("Buy now", w[0].laneText)
@@ -205,8 +206,8 @@ class ListModelsTest {
         assertEquals("Someday", w[3].note)
         val ui = GoalsModel.afford(AffordReply(requestId = "a", item = "Smart glasses", price = 44_300_00, lane = WatchLane.PLAN, dailySetAside = 259_59, readyBy = "2027-05-18", safeAfter = 208_84, reason = "r"), f)
         assertEquals("Smart glasses · ₹44,300", ui.title)
-        assertEquals("₹259.59 a day → yours by 18 May", ui.headline)
-        assertEquals("Today's room → ₹208.84", ui.roomLine)
+        assertEquals("₹260 a day → yours by 18 May", ui.headline)
+        assertEquals("Today's room → ₹209", ui.roomLine)
         assertEquals("₹5,000 short", GoalsModel.afford(AffordReply(lane = WatchLane.SOMEDAY, shortfall = 5_000_00), f).headline)
         assertEquals("Yes. It fits.", GoalsModel.afford(AffordReply(lane = WatchLane.BUY_NOW), f).headline)
     }

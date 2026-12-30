@@ -22,7 +22,12 @@ sourceSets {
         }
     }
     test {
-        kotlin { srcDir(wearSrc.dir("test/kotlin")) }
+        kotlin {
+            srcDir(wearSrc.dir("test/kotlin"))
+            // Tests of the preview data itself; they live beside it, not in :wear, whose Android unit
+            // tests can't see this module.
+            srcDir("src/test/kotlin")
+        }
     }
 }
 

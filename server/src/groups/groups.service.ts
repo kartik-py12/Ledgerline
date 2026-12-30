@@ -19,7 +19,7 @@ import {
   UpdateGroupDto,
   UpdateMemberDto,
 } from './groups.dto';
-import { loadGroupLedger, netBalances, pairwise, simplified } from './ledger';
+import { GroupLedger, loadGroupLedger, loadGroupLedgers, netBalances, pairwise, simplified } from './ledger';
 
 @Injectable()
 export class GroupsService {
@@ -103,23 +103,29 @@ export class GroupsService {
       .where('g.deletedAt', 'is', null)
       .orderBy('g.updatedAt', 'desc')
       .execute();
+    if (rows.length === 0) return [];
+    // Fixed query count however many groups (review A5).
+    const groupIds = rows.map((r) => r.id);
+    const ledgers = await loadGroupLedgers(this.db, groupIds);
+    const counts = await this.db
+      .selectFrom('groupMembers')
+      .select((eb) => ['groupId', eb.fn.countAll<number>().as('n')])
+      .where('groupId', 'in', groupIds)
+      .where('leftAt', 'is', null)
+      .groupBy('groupId')
+      .execute();
+    const countOf = new Map(counts.map((c) => [c.groupId, Number(c.n)]));
     const out: GroupSummaryView[] = [];
     for (const r of rows) {
-      const ledger = await loadGroupLedger(this.db, r.id);
+      const ledger = ledgers.get(r.id) as GroupLedger;
       const net = netBalances(ledger).find((b) => b.memberId === r.myMemberId)?.netPaise ?? 0;
-      const memberCount = await this.db
-        .selectFrom('groupMembers')
-        .select((eb) => eb.fn.countAll<number>().as('n'))
-        .where('groupId', '=', r.id)
-        .where('leftAt', 'is', null)
-        .executeTakeFirstOrThrow();
       out.push({
         id: r.id,
         name: r.name,
         currency: r.currency,
         simplifyDebts: r.simplifyDebts,
         version: r.version,
-        memberCount: Number(memberCount.n),
+        memberCount: countOf.get(r.id) ?? 0,
         myMemberId: r.myMemberId,
         myNetPaise: net,
         updatedAt: r.updatedAt.toISOString(),
@@ -301,6 +307,16 @@ export class GroupsService {
         throw conflict('balance_not_settled', 'settle this member\'s balance before removing them', { netPaise: net });
       }
       await trx.updateTable('groupMembers').set({ leftAt: new Date() }).where('id', '=', memberId).execute();
+      if (target.userId) {
+        // Their group links stop working with them (review A1).
+        await trx
+          .updateTable('invites')
+          .set({ revokedAt: new Date() })
+          .where('groupId', '=', groupId)
+          .where('createdBy', '=', target.userId)
+          .where('revokedAt', 'is', null)
+          .execute();
+      }
       await this.touch(trx, groupId);
       await this.activity.record(trx, {
         groupId,
@@ -433,8 +449,20 @@ export class GroupsService {
     };
   }
 
-  /** Bumps updated_at so group lists sort by recent activity. */
-  async touch(trx: Kysely<DB>, groupId: string): Promise<void> {
-    await trx.updateTable('groups').set({ updatedAt: new Date() }).where('id', '=', groupId).execute();
+  /**
+   * Bumps updated_at (group lists sort by recent activity) and the group's
+   * change counter, returning the new counter value. Callers that write an
+   * expense or settlement stamp it with that value (sync cursor, review A3).
+   * The UPDATE holds the group row lock to commit, so values are handed out
+   * in commit order per group.
+   */
+  async touch(trx: Kysely<DB>, groupId: string): Promise<number> {
+    const row = await trx
+      .updateTable('groups')
+      .set((eb) => ({ updatedAt: new Date(), changeSeq: eb('changeSeq', '+', 1) }))
+      .where('id', '=', groupId)
+      .returning(['changeSeq'])
+      .executeTakeFirstOrThrow();
+    return Number(row.changeSeq);
   }
 }

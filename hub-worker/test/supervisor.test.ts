@@ -15,7 +15,14 @@ const planAnswer: Script = async (c) => {
   const plan = await c.ledger("plan_current");
   const r = await c.respond({
     speech: "You can spend about ₹850 today and save ₹420.",
-    display: { title: "Today", lines: ["Safe to spend ₹850"], numbers: [{ label: "Safe to spend", paise: plan.plan.safeToSpendTodayPaise, source: plan.resultId }] },
+    display: {
+      title: "Today",
+      lines: ["Safe to spend ₹850"],
+      numbers: [
+        { label: "Safe to spend", paise: plan.plan.safeToSpendTodayPaise, source: plan.resultId },
+        { label: "Save today", paise: plan.plan.saveTodayPaise, source: plan.resultId },
+      ],
+    },
     followUp: "Want this week's breakdown?",
     sources: [],
     proposals: [],
@@ -37,7 +44,7 @@ test("ask → queued → progress → answer card with cited numbers; log record
     const a = await h.waitFor((m) => m.msg.t === "ledger.answer");
     assert.equal(a.msg.id, "a1");
     assert.equal(a.msg.unverified, false);
-    assert.deepEqual(a.msg.display.numbers.map((n: any) => n.paise), [85000]);
+    assert.deepEqual(a.msg.display.numbers.map((n: any) => n.paise), [85000, 42000]);
     assert.ok(a.msg.speech.split(/\s+/).length <= 35);
     assert.equal(rt.opened.length, 1);
     assert.equal(rt.opened[0].kind, "main");
@@ -314,6 +321,89 @@ test("scheduled jobs run in ephemeral sessions and never touch the main conversa
     assert.match(rt.opened[0].systemPrompt, /scheduled insight/);
     assert.equal(h.worker.internals!.state.get().epoch.epoch, 0, "no main epoch was started");
     void mcpName;
+  } finally {
+    await h.cleanup();
+  }
+});
+
+/** Short answer for budget tests: cites the plan, speaks no amount. */
+const okAnswer: Script = async (c) => {
+  const plan = await c.ledger("plan_current");
+  await c.respond({ speech: "Ok.", display: { title: "Today", lines: [], numbers: [{ label: "Safe", paise: plan.plan.safeToSpendTodayPaise, source: plan.resultId }] }, followUp: null, sources: [], proposals: [] });
+};
+
+async function askUntilBlocked(h: Awaited<ReturnType<typeof harness>>, prefix: string, max: number): Promise<{ answered: number; code: string | null; until?: number }> {
+  let answered = 0;
+  for (let i = 1; i <= max; i++) {
+    const id = `${prefix}${i}`;
+    h.deliver(PHONE, { t: "ledger.ask", id, text: `question ${id}`, mode: "text" });
+    const m = await h.waitFor((x) => (x.msg.t === "ledger.answer" || x.msg.t === "ledger.ask.failed") && x.msg.id === id);
+    if (m.msg.t === "ledger.answer") answered++;
+    else return { answered, code: m.msg.code, until: m.msg.until };
+  }
+  return { answered, code: null };
+}
+
+/** Waits until the spent epoch has been ended (state and log), so cleanup doesn't race it. */
+async function settle(h: Awaited<ReturnType<typeof harness>>, ended = 1): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    const log = await h.worker.internals!.log.recent(100);
+    if (log.filter((e) => e.kind === "epoch" && e.code === "budget").length >= ended) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.fail("the spent epoch never ended");
+}
+
+test("B3: the epoch budget counts real spend across a session crash; the resumed session gets only what's left", async () => {
+  for (const crash of [false, true]) {
+    const rt = new FakeRuntime({ costPerTurn: 2 });
+    rt.fallback = okAnswer;
+    const h = await harness(rt);
+    try {
+      await syncSeed(h);
+      const first = await askUntilBlocked(h, `c${crash}a`, 2);
+      assert.equal(first.answered, 2);
+      if (crash) {
+        rt.sessions.at(-1)!.crash("claude exited");
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const rest = await askUntilBlocked(h, `c${crash}b`, 6);
+      // $5 cap at $2 a turn: the third ask crosses it, the fourth is paused, crash or not.
+      assert.equal(rest.answered, 1, `crash=${crash}`);
+      assert.equal(rest.code, "budget_paused");
+      assert.equal(h.worker.internals!.supervisor.status().usageToday.costUsd, 6);
+      if (crash) {
+        const resumed = rt.opened.filter((o) => o.kind === "main")[1];
+        assert.equal(resumed.resume, rt.sessions[0].sessionId);
+        assert.equal(resumed.maxBudgetUsd, 1);
+      }
+      await settle(h);
+    } finally {
+      await h.cleanup();
+    }
+  }
+});
+
+test("B4: when the epoch budget trips, the epoch ends and the next day starts fresh (not one ask a day)", async () => {
+  const rt = new FakeRuntime({ costPerTurn: 2 });
+  rt.fallback = okAnswer;
+  const clock = new FakeClock();
+  const h = await harness(rt, { clock });
+  try {
+    await syncSeed(h);
+    const epochs: number[] = [];
+    for (let d = 0; d < 3; d++) {
+      const r = await askUntilBlocked(h, `d${d}q`, 6);
+      assert.deepEqual([r.answered, r.code], [3, "budget_paused"], `day ${d}`);
+      assert.ok(r.until! > clock.now() && r.until! <= clock.now() + DAY, "paused until the next local midnight");
+      epochs.push(h.worker.internals!.state.get().epoch.epoch);
+      clock.jump(DAY);
+    }
+    assert.deepEqual(epochs, [1, 2, 3], "each day runs on a fresh epoch");
+    const mains = rt.opened.filter((o) => o.kind === "main");
+    assert.equal(mains.length, 3, "a fresh session each day");
+    assert.ok(mains.every((m) => m.resume === undefined && m.maxBudgetUsd === 5));
+    await settle(h, 3);
   } finally {
     await h.cleanup();
   }

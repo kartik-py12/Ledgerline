@@ -2,6 +2,7 @@ package app.ledgerline.android.watch
 
 import app.ledgerline.android.logic.HubBridge
 import app.ledgerline.android.logic.LedgerWriter
+import app.ledgerline.android.logic.Payees
 import app.ledgerline.core.CaptureState
 import app.ledgerline.core.IngestResult
 import app.ledgerline.core.category.Categories
@@ -35,20 +36,34 @@ import kotlinx.coroutines.flow.Flow
 
 /** Builds the four DataItems from the ledger, the capture switch and the hub. */
 object WatchPayloads {
+    /** Transactions as the watch may see them: opaque ids and scrubbed payees. */
+    fun forWatch(txns: List<app.ledgerline.core.Transaction>, idOf: (String) -> String): List<app.ledgerline.core.Transaction> =
+        txns.map { t -> t.copy(id = idOf(t.id), counterparty = Payees.scrub(t.counterparty)) }
+
     /** Transactions that started as a watch quick add (the watch marks them on its Recent list). */
     fun watchTxnIds(book: LedgerBook): Set<String> =
         book.ledger.evidence().filter(WatchMapper::isWatchEvidence).mapNotNull { book.ledger.transactionForEvidence(it.id)?.id }.toSet()
 
-    fun all(book: LedgerBook, capture: CaptureState, mac: MacDto, insights: InsightsDto, now: Long): Map<String, ByteArray> {
-        val txns = book.ledger.transactions()
+    /**
+     * [idOf] gives the id the watch sees for a ledger id: the phone passes the replica's keyed hash,
+     * because ledger ids derive from source references (a UTR can be brute-forced back from them).
+     * Payees go through [Payees.scrub], the same scrub as the notification and the Mac (review finding 17).
+     */
+    fun all(book: LedgerBook, capture: CaptureState, mac: MacDto, insights: InsightsDto, now: Long, idOf: (String) -> String = { it }): Map<String, ByteArray> {
+        val ledgerTxns = book.ledger.transactions()
+        val txns = forWatch(ledgerTxns, idOf)
         val accounts = book.store.accounts()
         val categories = book.store.categories().ifEmpty { Categories.defaults }
         val today = book.today(now)
         return linkedMapOf(
             WatchPaths.TODAY to WatchCodec.encodeToday(
-                WatchMapper.today(today, capture, now, mac, txns.count { it.needsReview }, accounts, book.store.moneySettings().defaultAccountId),
+                WatchMapper.today(
+                    today, capture, now, mac, txns.count { it.needsReview }, accounts, book.store.moneySettings().defaultAccountId,
+                    // The watch drops its local copy of a quick add once the phone's /today counts it.
+                    reflectedQuickAdds = WatchMapper.reflectedQuickAdds(book.ledger.evidence(), now),
+                ),
             ),
-            WatchPaths.RECENT to WatchCodec.encodeRecent(WatchMapper.recent(txns, now, categories, accounts, watchTxnIds(book))),
+            WatchPaths.RECENT to WatchCodec.encodeRecent(WatchMapper.recent(txns, now, categories, accounts, watchTxnIds(book).map(idOf).toSet())),
             WatchPaths.GOALS to WatchCodec.encodeGoals(WatchMapper.goals(book.store.goals(), book.wishlistPlan(now), today.date, now)),
             WatchPaths.INSIGHTS to WatchCodec.encodeInsights(insights),
         )
@@ -80,6 +95,8 @@ class WatchMessageHandler(
     private val writer: LedgerWriter,
     private val actions: WatchActions,
     private val now: () -> Long,
+    /** The watch's id for a ledger id (the same function [WatchPayloads.all] is given), for QuickAddReply.txnId. */
+    private val idOf: (String) -> String = { it },
 ) {
     suspend fun handle(path: String, data: ByteArray, reply: suspend (path: String, bytes: ByteArray) -> Unit) {
         val out = WatchPaths.replyPathFor(path)
@@ -87,7 +104,7 @@ class WatchMessageHandler(
             WatchPaths.QUICK_ADD -> {
                 val q = WatchCodec.decodeOrNull(QuickAddRequest.serializer(), data) ?: return
                 val r = quickAdd(q)
-                reply(out, WatchCodec.encodeMessage(out, QuickAddReply.serializer(), r))
+                reply(out, WatchCodec.encodeMessage(out, QuickAddReply.serializer(), r.copy(txnId = r.txnId?.let { runCatching { idOf(it) }.getOrNull() })))
                 if (r.status == QuickAddStatus.SAVED) actions.onQuickAdd(r.txnId)
             }
             WatchPaths.CAPTURE_PAUSE -> {

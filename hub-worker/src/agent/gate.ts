@@ -70,7 +70,7 @@ export class ToolGateImpl implements ToolGate {
     if (!turn) return;
     if (toolName === "WebSearch") {
       const text = responseText(response);
-      for (const hit of extractHits(response, text)) {
+      for (const hit of extractHits(response)) {
         const n = normaliseUrl(hit.url);
         if (!n || !n.startsWith("https://")) continue;
         if (!turn.searchUrls.has(n)) {
@@ -122,34 +122,36 @@ export function responseText(r: unknown): string {
   return r === undefined || r === null ? "" : String(r);
 }
 
-/** Search hits from a WebSearch response: structured {title,url} objects first, then bare URLs. */
-export function extractHits(r: unknown, text: string): Array<{ title: string; url: string }> {
-  const out: Array<{ title: string; url: string }> = [];
-  const seen = new Set<string>();
-  const walk = (v: unknown, depth: number): void => {
-    if (depth > 6 || !v || typeof v !== "object") return;
-    if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1));
-    const o = v as Record<string, unknown>;
-    if (typeof o.url === "string" && /^https:\/\//i.test(o.url) && !seen.has(o.url)) {
-      seen.add(o.url);
-      out.push({ title: typeof o.title === "string" ? o.title.slice(0, 120) : o.url, url: o.url });
-    }
-    for (const x of Object.values(o)) walk(x, depth + 1);
-  };
-  walk(r, 0);
-  if (typeof r === "string") {
+/**
+ * Search hits from a WebSearch response, taken only from its structured results (§6.2, review B5):
+ * the SDK's WebSearchOutput `results[]` entries `{tool_use_id, content: [{title, url}]}` (or a
+ * bare `{title, url}` entry). Commentary strings and snippets are page-derived text that an
+ * attacker can fill with URLs, so a URL written there never becomes fetchable.
+ */
+export function extractHits(r: unknown, _text?: string): Array<{ title: string; url: string }> {
+  let v = r;
+  if (typeof v === "string") {
     try {
-      walk(JSON.parse(r), 0);
+      v = JSON.parse(v);
     } catch {
-      /* plain text */
+      return [];
     }
   }
-  for (const m of text.matchAll(/https:\/\/[^\s"'<>)\]]+/g)) {
-    const url = m[0].replace(/[.,;]+$/, "");
-    if (!seen.has(url)) {
-      seen.add(url);
-      out.push({ title: url, url });
-    }
+  const results = v && typeof v === "object" && Array.isArray((v as { results?: unknown }).results) ? (v as { results: unknown[] }).results : [];
+  const out: Array<{ title: string; url: string }> = [];
+  const seen = new Set<string>();
+  const add = (hit: unknown): void => {
+    if (!hit || typeof hit !== "object" || Array.isArray(hit)) return;
+    const o = hit as Record<string, unknown>;
+    if (typeof o.url !== "string" || !/^https:\/\//i.test(o.url) || seen.has(o.url)) return;
+    seen.add(o.url);
+    out.push({ title: typeof o.title === "string" ? o.title.slice(0, 120) : o.url, url: o.url });
+  };
+  for (const entry of results) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; // commentary text
+    const content = (entry as { content?: unknown }).content;
+    if (Array.isArray(content)) content.forEach(add);
+    else add(entry);
   }
   return out;
 }

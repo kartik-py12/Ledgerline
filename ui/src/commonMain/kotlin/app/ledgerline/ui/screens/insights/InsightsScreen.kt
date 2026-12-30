@@ -61,7 +61,7 @@ fun InsightsScreen(state: InsightsUiState, actions: InsightsActions) {
             is InsightsUiState.Error -> EmptyState("Couldn't work out insights", state.message, action = "Try again")
             is InsightsUiState.Content -> Content(state, actions)
         }
-        Spacer(Modifier.height(96.dp))
+        Spacer(Modifier.height(32.dp))
     }
 }
 
@@ -73,11 +73,20 @@ private fun Content(s: InsightsUiState.Content, actions: InsightsActions) {
     Spacer(Modifier.height(24.dp))
     Text(s.kicker, style = t.caps, modifier = Modifier.padding(horizontal = Space.margin))
     Spacer(Modifier.height(8.dp))
+    if (s.count == 0) {
+        // Nothing to total yet: no highlighted ₹0, just the empty ledger lines.
+        EmptyState("No payments this ${if (s.period == Period.Month) "month" else "week"} yet.", "Patterns show up after a few days of payments.")
+        Spacer(Modifier.height(24.dp))
+        MacBlock(s.mac, actions)
+        return
+    }
     Box(Modifier.padding(horizontal = Space.margin)) { HighlightNumber(s.totalPaise, t.display, showPaise = false) }
     if (s.totalNote != null) Text(s.totalNote, style = t.label, modifier = Modifier.padding(horizontal = Space.margin, vertical = 4.dp))
     if (s.emptyNote != null) {
         Spacer(Modifier.height(12.dp))
         EmptyState("Early days", s.emptyNote)
+        Spacer(Modifier.height(24.dp))
+        MacBlock(s.mac, actions)
         return
     }
     Spacer(Modifier.height(26.dp))
@@ -185,7 +194,11 @@ private fun MacBlock(m: MacSection, actions: InsightsActions) {
             Text("Mac AI is off. Turn it on in Settings to get written insights again.", style = t.body, modifier = Modifier.padding(horizontal = Space.margin, vertical = 16.dp))
             Rule()
         }
-        is MacSection.Cards -> m.cards.forEach { card ->
+        is MacSection.Cards -> if (m.cards.isEmpty()) {
+            Rule()
+            Text("Nothing written yet. Your Mac writes insights once there are a few days of payments.", style = t.body.copy(color = c.ink2), modifier = Modifier.padding(horizontal = Space.margin, vertical = 16.dp))
+            Rule()
+        } else m.cards.forEach { card ->
             InsightBlock(card, m.basedOn, actions)
             Spacer(Modifier.height(18.dp))
         }
@@ -197,12 +210,14 @@ private fun MacBlock(m: MacSection, actions: InsightsActions) {
 private fun InsightBlock(card: InsightCard, basedOn: Int, actions: InsightsActions) {
     val c = Ledger.colors
     val t = Ledger.type
-    val fg = if (card.stale) c.ink3 else c.ink
+    // A stale card stays readable (title ink, body ink2) and says so with a tag; never all ink3.
+    val fg = c.ink
     Box(Modifier.fillMaxWidth().padding(horizontal = Space.margin).height(if (card.stale) 1.dp else 2.dp).background(if (card.stale) c.rule2 else c.ink))
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = 12.dp)) {
+        if (card.stale) { app.ledgerline.ui.components.Tag("Out of date"); Spacer(Modifier.height(8.dp)) }
         Text(card.title, style = t.title.copy(color = fg))
         Spacer(Modifier.height(4.dp))
-        Text(card.body, style = t.body.copy(color = if (card.stale) c.ink3 else c.ink))
+        Text(card.body, style = t.body.copy(color = if (card.stale) c.ink2 else c.ink))
         if (card.numbers.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,14 +225,14 @@ private fun InsightBlock(card: InsightCard, basedOn: Int, actions: InsightsActio
                     Row(Modifier.border(1.dp, c.rule2, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(Fmt.whole(n.paise), style = t.numS.copy(color = fg, fontWeight = FontWeight.SemiBold))
                         Spacer(Modifier.width(6.dp))
-                        Text(n.label, style = t.label.copy(color = if (card.stale) c.ink3 else c.ink2))
+                        Text(n.label, style = t.label.copy(color = c.ink2))
                     }
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("as of ${Fmt.time(card.asOf)}" + if (card.stale) " · out of date" else " · based on $basedOn payments", style = t.numS.copy(fontSize = t.numS.fontSize * 0.92f), modifier = Modifier.weight(1f))
+            Text("as of ${Fmt.time(card.asOf)}" + if (card.stale) "" else " · based on $basedOn payments", style = t.numS.copy(fontSize = t.numS.fontSize * 0.92f, color = c.ink2), modifier = Modifier.weight(1f))
             if (!card.stale) TextAction("Ask about this", { actions.askAbout(card) })
         }
     }

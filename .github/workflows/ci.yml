@@ -49,12 +49,13 @@ jobs:
       # Android OFF = the same Maven-Central-only graph (with the AndroidX shim) builders use locally.
       # :shared covers the domain, parsers, store, watch contract and the sharing-server client (Ktor MockEngine);
       # :hubclient the vendored Wristline protocol (shared test vectors) and the Ledgerline hub client;
-      # :appCheck androidApp's tests (repository, watch contract, end-to-end); :wearPreview the watch logic.
+      # :appCheck androidApp's tests (repository, watch contract, end-to-end); :androidCheck:test capture's
+      # tests (processor, health buffer, Gmail sync and backlog); :wearPreview the watch logic.
       - name: JVM tests, Android type-checks, phone and watch screenshots
         run: >-
           ./gradlew -Pledgerline.android=false --stacktrace
           :shared:desktopTest :ui:desktopTest :hubclient:test
-          :appCheck:test :androidCheck:compileKotlin :wearPreview:test :wearPreview:androidFrameworkCheck
+          :appCheck:test :androidCheck:compileKotlin :androidCheck:test :wearPreview:test :wearPreview:androidFrameworkCheck
           :desktopPreview:renderScreens :wearPreview:renderWatchScreens
       - name: Upload screenshots
         if: always()

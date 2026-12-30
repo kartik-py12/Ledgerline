@@ -34,8 +34,12 @@ sealed interface TxnDetailUiState {
         val evidence: List<EvidenceLine>,
         val reviewNote: String?,
         val reversedNote: String?,
+        /** Still pending and old enough to ask: "Did this go through?" (TodayView.pendingToCheck). */
+        val pendingAsk: String? = null,
         val categories: List<CategoryOption>,
         val goals: List<GoalOption>,
+        /** The goal this payment is counted toward, if any (the sheet offers to take it off). */
+        val onGoal: String? = null,
         val groupName: String?,
         val groupMembers: List<String>,
         /** The group "Split this" shares with (the first group for now). */
@@ -54,6 +58,7 @@ interface TxnDetailActions {
     fun openSheet(sheet: DetailSheet) {}
     fun pickCategory(id: String) {}
     fun addToGoal(goalId: String) {}
+    fun removeFromGoal() {}
     fun separate(evidenceId: String) {}
     fun askSeparate(evidenceId: String) {}
     fun samePayment() {}
@@ -61,6 +66,8 @@ interface TxnDetailActions {
     fun saveNote(text: String) {}
     fun toggleEdit() {}
     fun copy(text: String) {}
+    /** The owner's answer to "Did this go through?". */
+    fun answerPending(wentThrough: Boolean) {}
 }
 
 class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnId: String) :
@@ -96,11 +103,11 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
                 TxnStatus.REVERSED -> "Reversed · not counted"
             }, tone = if (t.status == TxnStatus.FAILED || t.status == TxnStatus.REVERSED || t.needsReview) FactTone.Alert else FactTone.Normal))
             val ways = ev.map { it.source }.distinct().size
-            val level = when { t.confidence >= 0.99 -> "locked by UTR"; t.confidence >= 0.85 -> "high"; else -> "medium" }
+            val level = when { t.needsReview -> "needs a look"; t.confidence >= 0.99 -> "locked by UTR"; t.confidence >= 0.85 -> "high"; else -> "medium" }
             add(Fact("Confidence", "Seen $ways ${if (ways == 1) "way" else "ways"} · $level"))
             if (expense != null && group != null) {
                 val share = Splits.allocate(expense.totalPaise, expense.members, expense.method).firstOrNull { it.memberId == "me" }?.paise ?: 0
-                add(Fact("Split", "${group.group.name} · your share ${Fmt.whole(share)} · ${expense.members.size - 1} others owe ${Fmt.whole(expense.totalPaise - share)}"))
+                add(Fact("Split", "${group.group.name}\nyour share ${Fmt.whole(share)}\n${expense.members.size - 1} others owe ${Fmt.whole(expense.totalPaise - share)}"))
             }
             t.goalId?.let { gid -> repo.goals().firstOrNull { it.id == gid }?.let { add(Fact("Goal", it.name)) } }
             t.note?.let { add(Fact("Note", it)) }
@@ -109,7 +116,7 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
             val showDay = Fmt.date(e.occurredAt) != Fmt.date(t.occurredAt)
             val time = (if (showDay) Fmt.shortDate(Fmt.date(e.occurredAt)) + "\n" else "") + Fmt.time(e.occurredAt)
             val d = (e.occurredAt - first) / 1000
-            val delta = when { e == ev.first() -> null; d < 60 -> "+$d s"; d < 3600 -> "+${d / 60} min"; d < 86_400 -> "+${d / 3600} h"; else -> "+${d / 86_400} d" }
+            val delta = when { e == ev.first() -> null; d < 60 -> "+${d}s"; d < 3600 -> "+${d / 60}m"; d < 86_400 -> "+${d / 3600}h"; else -> "+${d / 86_400}d" }
             EvidenceLine(e.id, time, RowContext.sourceWord(e.source), excerpt(e, row.title), delta, e.status == TxnStatus.FAILED)
         }
         val reviewNote = if (t.needsReview) "This may be the same as another ${Fmt.money(t.amountPaise)} payment." else null
@@ -124,9 +131,12 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
             evidence = lines,
             reviewNote = reviewNote,
             reversedNote = reversed,
+            pendingAsk = if (t.status == TxnStatus.PENDING && t.id in repo.today().pendingToCheck)
+                "Still pending since ${Fmt.time(t.occurredAt)}${if (Fmt.date(t.occurredAt) != repo.today().date) ", ${Fmt.shortDate(Fmt.date(t.occurredAt))}" else ""}. Did this go through?" else null,
             categories = repo.categories().filter { it.kind.name == (if (t.direction == Direction.DEBIT) "SPEND" else "INCOME") || it.kind.name == "TRANSFER" }
                 .map { CategoryOption(it.id, it.name, it.id == t.categoryId) },
             goals = repo.goals().map { GoalOption(it.id, it.name, it.percent, it.savedPaise, it.targetPaise) },
+            onGoal = t.goalId?.let { g -> repo.goals().firstOrNull { it.id == g }?.name },
             groupName = ctx.groups.firstOrNull()?.group?.name,
             groupMembers = ctx.groups.firstOrNull()?.group?.members?.map { if (it.isMe) "You" else it.name } ?: emptyList(),
             groupId = ctx.groups.firstOrNull()?.group?.id,
@@ -162,6 +172,13 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
         toast = "Added to ${repo.goals().firstOrNull { it.id == goalId }?.name ?: "goal"}"
         refresh()
     }
+    override fun removeFromGoal() {
+        val name = repo.transaction(currentId)?.goalId?.let { g -> repo.goals().firstOrNull { it.id == g }?.name }
+        repo.removeFromGoal(currentId)
+        sheet = DetailSheet.None
+        toast = "Taken off ${name ?: "the goal"}"
+        refresh()
+    }
     override fun separate(evidenceId: String) {
         repo.separate(evidenceId)
         sheet = DetailSheet.None
@@ -174,4 +191,9 @@ class TxnDetailPresenter(repo: LedgerRepository, scope: CoroutineScope, val txnI
     override fun saveSplit(groupId: String) { repo.shareToGroup(currentId, groupId); sheet = DetailSheet.None; toast = "Split saved"; refresh() }
     override fun saveNote(text: String) { repo.edit(currentId, mapOf(TxnFields.NOTE to text.ifBlank { null })); sheet = DetailSheet.None; refresh() }
     override fun toggleEdit() = mutate { editing = !editing }
+    override fun answerPending(wentThrough: Boolean) {
+        repo.edit(currentId, mapOf(TxnFields.STATUS to if (wentThrough) TxnStatus.CONFIRMED.name else TxnStatus.FAILED.name))
+        toast = if (wentThrough) "Counted as paid" else "Marked as not gone through. It isn't counted."
+        refresh()
+    }
 }

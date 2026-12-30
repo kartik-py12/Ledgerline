@@ -75,13 +75,14 @@ fun SharedScreen(state: SharedUiState, actions: SharedActions) {
                             Text("${g.people} people · ${Fmt.whole(g.spentPaise)} spent", style = t.label)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(if (g.netPaise > 0) "+${Fmt.whole(g.netPaise)}" else if (g.netPaise < 0) Fmt.whole(-g.netPaise) else "₹0", style = t.num.copy(color = if (g.netPaise > 0) c.credit else c.ink))
+                            if (g.netPaise == 0L) Text("settled", style = t.label.copy(color = c.ink2))
+                            else Text(if (g.netPaise > 0) "+${Fmt.whole(g.netPaise)}" else Fmt.whole(-g.netPaise), style = t.num.copy(color = if (g.netPaise > 0) c.credit else c.ink))
                             Text(when { g.netPaise > 0 -> "you're owed"; g.netPaise < 0 -> "you owe"; else -> "settled" }, style = t.label)
                         }
                     }
                     Rule()
                 }
-                Spacer(Modifier.height(96.dp))
+                Spacer(Modifier.height(32.dp))
             }
         }
     }
@@ -105,7 +106,7 @@ fun GroupScreen(state: GroupUiState, actions: GroupActions) {
                             Stamp(if (m.isMe) "K" else initials(m.name), person = true)
                             Spacer(Modifier.width(12.dp))
                             Text(m.name, style = t.subtitle, modifier = Modifier.weight(1f))
-                            Text(m.text, style = if (m.isMe && m.netPaise >= 0) t.num.copy(color = c.credit) else if (m.isMe) t.label.copy(color = c.ink) else t.label.copy(color = if (m.netPaise == 0L) c.ink2 else c.ink))
+                            Text(m.text, style = if (m.isMe && m.netPaise > 0) t.num.copy(color = c.credit) else if (m.isMe && m.netPaise == 0L) t.label.copy(color = c.ink2) else if (m.isMe) t.label.copy(color = c.ink) else t.label.copy(color = if (m.netPaise == 0L) c.ink2 else c.ink))
                         }
                         Rule()
                     }
@@ -172,7 +173,7 @@ private fun androidx.compose.foundation.layout.BoxScope.SettleSheetView(s: Settl
                 if (tr.mine) {
                     LButton("Pay ${Fmt.whole((GroupPresenter.parseAmount(s.amountText) ?: tr.amountPaise))} with UPI", actions::payWithUpi, Modifier.fillMaxWidth().padding(horizontal = Space.margin))
                     Spacer(Modifier.height(4.dp))
-                    Row(Modifier.padding(horizontal = 14.dp)) { TextAction("Mark settled (cash)", { actions.markSettled(true) }) }
+                    Row(Modifier.padding(horizontal = Space.margin)) { TextAction("Mark settled (cash)", { actions.markSettled(true) }, flushEnd = false, flushStart = true) }
                     Text("Your UPI app asks for your PIN. Ledgerline never sees it and never moves money itself.", style = t.label, modifier = Modifier.padding(horizontal = Space.margin))
                 } else {
                     LButton("Mark settled", { actions.markSettled(false) }, Modifier.fillMaxWidth().padding(horizontal = Space.margin))

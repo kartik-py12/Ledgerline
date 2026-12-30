@@ -572,10 +572,20 @@ export class LedgerlineWorker {
 
   // ---------- off switch (§9) ----------
 
-  /** Stops the agent, deletes ~/.wristline/apps/ledgerline and the Keychain items, stays off. */
+  /** Stops the agent, deletes its data folder (and any older build's) and the Keychain items, stays off. */
   async wipe(by: string): Promise<WipeReceipt> {
     await this.close();
-    const { files, bytes } = await wipeDir(this.paths.home);
+    let { files, bytes } = await wipeDir(this.paths.home);
+    // Belt and braces: anything a child process wrote while the first pass ran goes too.
+    const again = await wipeDir(this.paths.home);
+    files += again.files;
+    bytes += again.bytes;
+    for (const old of this.d.cfg.legacyHomes ?? []) {
+      if (old === this.paths.home) continue;
+      const r = await wipeDir(old);
+      files += r.files;
+      bytes += r.bytes;
+    }
     let keychainItems = 0;
     if (await this.d.secrets.delete(DEK_ITEM)) keychainItems++;
     if (await this.d.secrets.delete(TOKEN_ITEM)) keychainItems++;

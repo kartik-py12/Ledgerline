@@ -5,6 +5,7 @@ import app.ledgerline.sync.AskReply
 import app.ledgerline.sync.AskStatus
 import app.ledgerline.sync.HubState
 import app.ledgerline.sync.MacDto
+import app.ledgerline.sync.WatchPaths
 
 /**
  * The Ask screen as a pure state machine (design.md §4.5, hub-architecture.md §7):
@@ -16,7 +17,30 @@ sealed interface AskState {
     data class Sending(val requestId: String, val question: String, val since: Long) : AskState
     data class Waiting(val requestId: String, val question: String, val line: String, val since: Long, val lastHeardAt: Long) : AskState
     data class Answered(val requestId: String, val question: String, val reply: AskReply, val speech: String?) : AskState
-    data class Failed(val question: String?, val reason: AskFailure, val message: String, val canAskLater: Boolean) : AskState
+    /**
+     * [abandonedRequestId]: set when the watch itself gave up on a question the phone may still be
+     * working on (local timeout); the screen sends `/ledgerline/ask/cancel` for it so the Mac stops.
+     */
+    data class Failed(
+        val question: String?,
+        val reason: AskFailure,
+        val message: String,
+        val canAskLater: Boolean,
+        val abandonedRequestId: String? = null,
+    ) : AskState {
+        /** A real problem (tangerine); resting states (Mac asleep, AI resting, away, busy) are plain text. */
+        val alert: Boolean get() = reason in ALERTS
+        /** "Try again" only where trying again can work now (not before a resume time, not until a fix on the Mac). */
+        val canRetry: Boolean get() = reason in RETRYABLE
+        /** Offer answers the watch has without the Mac (Today's room, Goals), as the phone does. */
+        val offersLocal: Boolean get() = reason in LOCAL
+
+        private companion object {
+            val ALERTS = setOf(AskFailure.TIMEOUT, AskFailure.PHONE_ERROR, AskFailure.AGENT_ERROR, AskFailure.AUTH_NEEDED, AskFailure.VERSION_MISMATCH, AskFailure.REVOKED, AskFailure.UNKNOWN)
+            val RETRYABLE = setOf(AskFailure.TIMEOUT, AskFailure.PHONE_ERROR, AskFailure.BUSY, AskFailure.AGENT_ERROR, AskFailure.UNKNOWN)
+            val LOCAL = setOf(AskFailure.MAC_ASLEEP, AskFailure.AWAY, AskFailure.USAGE_LIMITED, AskFailure.BUDGET_PAUSED, AskFailure.BUSY)
+        }
+    }
 }
 
 sealed interface AskEvent {
@@ -31,8 +55,15 @@ sealed interface AskEvent {
 }
 
 object AskMachine {
-    /** No word from the phone for this long while waiting -> timeout. */
-    const val SILENCE_TIMEOUT_MS: Long = 45_000
+    /**
+     * The watch waits this long for a final reply after sending: the phone's own deadline (it replies
+     * failed + timeout and cancels the ask on the Mac at [WatchPaths.ASK_PHONE_DEADLINE_MS]) plus transit,
+     * so the phone's answer or failure always arrives first and a slow web search is never dropped.
+     */
+    const val ANSWER_DEADLINE_MS: Long = WatchPaths.ASK_PHONE_DEADLINE_MS + WatchPaths.ASK_TRANSIT_GRACE_MS
+    /** No word for this long while waiting: say it is slow (still waiting). */
+    const val SLOW_AFTER_MS: Long = 45_000
+    const val SLOW_LINE: String = "Still working on your Mac"
     /** Sending with no Sent event (Data Layer stuck) for this long -> phone error. */
     const val SEND_TIMEOUT_MS: Long = 15_000
 
@@ -57,9 +88,13 @@ object AskMachine {
         is AskEvent.Reply -> onReply(state, event.reply, event.now, fmt)
         is AskEvent.Tick -> when (state) {
             is AskState.Sending -> if (event.now - state.since > SEND_TIMEOUT_MS)
-                AskState.Failed(state.question, AskFailure.PHONE_ERROR, "Phone not reachable", false) else state
-            is AskState.Waiting -> if (event.now - state.lastHeardAt > SILENCE_TIMEOUT_MS)
-                AskState.Failed(state.question, AskFailure.TIMEOUT, "No answer yet. Try again in a bit", false) else state
+                AskState.Failed(state.question, AskFailure.PHONE_ERROR, "Phone not reachable", false, abandonedRequestId = state.requestId) else state
+            is AskState.Waiting -> when {
+                event.now - state.since > ANSWER_DEADLINE_MS ->
+                    AskState.Failed(state.question, AskFailure.TIMEOUT, "No answer yet. Try again in a bit", false, abandonedRequestId = state.requestId)
+                event.now - state.lastHeardAt > SLOW_AFTER_MS && state.line != SLOW_LINE -> state.copy(line = SLOW_LINE)
+                else -> state
+            }
             else -> state
         }
         AskEvent.Reset -> AskState.Idle(null)
@@ -101,6 +136,7 @@ object AskMachine {
             AskFailure.AUTH_NEEDED -> "Fix on Mac: it needs a Claude sign-in"
             AskFailure.VERSION_MISMATCH -> "Update needed on your Mac"
             AskFailure.AGENT_ERROR -> "Assistant stopped on your Mac"
+            AskFailure.REVOKED -> "This Mac forgot this phone. Pair again in the phone app"
             AskFailure.TIMEOUT -> "No answer yet. Try again in a bit"
             AskFailure.PHONE_ERROR -> "Phone couldn't send it"
             AskFailure.UNKNOWN -> "Couldn't get an answer"

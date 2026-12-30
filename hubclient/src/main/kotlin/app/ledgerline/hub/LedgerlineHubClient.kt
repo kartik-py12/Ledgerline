@@ -95,10 +95,13 @@ class LedgerlineHubClient(
     private val untilLabel: (Long) -> String? = { null },
     private val lingerMs: Long = 120_000,
     private val connectTimeoutMs: Long = 12_000,
-    private val askTimeoutMs: Long = 180_000,
+    /** Must equal the watch contract's WatchPaths.ASK_PHONE_DEADLINE_MS (the app passes it; a test checks the default). */
+    private val askTimeoutMs: Long = DEFAULT_ASK_TIMEOUT_MS,
     private val syncReplyTimeoutMs: Long = 20_000,
     private val discoveryTimeoutMs: Long = 2_500,
     private val revokeSender: suspend (app.ledgerline.hub.protocol.PendingRevoke) -> RevokeResult = { Revoke.send(it) },
+    /** Where a pairing link may point ([PairingGate.addressProblem]); tests on loopback pass their own. */
+    private val pairAddressCheck: (HostPort, relayAllowed: Boolean) -> String? = PairingGate::addressProblem,
 ) {
     private val client = WatchClient(
         scope = scope, httpClientFor = httpClientFor, deviceName = deviceName, hostCheck = hostCheck,
@@ -135,6 +138,18 @@ class LedgerlineHubClient(
 
     /** The paired Mac's name as the hub announced it at pairing (null when not paired). */
     val pairedMacName: String? get() = credentials.load()?.bridgeName?.takeIf { it.isNotBlank() }
+
+    /** The paired Mac's name and id, for the "Replace <Mac>?" confirmation (no secret). */
+    val pairedMac: PairedMac? get() = credentials.load()?.let { PairedMac(it.bridgeName.ifBlank { "your Mac" }, it.bridgeId) }
+
+    private val _forgetPending = MutableStateFlow(credentials.pendingForget() != null)
+    /** True while "Turn off Mac AI" waits to reach the Mac to delete its copy (review finding 6). */
+    val forgetPending: StateFlow<Boolean> = _forgetPending.asStateFlow()
+
+    private fun setPendingForget(bridgeId: String?) {
+        credentials.savePendingForget(bridgeId)
+        _forgetPending.value = bridgeId != null
+    }
 
     // ---- internals ---------------------------------------------------------------------------------
 
@@ -185,13 +200,21 @@ class LedgerlineHubClient(
      */
     suspend fun pairWithQr(qrText: String, timeoutMs: Long = 60_000): PairResult {
         val qr = try { QrPairing.parse(qrText) } catch (e: ProtocolException) { return PairResult.Failed(e.message ?: "not a pairing code") }
-        if (qr.expiresAtMs in 1 until now()) return PairResult.Failed("This pairing code has expired. Run the pair command again on the Mac.")
+        if (qr.expiresAtMs in 1 until now()) return PairResult.Failed(PairingGate.EXPIRED)
+        // The app asks the owner first (PairingGate.review); the address rule holds here too.
+        pairAddressCheck(qr.addrs.first(), settings().relayAllowed)?.let { return PairResult.Failed(it) }
+        val previous = credentials.load()
         live.value = Live()
         syncEngine.reset()
-        credentials.savePendingRevoke(null)
         val stored = CompletableDeferred<Credentials>()
         client.pair(qr) { creds ->
             credentials.save(creds)
+            // The Mac this pairing replaces keeps a working credential for this phone until it is revoked (D5).
+            if (previous != null && (previous.bridgeId != creds.bridgeId || previous.deviceId != creds.deviceId)) {
+                addRevoke(Revoke.pendingFor(previous))
+                // A forget still owed to a replaced Mac can't be sent any more (its credential is gone); the revoke removes this phone there.
+                if (credentials.pendingForget() != null && credentials.pendingForget() != creds.bridgeId) setPendingForget(null)
+            }
             stored.complete(creds)
         }
         return try {
@@ -202,6 +225,7 @@ class LedgerlineHubClient(
                 when {
                     outcome.welcomed -> {
                         lingerUntil = now() + lingerMs
+                        if (credentials.pendingRevokes().isNotEmpty()) scope.launch { retryPendingRevoke() }
                         PairResult.Paired((result as ConnState.Connected).bridgeName)
                     }
                     outcome.versionMismatch -> PairResult.Failed(HubUiState.VERSION_MISMATCH.phone)
@@ -232,6 +256,8 @@ class LedgerlineHubClient(
                     live.update { it.copy(versionMismatch = true) }
                     client.disconnect()
                 } else {
+                    // A forget still owed to this Mac goes before anything else on the connection (review finding 6).
+                    if (credentials.pendingForget() != null && credentials.pendingForget() == credentials.load()?.bridgeId) sendForget()
                     live.update { it.copy(welcomed = true, versionMismatch = false) }
                     log("welcomed: proto ${reply.proto}, scopes ${reply.scopes}, routes ${reply.routes}")
                 }
@@ -250,13 +276,17 @@ class LedgerlineHubClient(
 
     /** Keeps the socket open while [reason] is held (e.g. "foreground", "charging-at-home"). */
     fun hold(reason: String, on: Boolean) {
-        if (on) { holds += reason; scope.launch { ensureConnected() } } else holds -= reason
+        if (on) { holds += reason; scope.launch { flushPendingForget(); ensureConnected() } } else holds -= reason
     }
 
-    /** Connects if paired and allowed, and waits until the Mac has welcomed this phone. */
-    suspend fun ensureConnected(timeoutMs: Long = connectTimeoutMs): Boolean {
+    /**
+     * Connects if paired and allowed, and waits until the Mac has welcomed this phone. With Mac AI
+     * off it connects only [forForget], to send a forget that is still owed.
+     */
+    suspend fun ensureConnected(timeoutMs: Long = connectTimeoutMs, forForget: Boolean = false): Boolean {
         val creds = credentials.load() ?: return false
-        if (settings().aiOff || live.value.revoked || live.value.versionMismatch) return false
+        val owed = forForget && credentials.pendingForget() == creds.bridgeId
+        if ((settings().aiOff && !owed) || live.value.revoked || live.value.versionMismatch) return false
         if (client.isConnected && live.value.welcomed) return true
         val st = client.state.value
         if (st !is ConnState.Connected && st !is ConnState.Connecting && st !is ConnState.Retrying) {
@@ -471,6 +501,11 @@ class LedgerlineHubClient(
 
     private suspend fun request(build: (String) -> JsonObject): LedgerIn? {
         if (!ensureConnected()) return null
+        return exchange(build)
+    }
+
+    /** Sends one request on the open connection and waits for its answer (no connect, no welcome check). */
+    private suspend fun exchange(build: (String) -> JsonObject): LedgerIn? {
         val id = newId("r")
         val d = CompletableDeferred<LedgerIn>()
         pending[id] = d
@@ -502,11 +537,43 @@ class LedgerlineHubClient(
      * receipt. The caller then persists aiOff = true; turning it back on resyncs from a full snapshot.
      */
     suspend fun turnOffMacAi(): ForgetReceipt? {
-        val r = request { LedgerOut.forget(it) } as? LedgerIn.Forgotten ?: return null
+        // Persisted before anything is sent: if the Mac can't be reached now (away from home, asleep,
+        // relay down), the forget is sent first on the next connection (review finding 6).
+        val bridge = credentials.load()?.bridgeId ?: return null
+        setPendingForget(bridge)
+        _insights.value = emptyList()
+        return flushPendingForget()
+    }
+
+    /**
+     * Sends a forget that is still owed, connecting just for it when Mac AI is off; returns the
+     * Mac's receipt, or null when there was nothing owed or the Mac couldn't be reached.
+     */
+    suspend fun flushPendingForget(): ForgetReceipt? {
+        val owed = credentials.pendingForget() ?: return null
+        if (credentials.load()?.bridgeId != owed) return null
+        if (!client.isConnected || !live.value.welcomed) {
+            // negotiate() sends it as soon as the Mac welcomes this phone.
+            // Unreachable: stop redialling with Mac AI off; the next trigger (app open, network change,
+            // the 2-hourly worker) tries again from a fresh connection.
+            if (!ensureConnected(forForget = true)) return null.also { disconnectIfOff() }
+            if (credentials.pendingForget() == null) return lastForget.also { disconnectIfOff() }
+        }
+        return sendForget().also { disconnectIfOff() }
+    }
+
+    @Volatile private var lastForget: ForgetReceipt? = null
+
+    private suspend fun sendForget(): ForgetReceipt? {
+        val r = exchange { LedgerOut.forget(it) } as? LedgerIn.Forgotten ?: return null
+        setPendingForget(null)
         syncEngine.markForgotten()
         _insights.value = emptyList()
+        lastForget = r.receipt
         return r.receipt
     }
+
+    private fun disconnectIfOff() { if (settings().aiOff) client.disconnect() }
 
     // ---- unpair ------------------------------------------------------------------------------------
 
@@ -517,7 +584,7 @@ class LedgerlineHubClient(
     suspend fun unpair(): Boolean {
         val creds = credentials.load() ?: return true
         val confirmed = client.isConnected && client.unpairOnMac()
-        if (!confirmed) credentials.savePendingRevoke(Revoke.pendingFor(creds))
+        if (!confirmed) addRevoke(Revoke.pendingFor(creds))
         credentials.clear()
         syncEngine.reset()
         client.disconnect()
@@ -527,18 +594,30 @@ class LedgerlineHubClient(
         return confirmed
     }
 
-    /** Sends a pending revoke if there is one. True when nothing is left pending. */
-    suspend fun retryPendingRevoke(): Boolean {
-        val p = credentials.pendingRevoke() ?: return true
-        return when (revokeSender(p)) {
-            RevokeResult.REVOKED, RevokeResult.BAD_TOKEN -> { credentials.savePendingRevoke(null); true }
-            RevokeResult.UNREACHABLE -> false
+    /** Sends every pending revoke, each on its own. True when nothing is left pending. */
+    suspend fun retryPendingRevoke(): Boolean = revokeMutex.withLock {
+        for (p in credentials.pendingRevokes()) {
+            when (revokeSender(p)) {
+                RevokeResult.REVOKED, RevokeResult.BAD_TOKEN -> credentials.savePendingRevokes(credentials.pendingRevokes().filterNot { it.sameDevice(p) })
+                RevokeResult.UNREACHABLE -> Unit
+            }
         }
+        credentials.pendingRevokes().isEmpty()
     }
+
+    private val revokeMutex = Mutex()
+
+    private fun addRevoke(p: app.ledgerline.hub.protocol.PendingRevoke) {
+        credentials.savePendingRevokes(credentials.pendingRevokes().filterNot { it.sameDevice(p) } + p)
+    }
+
+    private fun app.ledgerline.hub.protocol.PendingRevoke.sameDevice(o: app.ledgerline.hub.protocol.PendingRevoke) = bridgeId == o.bridgeId && deviceId == o.deviceId
 
     private fun newId(prefix: String) = prefix + UUID.randomUUID().toString().replace("-", "").take(12)
 
     companion object {
+        /** How long the phone waits for an answer before failed + timeout and a cancel on the Mac. */
+        const val DEFAULT_ASK_TIMEOUT_MS: Long = 180_000
         const val MAX_INSIGHTS = 50
     }
 }

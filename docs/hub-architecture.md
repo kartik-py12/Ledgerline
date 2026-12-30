@@ -532,7 +532,7 @@ wristline/ (public)                      ledgerline/ (private until MVP; Q8)
   - `wristline-protocol` (Kotlin) is consumed from git tags via JitPack.
   - `@wristline/worker-api` (TS types) is a git dependency pinned to a tag.
 - **Personal install**: `wristline apps add ~/code/ledgerline/hub-worker` uses a local path; no npm publish is needed.
-- **Push rule**: everything goes to `kartik-py12` as stacked, tagged PRs, never to the Kratya account.
+- **Push rule**: everything goes to the owner's personal GitHub as stacked, tagged PRs.
 
 ### 11.2 What changes in PRs #10 to #13
 

@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -73,11 +74,23 @@ fun Caps(text: String, modifier: Modifier = Modifier, color: Color = Ledger.colo
     }
 }
 
-/** A text button: ink 600 label, 48dp touch height. */
+/**
+ * A text button: ink 600 label, 48dp touch target. [flushEnd] (the default) puts the label's right edge
+ * on the content margin like the amount column: the touch area extends past it instead of padding it in.
+ * Pass false for a button that starts a line.
+ */
 @Composable
-fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color = Ledger.colors.ink, enabled: Boolean = true) {
+fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color = Ledger.colors.ink, enabled: Boolean = true, flushEnd: Boolean = true, flushStart: Boolean = false) {
     Box(
-        modifier.heightIn(min = 40.dp).clip(R2).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 6.dp),
+        modifier
+            .layout { measurable, constraints ->
+                // Draw the label without inner padding on the flush side(s); the 48dp target spills into the margin.
+                val p = measurable.measure(constraints.copy(minWidth = 0))
+                val pad = 12.dp.roundToPx()
+                val w = p.width - (if (flushEnd) pad else 0) - (if (flushStart) pad else 0)
+                layout(w.coerceAtLeast(0), p.height) { p.place(if (flushStart) -pad else 0, 0) }
+            }
+            .heightIn(min = 48.dp).clip(R2).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = Ledger.type.label.copy(color = if (enabled) color else Ledger.colors.ink3, fontWeight = FontWeight.SemiBold), maxLines = 1)
@@ -89,14 +102,14 @@ fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 fun Header(title: String, modifier: Modifier = Modifier, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Column(modifier.fillMaxWidth()) {
         if (onBack != null) {
-            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 10.dp, end = Space.margin), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(onBack)
                 Spacer(Modifier.weight(1f))
                 actions()
             }
             Text(title, style = Ledger.type.display, modifier = Modifier.padding(horizontal = Space.margin), maxLines = 2, overflow = TextOverflow.Ellipsis)
         } else {
-            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = Space.margin, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = Space.margin, end = Space.margin, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = Ledger.type.display, modifier = Modifier.weight(1f), maxLines = 1)
                 actions()
             }
@@ -189,7 +202,7 @@ fun SegmentedFilter(options: List<Pair<String, Int?>>, selected: Int, onSelect: 
                 Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).clickable(role = Role.Tab) { onSelect(i) }.padding(top = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(label, style = Ledger.type.label.copy(fontSize = 15.sp, color = if (sel) c.ink else c.ink2, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium), maxLines = 1)
-                        if (count != null) {
+                        if (count != null && count > 0) {
                             Spacer(Modifier.width(5.dp))
                             Text(count.toString(), style = Ledger.type.numS.copy(color = if (i == alertIndex && count > 0) c.tangerineInk else c.ink2))
                         }
@@ -280,9 +293,11 @@ fun Tape(spent: Long, plan: Long, ticksEvery: Long, modifier: Modifier = Modifie
 
 /** Tally (design.md 2.8): ink strokes, every fifth a cross-stroke over the previous four. */
 @Composable
-fun Tally(days: Int, modifier: Modifier = Modifier, newStroke: Boolean = false) {
+fun Tally(days: Int, modifier: Modifier = Modifier, newStroke: Boolean = false, preview: Boolean = false) {
     val c = Ledger.colors
-    val shown = if (days > 30) 5 else days
+    val real = if (days > 30) 5 else days
+    // preview: the next stroke (tomorrow's) drawn at 30% so a coming cross-stroke is visible.
+    val shown = real + if (preview) 1 else 0
     val drawIn = rememberDrawIn(days, 300)
     val last = if (newStroke) drawIn else 1f
     Row(modifier.semantics { contentDescription = "$days days in a row" }, verticalAlignment = Alignment.CenterVertically) {
@@ -298,16 +313,17 @@ fun Tally(days: Int, modifier: Modifier = Modifier, newStroke: Boolean = false) 
             val leans = floatArrayOf(2f, -3f, 1.5f, -1f, 3.5f, -2.5f, 0.5f, 2.5f, -3.5f, 1f)
             for (i in 0 until shown) {
                 val inGroup = i % 5
-                val frac = if (i == shown - 1) last else 1f
+                val frac = if (i == real - 1) last else 1f
+                val ink = if (i >= real) c.ink.copy(alpha = 0.3f) else c.ink
                 if (inGroup < 4) {
                     val lean = leans[i % leans.size] * 0.07f * h / 4f
                     val x0 = x + lean
                     val x1 = x - lean
-                    drawLine(c.ink, Offset(x0, top), Offset(x0 + (x1 - x0) * frac, top + h * frac), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(ink, Offset(x0, top), Offset(x0 + (x1 - x0) * frac, top + h * frac), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
                     x += gap
                 } else {
                     val start = x - gap * 4 - 2.dp.toPx()
-                    drawLine(c.ink, Offset(start, top + h * 0.8f), Offset(start + (x - start + 1.dp.toPx()) * frac, top + h * 0.8f - h * 0.6f * frac), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(ink, Offset(start, top + h * 0.8f), Offset(start + (x - start + 1.dp.toPx()) * frac, top + h * 0.8f - h * 0.6f * frac), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
                     x += 6.dp.toPx()
                 }
             }
@@ -315,24 +331,28 @@ fun Tally(days: Int, modifier: Modifier = Modifier, newStroke: Boolean = false) 
     }
 }
 
-/** Goal progress bar (design.md 2.10): 6dp, square, quarter ticks, lime stroke under a milestone. */
+/**
+ * Goal progress bar (design.md 2.10): 6dp, square; milestone ticks at 25/50/75% are 10dp rule2 notches
+ * that stand above and below the bar, drawn behind the fill so the fill stays one solid run; a lime
+ * stroke runs under the fill when a milestone was passed today (or along the whole bar when reached).
+ */
 @Composable
 fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, milestoneAt: Float? = null, full: Boolean = false) {
     val c = Ledger.colors
     val f by animateFloatAsState(fraction.coerceIn(0f, 1f), if (Ledger.motion.reduced) tween(0) else tween(420, easing = Ease.emphasis), label = "progress")
-    Canvas(modifier.fillMaxWidth().height(14.dp).semantics { contentDescription = "${(fraction * 100).toInt()} percent" }) {
-        val top = 2.dp.toPx()
+    Canvas(modifier.fillMaxWidth().height(16.dp).semantics { contentDescription = "${app.ledgerline.ui.Fmt.percentOf(fraction)} percent" }) {
         val h = 6.dp.toPx()
+        val top = (size.height - h) / 2
         if (milestoneAt != null || full) {
             val to = if (full) size.width else size.width * milestoneAt!!
             drawRect(c.lime, Offset(0f, top + h - 1.dp.toPx()), Size(to, 6.dp.toPx()))
         }
-        drawRect(c.paper2, Offset(0f, top), Size(size.width, h))
-        drawRect(c.ink, Offset(0f, top), Size(size.width * f, h))
         for (i in 1..3) {
             val x = size.width * i / 4f
-            drawLine(if (x < size.width * f) c.paper.copy(alpha = 0.6f) else c.rule2, Offset(x, top - 2.dp.toPx()), Offset(x, top + 8.dp.toPx()), 1.dp.toPx())
+            drawLine(c.rule2, Offset(x, top - 2.dp.toPx()), Offset(x, top + h + 2.dp.toPx()), 1.dp.toPx())
         }
+        drawRect(c.paper2, Offset(0f, top), Size(size.width, h))
+        drawRect(c.ink, Offset(0f, top), Size(size.width * f, h))
     }
 }
 
@@ -393,13 +413,40 @@ fun Tag(text: String, modifier: Modifier = Modifier, color: Color = Ledger.color
     }
 }
 
-/** Margin note (design.md 2.14): a small filled lime square, then a line in the encouraging voice. */
+enum class NoteKind { Win, Over, Info }
+
+/**
+ * "Did this go through?" for a pending payment: a neutral margin note with the two answers under it
+ * (it went through: counted; it didn't: not counted). Used on Today.
+ */
 @Composable
-fun MarginNote(text: String, modifier: Modifier = Modifier, mark: Color = Ledger.colors.lime) {
+fun PendingCheckNote(text: String, wentThrough: () -> Unit, didnt: () -> Unit) {
+    Column {
+        MarginNote(text, kind = NoteKind.Info, maxLines = 3)
+        Row(Modifier.fillMaxWidth().padding(start = Space.margin + 20.dp, end = Space.margin, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            TextAction("It went through", wentThrough, flushEnd = false, flushStart = true)
+            TextAction("It didn't", didnt, color = Ledger.colors.ink2, flushEnd = false)
+        }
+    }
+}
+
+/**
+ * Margin note (design.md 2.14): a small filled lime square, then a line in the encouraging voice. Lime
+ * is spent only on wins; [NoteKind.Over] uses a tangerine square and [NoteKind.Info] (neutral system
+ * news: "Only questions to the Mac are off") a hollow rule2 square.
+ */
+@Composable
+fun MarginNote(text: String, modifier: Modifier = Modifier, mark: Color = Ledger.colors.lime, kind: NoteKind = NoteKind.Win, maxLines: Int = 2) {
+    val c = Ledger.colors
     Row(modifier.fillMaxWidth().padding(horizontal = Space.margin), verticalAlignment = Alignment.Top) {
-        Box(Modifier.padding(top = 6.dp).size(10.dp).background(mark))
+        val square = Modifier.padding(top = 6.dp).size(10.dp)
+        when (kind) {
+            NoteKind.Win -> Box(square.background(mark))
+            NoteKind.Over -> Box(square.background(c.tangerine))
+            NoteKind.Info -> Box(square.border(1.5.dp, c.rule2))
+        }
         Spacer(Modifier.width(10.dp))
-        Text(text, style = Ledger.type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(text, style = Ledger.type.body, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -482,7 +529,7 @@ fun FactRow(label: String, value: String, modifier: Modifier = Modifier, mono: B
         ) {
             Text(label, style = Ledger.type.label, modifier = Modifier.widthIn(min = 96.dp))
             Spacer(Modifier.width(12.dp))
-            Text(value, style = (if (mono) Ledger.type.numS.copy(fontSize = 15.sp) else Ledger.type.body).copy(color = valueColor), textAlign = TextAlign.End, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(value, style = (if (mono) Ledger.type.numS.copy(fontSize = 15.sp) else Ledger.type.body).copy(color = valueColor), textAlign = TextAlign.End, modifier = Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
         }
         Rule()

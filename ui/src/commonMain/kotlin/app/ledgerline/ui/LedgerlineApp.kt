@@ -21,6 +21,9 @@ import app.ledgerline.ui.screens.accounts.AccountsPresenter
 import app.ledgerline.ui.screens.accounts.AccountsScreen
 import app.ledgerline.ui.screens.ask.AskPresenter
 import app.ledgerline.ui.screens.ask.AskSheet
+import app.ledgerline.ui.screens.bills.BillsActions
+import app.ledgerline.ui.screens.bills.BillsPresenter
+import app.ledgerline.ui.screens.bills.BillsScreen
 import app.ledgerline.ui.screens.capture.CapturePresenter
 import app.ledgerline.ui.screens.capture.CaptureScreen
 import app.ledgerline.ui.screens.detail.TxnDetailPresenter
@@ -47,6 +50,8 @@ import app.ledgerline.ui.screens.today.TodayUiState
 import app.ledgerline.ui.state.Chips
 import app.ledgerline.ui.theme.LedgerMotion
 import app.ledgerline.ui.theme.LedgerTheme
+import app.ledgerline.ui.data.DataState
+import app.ledgerline.ui.screens.data.DataProblemScreen
 
 /**
  * What only the platform can do. The Android app implements it (Intent.ACTION_VIEW on the upi:// link
@@ -123,25 +128,59 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
         }
     }
 
+    // Pushed screens keep one presenter each, so their toasts can rise above the frame like the tabs'.
+    val accounts = remember { AccountsPresenter(repo, scope).also { it.start() } }
+    val bills = remember { BillsPresenter(repo, scope).also { it.start() } }
+    val settingsP = remember { SettingsPresenter(repo, scope).also { it.start() } }
+    val capture = remember { CapturePresenter(repo, scope).also { it.start() } }
+    val openAskListening = { ask.refresh(); navigator.openOverlay(); askActions.startListening() }
+
     LedgerTheme(LedgerMotion(reduced = reducedMotion || settings.reducedMotion)) {
+        // The writer's Failed state: nothing else can be shown or saved until the ledger opens.
+        val dataState = remember(repo.version.collectAsState().value) { repo.dataState() }
+        if (dataState == DataState.CANT_OPEN || dataState == DataState.KEY_UNREADABLE) {
+            AppFrame(tab = null) { DataProblemScreen(dataState, repo::retryOpenData) }
+            return@LedgerTheme
+        }
         val todayState by today.state.collectAsState()
         val timelineState by timeline.state.collectAsState()
+        val goalsState by goals.state.collectAsState()
+        val accountsState by accounts.state.collectAsState()
+        val billsState by bills.state.collectAsState()
+        val settingsState by settingsP.state.collectAsState()
+        val captureState by capture.state.collectAsState()
         val askState by ask.state.collectAsState()
         val badge = (timelineState as? TimelineUiState.Content)?.reviewCount?.let { it > 0 } ?: false
         val tab = (route as? Route.Root)?.tab
-        val toast = when (tab) {
-            Tab.Today -> (todayState as? TodayUiState.Content)?.toast
-            Tab.Timeline -> (timelineState as? TimelineUiState.Content)?.toast
+        val toast: String? = when (route) {
+            is Route.Root -> when (tab) {
+                Tab.Today -> (todayState as? TodayUiState.Content)?.toast ?: (todayState as? TodayUiState.Empty)?.toast
+                Tab.Timeline -> (timelineState as? TimelineUiState.Content)?.toast
+                Tab.Goals -> (goalsState as? app.ledgerline.ui.screens.goals.GoalsUiState.Content)?.toast
+                else -> null
+            }
+            Route.Accounts -> (accountsState as? app.ledgerline.ui.screens.accounts.AccountsUiState.Content)?.toast ?: (accountsState as? app.ledgerline.ui.screens.accounts.AccountsUiState.Empty)?.toast
+            Route.Bills -> (billsState as? app.ledgerline.ui.screens.bills.BillsUiState.Content)?.toast
+            Route.Settings -> settingsState.toast
+            Route.Capture -> (captureState as? app.ledgerline.ui.screens.capture.CaptureUiState.Content)?.toast
             else -> null
         }
-        if (toast != null) LaunchedEffect(toast) { kotlinx.coroutines.delay(4_000); today.clearToast(); timeline.clearToast() }
+        val undo = tab == Tab.Timeline && (timelineState as? TimelineUiState.Content)?.toastUndo == true
+        if (toast != null) LaunchedEffect(toast) {
+            // design.md 2.12: 4 s, or 8 s when the toast carries an action.
+            kotlinx.coroutines.delay(if (undo) 8_000 else 4_000)
+            today.clearToast(); timeline.clearToast(); goals.clearToast(); accounts.clearToast(); bills.clearToast(); settingsP.clearToast(); capture.clearToast()
+        }
         AppFrame(
             tab = tab,
             onTab = { navigator.switchTab(it) },
             timelineBadge = badge,
             askConnected = Chips.askDotConnected(repo.hub()),
             onAsk = { ask.refresh(); navigator.openOverlay() },
+            onAskHold = openAskListening,
             toast = toast,
+            toastAction = if (undo) "Undo" else null,
+            onToastAction = { timeline.undo() },
             overlay = { if (askOpen) AskSheet(askState, askActions) },
         ) {
             Crossfade(route, animationSpec = tween(if (reducedMotion) 120 else 160), label = "route") { r ->
@@ -156,7 +195,7 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
                             override fun openSettings() { today.openSheet(app.ledgerline.ui.screens.today.TodaySheet.None); navigator.push(Route.Settings) }
                             override fun openMacSettings() { today.openSheet(app.ledgerline.ui.screens.today.TodaySheet.None); navigator.push(Route.Settings) }
                             override fun fixPermissions() = platform.openSettings(Permission.NOTIFICATIONS)
-                            override fun addIncome() = navigator.push(Route.Onboarding)
+                            override fun addPayment() { ask.refresh(); navigator.openOverlay() }
                         })
                         Tab.Timeline -> TimelineScreen(timelineState, object : app.ledgerline.ui.screens.timeline.TimelineActions by timeline {
                             override fun openRow(txnId: String) = navigator.push(Route.Txn(txnId))
@@ -185,36 +224,35 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
                             override fun back() { navigator.back() }
                         })
                     }
-                    Route.Accounts -> {
-                        val p = remember { AccountsPresenter(repo, scope).also { it.start() } }
-                        AccountsScreen(p.state.collectAsState().value, object : AccountsActions by p { override fun back() { navigator.back() } })
-                    }
-                    Route.Capture -> {
-                        val p = remember { CapturePresenter(repo, scope).also { it.start() } }
-                        CaptureScreen(p.state.collectAsState().value, object : app.ledgerline.ui.screens.capture.CaptureActions by p {
-                            override fun back() { navigator.back() }
-                            override fun addTile() = platform.requestAddTile()
-                            override fun fixSource(name: String) = platform.openSettings(if (name.startsWith("Screen")) Permission.ACCESSIBILITY else Permission.NOTIFICATIONS)
+                    Route.Accounts -> AccountsScreen(accountsState, object : AccountsActions by accounts { override fun back() { accounts.closeForm(); navigator.back() } })
+                    Route.Bills -> BillsScreen(billsState, object : BillsActions by bills { override fun back() { bills.closeForm(); navigator.back() } })
+                    Route.Capture -> CaptureScreen(captureState, object : app.ledgerline.ui.screens.capture.CaptureActions by capture {
+                        override fun back() { navigator.back() }
+                        override fun addTile() = platform.requestAddTile()
+                        override fun fixSource(name: String) = platform.openSettings(when {
+                            name.startsWith("Screen") -> Permission.ACCESSIBILITY
+                            name.startsWith("Gmail") -> Permission.GMAIL
+                            else -> Permission.NOTIFICATIONS
                         })
-                    }
-                    Route.Settings -> {
-                        val p = remember { SettingsPresenter(repo, scope).also { it.start() } }
-                        SettingsScreen(p.state.collectAsState().value, object : app.ledgerline.ui.screens.settings.SettingsActions by p {
-                            override fun back() { navigator.back() }
-                            override fun open(key: String) = when (key) {
-                                "capture", "quiet" -> navigator.push(Route.Capture)
-                                "permissions" -> navigator.push(Route.Onboarding)
-                                "gmail" -> platform.openSettings(Permission.GMAIL)
-                                else -> p.open(key)
-                            }
-                        })
-                    }
+                    })
+                    Route.Settings -> SettingsScreen(settingsState, object : app.ledgerline.ui.screens.settings.SettingsActions by settingsP {
+                        override fun back() { settingsP.closeForm(); navigator.back() }
+                        override fun open(key: String) = when (key) {
+                            "capture", "quiet" -> navigator.push(Route.Capture)
+                            "permissions" -> navigator.push(Route.Onboarding)
+                            "gmail" -> platform.openSettings(Permission.GMAIL)
+                            "bills" -> navigator.push(Route.Bills)
+                            "accounts" -> navigator.push(Route.Accounts)
+                            else -> settingsP.open(key)
+                        }
+                    })
                     Route.Onboarding -> {
-                        val p = remember { OnboardingPresenter(OnboardingStep.Welcome, platform::openSettings) }
+                        val p = remember { OnboardingPresenter(OnboardingStep.Welcome, platform::openSettings, repo, scope) }
                         val s = p.state.collectAsState().value
                         OnboardingScreen(s, object : app.ledgerline.ui.screens.onboarding.OnboardingActions by p {
                             override fun next() { if (s.step == OnboardingStep.Done) navigator.replaceAll(Route.Root(Tab.Today)) else p.next() }
                             override fun skip() { navigator.replaceAll(Route.Root(Tab.Today)) }
+                            override fun copy(text: String) = platform.copy(text)
                         })
                     }
                 }

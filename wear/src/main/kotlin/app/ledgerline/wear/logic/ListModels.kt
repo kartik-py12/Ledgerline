@@ -27,12 +27,19 @@ sealed interface RecentLine {
         /** True for a quick add the phone hasn't confirmed yet. */
         val waiting: Boolean,
         val needsReview: Boolean,
-        val detail: String,
-    ) : RecentLine
+        /** Time, category, account: one per line on the detail screen, so nothing wraps on a dangling "·". */
+        val detailParts: List<String>,
+    ) : RecentLine {
+        /** The same items on one line (TalkBack). */
+        val detail: String get() = detailParts.joinToString(" · ")
+    }
     data class Empty(val text: String) : RecentLine
 }
 
 object RecentModel {
+    /** A quick add the phone hasn't got yet (short enough for one row line; the row also shows a hollow dot). */
+    const val WAITING_TAG: String = "Not synced yet"
+
     /**
      * Header per day ("Today · ₹194"), rows newest first. [pending] quick adds go on top of today,
      * marked waiting. Day totals count confirmed and pending debits only.
@@ -93,14 +100,14 @@ object RecentModel {
         val tag = when {
             t.status == WatchTxnStatus.FAILED -> "DECLINED"
             t.status == WatchTxnStatus.REVERSED -> "REVERSED"
-            waiting -> "waiting for phone"
+            waiting -> WAITING_TAG
             t.needsReview -> "needs review"
             else -> null
         }
         val credit = t.direction == WatchDirection.CREDIT
         val amount = (if (credit) "+" else "") + fmt.amount(t.amount)
         val time = if (sameDay) fmt.timeShort(t.time) else fmt.dayLabel(t.time, now)
-        val detail = listOfNotNull(fmt.time12(t.time), t.categoryName ?: "Needs a category", t.account).joinToString(" · ")
+        val detail = listOfNotNull(fmt.time12(t.time), t.categoryName ?: "Needs a category", t.account)
         return RecentLine.Row(t.id, payee, monogram(payee), time, amount, credit, struck, tag, waiting, t.needsReview, detail)
     }
 
@@ -122,21 +129,39 @@ object RecentModel {
 
 /** Goals and wishlist lines (design.md §4.4). */
 object GoalsModel {
-    data class GoalLine(val id: String, val name: String, val monogram: String, val percent: Int, val fraction: Float, val detail: String)
-    data class WishLine(val id: String, val name: String, val price: Long, val priceText: String, val lane: WatchLane, val laneText: String, val note: String)
+    /**
+     * [detail]: "₹33,655 of ₹90,000" in whole rupees (saved rounded down, so progress never reads more
+     * than it is); [dateLine]: "by 1 May" on its own line; [percentText] goes inside the mini arc.
+     */
+    data class GoalLine(val id: String, val name: String, val monogram: String, val percent: Int, val fraction: Float, val savedText: String, val targetText: String, val dateLine: String?) {
+        val percentText: String get() = "$percent%"
+        val detail: String get() = "$savedText of $targetText"
+        /** [detail] that, when it has to wrap, breaks only before "of" ("₹33,655" / "of ₹90,000"). */
+        val detailWrapping: String get() = "$savedText of\u00A0$targetText"
+    }
+    /** [stamp]: the lane word set as a stamp ("BUY NOW"), lime for Buy now. */
+    data class WishLine(val id: String, val name: String, val price: Long, val priceText: String, val lane: WatchLane, val laneText: String, val note: String) {
+        val stamp: String get() = laneText.uppercase()
+    }
 
     fun goals(dto: GoalsDto?, fmt: WatchFormat = WatchFormat.IST): List<GoalLine> = dto?.goals.orEmpty().map { g -> goal(g, fmt) }
 
     fun goal(g: GoalDto, fmt: WatchFormat): GoalLine {
         val pct = g.percent.coerceIn(0, 100)
-        val detail = buildString {
-            append("${fmt.amount(g.saved)} of ${fmt.amount(g.target)}")
-            fmt.shortDateIso(g.targetDate)?.let { append(" · by ").append(it) }
-        }
-        return GoalLine(g.id, g.name, RecentModel.monogram(g.name), pct, pct / 100f, detail)
+        return GoalLine(g.id, g.name, RecentModel.monogram(g.name), pct, pct / 100f, fmt.floorRupees(g.saved), fmt.whole(g.target), fmt.shortDateIso(g.targetDate)?.let { "by $it" })
     }
 
-    fun wishes(dto: GoalsDto?, fmt: WatchFormat = WatchFormat.IST): List<WishLine> = dto?.wishes.orEmpty().map { w -> wish(w, fmt) }
+    fun wishes(dto: GoalsDto?, fmt: WatchFormat = WatchFormat.IST): List<WishLine> = orderedWishes(dto?.wishes.orEmpty()).map { w -> wish(w, fmt) }
+
+    /** Buy now first, then Plan, Someday, unknown, as the phone's lanes read; the phone's order (most wanted first) within a lane. */
+    fun orderedWishes(wishes: List<WishDto>): List<WishDto> = wishes.sortedBy { laneRank(it.lane) }
+
+    private fun laneRank(l: WatchLane): Int = when (l) {
+        WatchLane.BUY_NOW -> 0
+        WatchLane.PLAN -> 1
+        WatchLane.SOMEDAY -> 2
+        WatchLane.UNKNOWN -> 3
+    }
 
     fun laneText(l: WatchLane): String = when (l) {
         WatchLane.BUY_NOW -> "Buy now"
@@ -147,13 +172,17 @@ object GoalsModel {
 
     fun wish(w: WishDto, fmt: WatchFormat): WishLine {
         val note = when (w.lane) {
-            WatchLane.PLAN -> listOfNotNull(w.dailySetAside?.let { "${fmt.amount(it)} a day" }, fmt.shortDateIso(w.readyBy)?.let { "yours by $it" }).joinToString(" → ")
+            WatchLane.PLAN -> planLine(w.dailySetAside, w.readyBy, fmt)
             WatchLane.BUY_NOW -> "Fits today's room"
             WatchLane.SOMEDAY -> "Years away at today's pace".takeIf { yearsAway(w.reason) } ?: "Someday"
             WatchLane.UNKNOWN -> ""
         }
-        return WishLine(w.id, w.name, w.price, fmt.amount(w.price), w.lane, laneText(w.lane), note)
+        return WishLine(w.id, w.name, w.price, fmt.whole(w.price), w.lane, laneText(w.lane), note)
     }
+
+    /** "₹260 a day → yours by 18 May", the phone planner's figures in its rounding. */
+    fun planLine(dailySetAside: Long?, readyBy: String?, fmt: WatchFormat): String =
+        listOfNotNull(dailySetAside?.let { "${fmt.whole(it)} a day" }, fmt.shortDateIso(readyBy)?.let { "yours by $it" }).joinToString(" → ")
 
     /** design.md §7: Someday reasons over 60 months read "Years away at today's pace". */
     fun yearsAway(reason: String): Boolean {
@@ -161,17 +190,26 @@ object GoalsModel {
         return (m.groupValues[1].toIntOrNull() ?: 0) > 60
     }
 
-    /** The answer screen for a "Can I buy it?" reply. */
-    data class AffordUi(val title: String, val lane: WatchLane, val laneText: String, val headline: String, val roomLine: String, val reason: String, val canStartSaving: Boolean)
+    /**
+     * The answer screen for a "Can I buy it?" reply: the stamp, the headline and the room, every figure in
+     * whole rupees as the phone writes them. [reason] only where it adds a why (Someday, unknown); for Buy
+     * now and Plan it repeats the same figures in another format, so it is left out.
+     */
+    data class AffordUi(val title: String, val lane: WatchLane, val laneText: String, val headline: String, val roomLine: String, val reason: String?, val canStartSaving: Boolean)
 
     fun afford(r: AffordReply, fmt: WatchFormat = WatchFormat.IST): AffordUi {
         val headline = when (r.lane) {
             WatchLane.BUY_NOW -> "Yes. It fits."
-            WatchLane.PLAN -> listOfNotNull(r.dailySetAside?.let { "${fmt.amount(it)} a day" }, fmt.shortDateIso(r.readyBy)?.let { "yours by $it" }).joinToString(" → ")
-            WatchLane.SOMEDAY -> if (r.shortfall > 0) "${fmt.amount(r.shortfall)} short" else "Not yet"
+            WatchLane.PLAN -> planLine(r.dailySetAside, r.readyBy, fmt)
+            WatchLane.SOMEDAY -> if (r.shortfall > 0) "${fmt.whole(r.shortfall)} short" else "Not yet"
             WatchLane.UNKNOWN -> r.reason
         }
-        val room = "Today's room → ${fmt.amount(r.safeAfter)}"
-        return AffordUi("${r.item} · ${fmt.amount(r.price)}", r.lane, laneText(r.lane), headline, room, r.reason, canStartSaving = r.lane == WatchLane.PLAN)
+        val room = "Today's room → ${fmt.whole(r.safeAfter)}"
+        val reason = when (r.lane) {
+            WatchLane.BUY_NOW, WatchLane.PLAN -> null
+            WatchLane.SOMEDAY -> r.reason.takeIf { it.isNotBlank() }
+            WatchLane.UNKNOWN -> null // already the headline
+        }
+        return AffordUi("${r.item} · ${fmt.whole(r.price)}", r.lane, laneText(r.lane), headline, room, reason, canStartSaving = r.lane == WatchLane.PLAN)
     }
 }

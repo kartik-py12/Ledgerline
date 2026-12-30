@@ -101,6 +101,8 @@ object HubBridge {
 
     fun failure(code: String): AskFailure = when (code) {
         "not_set_up" -> AskFailure.NOT_SET_UP
+        // The Mac forgot this phone: the watch says "pair again" (older watches read UNKNOWN).
+        "revoked", "bad_device" -> AskFailure.REVOKED
         "off" -> AskFailure.OFF
         "mac_unreachable", "disconnected", "agent_restarting" -> AskFailure.MAC_ASLEEP
         "away_lan_only", "policy_lan_only" -> AskFailure.AWAY
@@ -109,7 +111,7 @@ object HubBridge {
         "budget_paused" -> AskFailure.BUDGET_PAUSED
         "auth_needed" -> AskFailure.AUTH_NEEDED
         "version_mismatch" -> AskFailure.VERSION_MISMATCH
-        "agent_error", "too_many_steps", "no_answer", "revoked", "unknown_app" -> AskFailure.AGENT_ERROR
+        "agent_error", "too_many_steps", "no_answer", "unknown_app" -> AskFailure.AGENT_ERROR
         "timeout", "expired" -> AskFailure.TIMEOUT
         else -> AskFailure.UNKNOWN
     }
@@ -149,6 +151,7 @@ object HubBridge {
     }
 
     fun failureText(code: String): String = when (failure(code)) {
+        AskFailure.REVOKED -> REVOKED_TEXT
         AskFailure.NOT_SET_UP -> "Connect your Mac first (Settings, Mac assistant)."
         AskFailure.OFF -> "Mac AI is off."
         AskFailure.MAC_ASLEEP -> "Your Mac is asleep or off."
@@ -162,4 +165,6 @@ object HubBridge {
         AskFailure.TIMEOUT -> "No answer yet. Try again in a bit."
         else -> "Couldn't get an answer."
     }
+
+    const val REVOKED_TEXT = "Your Mac forgot this phone. Pair again (Settings, Mac assistant)."
 }

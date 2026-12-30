@@ -12,42 +12,57 @@ export interface GroupLedger {
 
 /** Loads every live expense (with shares) and settlement of a group. */
 export async function loadGroupLedger(db: Kysely<DB>, groupId: string): Promise<GroupLedger> {
+  return (await loadGroupLedgers(db, [groupId])).get(groupId) as GroupLedger;
+}
+
+/**
+ * Loads the ledgers of several groups with a fixed number of queries (five),
+ * however many groups there are (review A5: list endpoints were N+1).
+ */
+export async function loadGroupLedgers(db: Kysely<DB>, groupIds: readonly string[]): Promise<Map<string, GroupLedger>> {
+  const out = new Map<string, GroupLedger>();
+  const ids = [...new Set(groupIds)];
+  if (ids.length === 0) return out;
+  for (const id of ids) out.set(id, { memberOrder: [], memberNames: new Map(), expenses: [], settlements: [] });
   const members = await db
     .selectFrom('groupMembers')
-    .select(['id', 'displayName'])
-    .where('groupId', '=', groupId)
+    .select(['id', 'groupId', 'displayName'])
+    .where('groupId', 'in', ids)
+    .orderBy('groupId')
     .orderBy('position')
     .execute();
+  for (const m of members) {
+    const l = out.get(m.groupId) as GroupLedger;
+    l.memberOrder.push(m.id);
+    l.memberNames.set(m.id, m.displayName);
+  }
   const expenses = await db
     .selectFrom('expenses')
-    .select(['id', 'totalPaise'])
-    .where('groupId', '=', groupId)
+    .select(['id', 'groupId'])
+    .where('groupId', 'in', ids)
     .where('deletedAt', 'is', null)
     .execute();
-  const shares = expenses.length
+  const expenseIds = expenses.map((e) => e.id);
+  const shares = expenseIds.length
     ? await db
-        .selectFrom('expenseShares')
-        .select(['expenseId', 'memberId', 'sharePaise'])
-        .where(
-          'expenseId',
-          'in',
-          expenses.map((e) => e.id),
-        )
-        .orderBy('expenseId')
-        .orderBy('position')
+        .selectFrom('expenseShares as s')
+        .innerJoin('expenses as e', 'e.id', 's.expenseId')
+        .select(['s.expenseId', 's.memberId', 's.sharePaise'])
+        .where('e.groupId', 'in', ids)
+        .where('e.deletedAt', 'is', null)
+        .orderBy('s.expenseId')
+        .orderBy('s.position')
         .execute()
     : [];
-  const payers = expenses.length
+  const payers = expenseIds.length
     ? await db
-        .selectFrom('expensePayers')
-        .select(['expenseId', 'memberId', 'paidPaise'])
-        .where(
-          'expenseId',
-          'in',
-          expenses.map((e) => e.id),
-        )
-        .orderBy('expenseId')
-        .orderBy('position')
+        .selectFrom('expensePayers as p')
+        .innerJoin('expenses as e', 'e.id', 'p.expenseId')
+        .select(['p.expenseId', 'p.memberId', 'p.paidPaise'])
+        .where('e.groupId', 'in', ids)
+        .where('e.deletedAt', 'is', null)
+        .orderBy('p.expenseId')
+        .orderBy('p.position')
         .execute()
     : [];
   const payersByExpense = new Map<string, { memberId: string; paidPaise: number }[]>();
@@ -62,21 +77,26 @@ export async function loadGroupLedger(db: Kysely<DB>, groupId: string): Promise<
     list.push({ memberId: s.memberId, sharePaise: Number(s.sharePaise) });
     byExpense.set(s.expenseId, list);
   }
-  const settlements = await db
-    .selectFrom('settlements')
-    .select(['fromMemberId', 'toMemberId', 'amountPaise'])
-    .where('groupId', '=', groupId)
-    .where('deletedAt', 'is', null)
-    .execute();
-  return {
-    memberOrder: members.map((m) => m.id),
-    memberNames: new Map(members.map((m) => [m.id, m.displayName])),
-    expenses: expenses.map((e) => ({
+  for (const e of expenses) {
+    (out.get(e.groupId) as GroupLedger).expenses.push({
       payers: payersByExpense.get(e.id) ?? [],
       shares: byExpense.get(e.id) ?? [],
-    })),
-    settlements: settlements.map((s) => ({ ...s, amountPaise: Number(s.amountPaise) })),
-  };
+    });
+  }
+  const settlements = await db
+    .selectFrom('settlements')
+    .select(['groupId', 'fromMemberId', 'toMemberId', 'amountPaise'])
+    .where('groupId', 'in', ids)
+    .where('deletedAt', 'is', null)
+    .execute();
+  for (const s of settlements) {
+    (out.get(s.groupId) as GroupLedger).settlements.push({
+      fromMemberId: s.fromMemberId,
+      toMemberId: s.toMemberId,
+      amountPaise: Number(s.amountPaise),
+    });
+  }
+  return out;
 }
 
 export function netBalances(l: GroupLedger): NetBalance[] {

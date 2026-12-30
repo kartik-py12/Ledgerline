@@ -16,8 +16,9 @@ import javax.crypto.spec.GCMParameterSpec
  * Wiping app data deletes the wrapped blobs; uninstalling deletes the Keystore key, so nothing
  * stored with it can be read afterwards.
  */
-class KeystoreSealer(private val alias: String = "ledgerline.master.v1") {
-    private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+class KeystoreSealer(private val alias: String = "ledgerline.master.v1") : Sealer {
+    // Loaded on first use, so a Keystore hiccup at process start fails a read (reported, retried) instead of the Application.
+    private val keyStore: KeyStore by lazy { KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) } }
 
     @Synchronized
     private fun key(): SecretKey {
@@ -34,7 +35,7 @@ class KeystoreSealer(private val alias: String = "ledgerline.master.v1") {
         return gen.generateKey()
     }
 
-    fun seal(plain: ByteArray): ByteArray {
+    override fun seal(plain: ByteArray): ByteArray {
         val c = Cipher.getInstance(TRANSFORMATION)
         c.init(Cipher.ENCRYPT_MODE, key())
         val iv = c.iv
@@ -42,16 +43,20 @@ class KeystoreSealer(private val alias: String = "ledgerline.master.v1") {
         return iv + c.doFinal(plain)
     }
 
-    /** Null when the blob doesn't open (wrong key after a restore, or tampering): treat as absent. */
-    fun open(sealed: ByteArray): ByteArray? = try {
-        if (sealed.size <= IV_LEN) null else {
-            val c = Cipher.getInstance(TRANSFORMATION)
-            c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV_LEN))
-            c.doFinal(sealed, IV_LEN, sealed.size - IV_LEN)
-        }
-    } catch (e: Exception) {
-        null
+    /**
+     * Throws when the blob doesn't open (Keystore busy or locked, wrong key after a restore, an
+     * invalidated key, or tampering). The caller decides: [SecurePrefs] never treats it as absent.
+     */
+    override fun open(sealed: ByteArray): ByteArray {
+        require(sealed.size > IV_LEN) { "sealed value too short" }
+        val c = Cipher.getInstance(TRANSFORMATION)
+        c.init(Cipher.DECRYPT_MODE, existingKey(), GCMParameterSpec(128, sealed, 0, IV_LEN))
+        return c.doFinal(sealed, IV_LEN, sealed.size - IV_LEN)
     }
+
+    /** Opening never creates a key: a missing key means the blob can't be opened, not that it is new. */
+    private fun existingKey(): SecretKey =
+        keyStore.getKey(alias, null) as? SecretKey ?: throw IllegalStateException("Keystore key $alias is missing")
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"

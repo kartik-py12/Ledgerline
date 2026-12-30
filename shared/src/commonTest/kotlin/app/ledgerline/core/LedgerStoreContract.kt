@@ -61,6 +61,24 @@ abstract class LedgerStoreContract {
     }
 
     @Test
+    fun stableIdsPersistMoveAndDelete() {
+        val s = newStore()
+        s.applyChanges(LedgerChanges(emptyList(), emptyList(), listOf(TxnIdentity("e2", "txn_e2", 2), TxnIdentity("e1", "txn_e1", 1))))
+        assertEquals(listOf(TxnIdentity("e1", "txn_e1", 1), TxnIdentity("e2", "txn_e2", 2)), s.txnIdentities())
+        // A dedup swap moves an id to the replacement evidence.
+        s.applyChanges(LedgerChanges(emptyList(), emptyList(), listOf(TxnIdentity("e1b", "txn_e1", 1)), listOf("e1")))
+        assertEquals(listOf(TxnIdentity("e1b", "txn_e1", 1), TxnIdentity("e2", "txn_e2", 2)), s.txnIdentities())
+    }
+
+    @Test
+    fun accountsCanBeDeleted() {
+        val s = newStore()
+        s.upsertAccount(Account("a1", "SBI")); s.upsertAccount(Account("a2", "Cash", AccountKind.CASH))
+        s.deleteAccount("a1")
+        assertEquals(listOf("a2"), s.accounts().map { it.id })
+    }
+
+    @Test
     fun editsAndSeparations() {
         val s = newStore()
         val e1 = TxnEdit("ev1", 1, mapOf(TxnFields.CATEGORY to "cat_food", TxnFields.NOTE to null), emptySet(), 5)
@@ -121,13 +139,6 @@ abstract class LedgerStoreContract {
         s.deleteBill("b1"); s.deleteIncome("i1")
         assertEquals(listOf(b2), s.bills())
         assertTrue(s.incomes().isEmpty())
-
-        assertEquals(CaptureState(), s.captureState())
-        val paused = CaptureState().pause(T0, HOUR).quiet("com.example.bank")
-        s.setCaptureState(paused)
-        assertEquals(paused, s.captureState())
-        s.setCaptureState(paused.turnOff())
-        assertEquals(CaptureMode.Off, s.captureState().mode)
 
         assertEquals(MoneySettings(), s.moneySettings())
         s.setMoneySettings(MoneySettings(safetyBufferPaise = 5_000_00, defaultAccountId = "acc_sbi"))
@@ -198,19 +209,61 @@ abstract class LedgerStoreContract {
     }
 
     @Test
-    fun bookCaptureGateAndMoneyViews() {
+    fun bookSetupWritesSurviveReopening() {
         val s = newStore()
         val book = LedgerBook(s)
-        assertTrue(book.shouldCapture("com.phonepe.app", T0))
-        book.setCaptureState(CaptureState().pause(T0, HOUR).quiet("com.example.bank"))
-        assertFalse(book.shouldCapture("com.phonepe.app", T0 + MIN))
-        assertTrue(book.shouldCapture("com.phonepe.app", T0 + HOUR))
-        assertFalse(book.shouldCapture("COM.EXAMPLE.BANK", T0 + 2 * HOUR))
+        val a = book.addAccount(app.ledgerline.core.store.AccountDraft("SBI Savings", AccountKind.BANK, 30_000_00, "1234"), T0).getOrThrow()
+        book.setIncome(app.ledgerline.core.store.IncomeDraft(25_000_00, app.ledgerline.core.store.Cadence.MONTHLY, LocalDate(2026, 12, 31)), T0).getOrThrow()
+        book.addBill(app.ledgerline.core.store.BillDraft("Rent", 8_000_00, app.ledgerline.core.store.Cadence.MONTHLY, LocalDate(2026, 12, 5)), T0).getOrThrow()
+        val g = book.addGoal(app.ledgerline.core.store.GoalDraft("Laptop", 60_000_00), T0).getOrThrow()
+        book.addWish(app.ledgerline.core.store.WishDraft("Glasses", 30_000_00, 4, goalId = g.id), T0).getOrThrow()
+        book.ingest(ev("p", at = T0 + MIN, amount = 5_000_00, acct = "XX1234", app = "sbi"))
+        book.addToGoal(book.ledger.transactions().single().id, g.id, T0 + 2 * MIN).getOrThrow()
+        val reopened = LedgerBook(s)
+        assertEquals(listOf(a), s.accounts())
+        assertEquals(a.id, s.moneySettings().defaultAccountId)
+        assertEquals(1, s.incomes().size)
+        assertEquals(1, s.bills().size)
+        assertEquals(5_000_00, s.goals().single().savedPaise)
+        assertEquals(1, s.wishes().size)
+        assertEquals(book.today(T0 + HOUR), reopened.today(T0 + HOUR))
+    }
+
+    @Test
+    fun bookMoneyViewsOnAnEmptyBook() {
+        val s = newStore()
+        val book = LedgerBook(s)
         val v = book.today(T0)
         assertEquals(0, v.spentTodayPaise)
         assertTrue(book.canIAfford("Lamp", 100, T0).reason.isNotEmpty())
         assertTrue(book.wishlistPlan(T0).isEmpty())
         assertTrue(s.categories().isNotEmpty()) // defaults seeded on first open
+    }
+
+    // Quick-add Undo and a fortnightly income, through a real store and a reopen.
+    @Test
+    fun removedManualEntryStaysGoneAfterReopening() {
+        val s = newStore()
+        val book = LedgerBook(s)
+        val manual = ev("manual_1", Source.MANUAL, at = T0, amount = 250_00, cp = "chai")
+        book.ingest(manual)
+        val id = book.ledger.transactionForEvidence("manual_1")!!.id
+        book.ingest(ev("other", at = T0 + HOUR, amount = 99_00, cp = "Shop"))
+        assertIs<app.ledgerline.core.store.SaveResult.Ok<Unit>>(book.removeManual(id))
+        assertNull(s.transaction(id))
+        assertEquals(listOf("other"), s.evidence().map { it.id })
+        val reopened = LedgerBook(s)
+        assertNull(reopened.ledger.resolve(id))
+        assertEquals(s.transactions(), reopened.ledger.transactions())
+    }
+
+    @Test
+    fun fortnightlyIncomeSurvivesReopening() {
+        val s = newStore()
+        val book = LedgerBook(s)
+        val i = book.setIncome(app.ledgerline.core.store.IncomeDraft(12_000_00, app.ledgerline.core.store.Cadence.FORTNIGHTLY, LocalDate(2026, 12, 18)), T0).getOrThrow()
+        assertEquals(Schedule.Fortnightly(LocalDate(2026, 12, 18)), i.schedule)
+        assertEquals(listOf(i), LedgerBook(s).store.incomes())
     }
 }
 

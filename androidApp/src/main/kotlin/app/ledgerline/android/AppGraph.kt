@@ -20,12 +20,15 @@ import app.ledgerline.android.logic.ReplicaMapper
 import app.ledgerline.android.logic.SharingBridge
 import app.ledgerline.android.logic.WatchSender
 import app.ledgerline.android.system.AndroidPhoneEnv
+import app.ledgerline.android.system.CaptureGmail
 import app.ledgerline.android.system.CaptureBridge
+import app.ledgerline.android.system.DataLockNotifier
 import app.ledgerline.android.system.HeldAnswerNotifier
 import app.ledgerline.android.system.PaymentNotifier
 import app.ledgerline.android.system.HomeNetwork
 import app.ledgerline.android.system.NsdHubDiscovery
 import app.ledgerline.android.watch.WatchMessageHandler
+import app.ledgerline.capture.CaptureRuntime
 import app.ledgerline.capture.core.GmailTokenProvider
 import app.ledgerline.core.store.LedgerBook
 import app.ledgerline.core.store.LedgerStore
@@ -83,7 +86,7 @@ class AppGraph(
     private val writerThread = Executors.newSingleThreadExecutor { r -> Thread(r, "ledger-writer").apply { isDaemon = true } }
     val writer = LedgerWriter({ LedgerBook(openStore(secure)) }, scope, writerThread.asCoroutineDispatcher(), onError = { m, e -> Log.e(TAG, m, e) })
 
-    val mapper = ReplicaMapper(secure.secret("replica.idKey.v1", 32))
+    val mapper = ReplicaMapper({ secure.secret("replica.idKey.v1", 32) })
 
     val homeNetwork = HomeNetwork(context, remembered = { settings.homeNetworkKey }, remember = { settings.homeNetworkKey = it })
 
@@ -91,6 +94,8 @@ class AppGraph(
 
     val hub = LedgerlineHubClient(
         scope = scope,
+        // The watch gives up after this plus transit; the phone must fail (and cancel on the Mac) first.
+        askTimeoutMs = app.ledgerline.sync.WatchPaths.ASK_PHONE_DEADLINE_MS,
         credentials = PrefsHubCredentialStore(secure),
         replicaState = PrefsReplicaStateStore(secure),
         settings = { HubSettings(relayAllowed = settings.relayAllowed, aiOff = settings.macAiOff, onHomeNetwork = homeNetwork.onHome()) },
@@ -103,7 +108,8 @@ class AppGraph(
         untilLabel = { at -> DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH).withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(at)) },
     )
 
-    val notifier: PaymentNotifier? = PaymentNotifier(context, notificationIcon, openTxnIntent)
+    // Tag = the watch's opaque id for the payment (the tag bridges to the watch; ledger ids derive from a UTR).
+    val notifier: PaymentNotifier? = PaymentNotifier(context, notificationIcon, openTxnIntent, tagOf = mapper::opaqueTxnId)
     private val heldAnswers = HeldAnswerNotifier(context, notificationIcon, openTxnIntent)
 
     val controller = AppController(
@@ -112,9 +118,13 @@ class AppGraph(
         onPayments = { batch -> notifier?.post(batch) },
     ).also { controllerRef = it }
 
-    val watchHandler = WatchMessageHandler(writer, controller, now = System::currentTimeMillis)
+    val watchHandler = WatchMessageHandler(writer, controller, now = System::currentTimeMillis, idOf = mapper::opaqueTxnId)
 
-    val env = AndroidPhoneEnv(context, settings, gmailConnected, macName = { hub.pairedMacName ?: "your Mac" })
+    val env = AndroidPhoneEnv(
+        context, settings, gmailConnected,
+        gmail = { CaptureRuntime.store(context).state().let { CaptureGmail(it.gmailEnabled, it.gmailAuthNeeded) } },
+        macName = { hub.pairedMacName ?: "your Mac" },
+    )
 
     /** Null when no sharing server is configured (BuildConfig.SHARING_BASE_URL empty). */
     val sharing: SharingClient? = config.sharingBaseUrl.takeIf { it.isNotBlank() }?.let { url ->
@@ -125,18 +135,30 @@ class AppGraph(
 
     val outbox: SharingOutbox? = sharing?.let { SharingOutbox(it, PrefsOutboxStore(secure), System::currentTimeMillis) { UUID.randomUUID().toString() } }
 
-    val sharingBridge = SharingBridge(sharing, outbox, newId = { UUID.randomUUID().toString() }, log = { Log.i(TAG, it) })
+    val sharingBridge = SharingBridge(
+        sharing, outbox, newId = { UUID.randomUUID().toString() },
+        // Read on first share (a Keystore hiccup fails that share, not the app start).
+        installSalt = { secure.secret("sharing.splitSalt.v1", 32).joinToString("") { "%02x".format(it.toInt() and 0xff) } },
+        log = { Log.i(TAG, it) },
+    )
 
     /** What the shared phone UI (:ui LedgerlineApp) reads and writes. */
     val repository = AppLedgerRepository(
         scope, writer, controller, capture, sharingBridge, env,
         macAi = MacAiSwitch { hub.turnOffMacAi().also { hub.disconnect() } },
+        forgetPending = { hub.forgetPending.value },
         log = { Log.i(TAG, it) },
     )
 
+    private val dataLock = DataLockNotifier(context, notificationIcon)
+
     fun start() {
+        // Review finding 4: a ledger that won't open is shown (and retried on resume), never a crash loop.
+        scope.launch { writer.state.collect { dataLock.show(it) } }
         homeNetwork.start()
-        homeNetwork.onChange { if (settings.macAiOff.not()) scope.launch { hub.retryPendingRevoke() } }
+        // Revokes and an owed forget are privacy duties: retry them on every network change, Mac AI on or off.
+        homeNetwork.onChange { scope.launch { hub.retryPendingRevoke(); hub.flushPendingForget() } }
+        scope.launch { hub.forgetPending.collect { dataLock.forgetPending(it, hub.pairedMacName ?: "your Mac"); repository.invalidate() } }
         controller.start()
         repository.start()
         notifier?.ensureChannel()

@@ -112,7 +112,7 @@ export function seedOps(now = T0): Op[] {
   tx(5, 650, "Swiggy", "food");
   tx(8, 1500, "Asha Verma", "people", { personLabel: "Asha Verma", merchant: null });
   tx(9, 999, "Netflix", "subscriptions");
-  tx(2, 75000, "Salary", "income", { direction: "credit", merchant: "Kratya Payroll Test" });
+  tx(2, 75000, "Salary", "income", { direction: "credit", merchant: "Acme Payroll Test" });
   tx(1, 500, "Failed Shop", "shopping", { status: "failed" });
   ops.push({ seq: ++seq, op: "upsert", entity: "goal", data: { id: "g1", name: "Emergency fund", targetPaise: 10000000, savedPaise: 2500000, priority: 5, reason: "Six months of rent", dailySetAsidePaise: 42000 } });
   ops.push({ seq: ++seq, op: "upsert", entity: "wish", data: { id: "w1", name: "Smart glasses", pricePaise: 2990000, wantLevel: 4, lane: "PLAN", planDailyPaise: 42000, planByDate: now + 45 * DAY } });

@@ -150,7 +150,7 @@ fun GoalsScreen(store: WatchStore, onWishes: () -> Unit) {
 fun WishesScreen(store: WatchStore, onAskMore: () -> Unit, onWish: (WishDto) -> Unit) {
     val goals by store.goals.collectAsState()
     val today by store.today.collectAsState()
-    val wishes = goals?.wishes.orEmpty()
+    val wishes = GoalsModel.orderedWishes(goals?.wishes.orEmpty()) // Buy now first, as on the phone
     WatchList {
         item { TitleItem("Can I buy it?") }
         if (wishes.isEmpty()) item { ListHeader("Your wishlist is empty") }
@@ -181,7 +181,7 @@ fun AffordScreen(store: WatchStore, wish: WishDto, onBack: () -> Unit) {
 // ================================================================================================
 
 @Composable
-fun AskScreen(store: WatchStore, speaker: Speaker) {
+fun AskScreen(store: WatchStore, speaker: Speaker, onTodayRoom: () -> Unit = {}, onGoals: () -> Unit = {}) {
     val view = LocalView.current
     val today by store.today.collectAsState()
     val settings by store.settings.collectAsState()
@@ -218,7 +218,10 @@ fun AskScreen(store: WatchStore, speaker: Speaker) {
         val a = answered ?: return@LaunchedEffect
         if (settings.speakAnswers) a.speech?.let(speaker::speak) else Haptics.confirm(view, settings.haptics)
     }
-    LaunchedEffect((state as? AskState.Failed)?.message) { if (state is AskState.Failed) Haptics.reject(view, settings.haptics) }
+    LaunchedEffect((state as? AskState.Failed)?.message) { if ((state as? AskState.Failed)?.alert == true) Haptics.reject(view, settings.haptics) }
+    // The watch gave up on its own (timeout): tell the phone, so the Mac stops working on it.
+    val abandoned = (state as? AskState.Failed)?.abandonedRequestId
+    LaunchedEffect(abandoned) { abandoned?.let { store.cancelAsk(it) } }
     DisposableEffect(Unit) {
         onDispose {
             speaker.stop()
@@ -244,6 +247,8 @@ fun AskScreen(store: WatchStore, speaker: Speaker) {
                 },
                 onAgain = { state = AskMachine.reduce(state, AskEvent.Reset) },
                 onAskLater = lastQuestion?.let { q -> { send(q, later = true) } },
+                onTodayRoom = onTodayRoom,
+                onGoals = onGoals,
             )
         }
     }
@@ -320,8 +325,8 @@ fun SettingsScreen(store: WatchStore, onFlush: () -> Unit) {
         item { SettingRow("Phone", if (reachable) "Connected" else if (last > 0) "Last seen ${fmt.asOf(last, now).removePrefix("as of ")}" else "Not connected") }
         item { SettingRow("Speak answers", if (settings.speakAnswers) "On" else "Off · buzz instead", onClick = { store.updateSettings { it.copy(speakAnswers = !it.speakAnswers) } }) }
         item { SettingRow("Haptics", if (settings.haptics) "On" else "Off", onClick = { store.updateSettings { it.copy(haptics = !it.haptics) } }) }
-        item { SettingRow("Data", today?.let { fmt.asOf(it.asOf, now) } ?: "Nothing yet") }
-        item { SettingRow("Waiting to sync", "${queue.waiting.size} quick adds · tap to send", onClick = onFlush) }
+        item { SettingRow("Data", today?.let { fmt.asOf(it.asOf, now) } ?: "Nothing yet", mono = today != null) }
+        item { SettingRow("Waiting to sync", "${queue.waiting.size} quick adds · tap to send", mono = true, onClick = onFlush) }
         item { SettingRow("Version", "Ledgerline watch 0.1.0") }
     }
 }

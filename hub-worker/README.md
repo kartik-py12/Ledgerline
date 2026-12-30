@@ -19,15 +19,18 @@ Design: `docs/hub-architecture.md` §3.2, 4, 6-10. Wire interface: [`docs/worker
   checked; anything else and it refuses to run.
 - **Tools**: typed reads over the replica (spend by period and category, top merchants, transactions,
   balances, goals, wishes), the phone's plan numbers, what-if answered **by the phone's plan engine**,
-  notes, the log, `respond` and `propose`. WebFetch only reaches pages that WebSearch returned in the
-  same question.
+  notes, the log, `respond` and `propose` (its amount must be in the ledger result it cites). WebFetch
+  only reaches pages listed in the structured results of a WebSearch in the same question.
 - **Answers**: `respond` takes a strict card: speech of at most 2 sentences and 35 words with rounded
-  amounts and one follow-up, plus a card with exact paise. Every number must be traceable to a tool
-  result from that question; otherwise it is sent back to the model, and on the last try dropped
+  amounts and one follow-up, plus a card with exact paise, each citing the tool result that holds it.
+  Every amount in speech, title or lines must be one of those cited figures or its spoken rounding,
+  written as numerals in any script (₹90k, ४२०, ₹90 हज़ार; never "ninety thousand"). A figure from a
+  web page can only be a price. Anything else is sent back to the model, and on the last try dropped
   and the card marked unverified.
 - **Guardrails**: one turn at a time with a priority queue (voice, typed, what-if, scheduled), max 5
   waiting, same question from phone and watch answered once, cancel → interrupt, a step limit, a
-  2-minute run limit, daily caps (60 asks, 4 jobs), a per-epoch budget, usage-limit and sign-in
+  2-minute run limit, daily caps (60 asks, 4 jobs), a per-epoch budget (spent: paused until local
+  midnight, then a fresh epoch), usage-limit and sign-in
   detection from error results.
 - **Insights** (`src/insights/`): morning digest 08:00, weekly review Sunday 19:00, wish price watch
   Saturday 11:00, and at most two event cards a day after the phone flags an unusual category. Missed
@@ -35,7 +38,8 @@ Design: `docs/hub-architecture.md` §3.2, 4, 6-10. Wire interface: [`docs/worker
 - **Encrypted log and notes**: monthly JSONL files of sealed lines, 12 months kept. The phone can
   page the log and read or clear the notes.
 - **Off switch**: the phone's "Turn off Mac AI" (or `ledgerline-worker wipe`) stops the assistant,
-  deletes `~/.wristline/apps/ledgerline/` and both Keychain items, and returns a receipt. It stays
+  deletes its data folder (and `~/.wristline/apps/ledgerline/` if an older build left one) and both
+  Keychain items, and returns a receipt. It stays
   off until the phone turns it back on, which starts from a full resync.
 - **State** (`src/state.ts`): `agent.state` for the §10 matrix, with phone and watch copy for all 19 states.
 
@@ -104,6 +108,10 @@ If the hub's own Node is older than 22.13, point it at a newer one instead:
 wristline apps add ledgerline "$(which node)" ~/code/ledgerline/hub-worker/dist/src/main.js
 ```
 
+Data folder: the hub's private app folder it passes as `WRISTLINE_APP_DATA` (normally
+`~/.claude-watch/apps/ledgerline`; Wristline never shows sessions whose config lives under
+`~/.claude-watch/apps`). Without it the worker uses that same path; `LEDGERLINE_HOME` overrides both.
+
 Optional settings go in the app's `env` in `~/.claude-watch/apps.json`:
 `LEDGERLINE_MODEL` (default `opus`), `LEDGERLINE_EFFORT` (default `low`), `LEDGERLINE_JOB_MODEL`,
 `LEDGERLINE_CLAUDE_BIN` (a specific `claude` binary).
@@ -122,7 +130,7 @@ Scan the QR code with the Ledgerline phone app on the same Wi-Fi.
 ### 6. Check FileVault
 
 The replica, log, notes and saved conversation are encrypted with a key in your Keychain, but the
-Claude CLI keeps a plaintext copy of the live conversation in `~/.wristline/apps/ledgerline/claude`
+Claude CLI keeps a plaintext copy of the live conversation in `~/.claude-watch/apps/ledgerline/claude`
 while a session runs (folder mode 0700; deleted when the session ends). FileVault covers that copy:
 
 ```sh

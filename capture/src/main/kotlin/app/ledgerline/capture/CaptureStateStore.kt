@@ -12,7 +12,7 @@ import java.io.File
 
 /**
  * SharedPreferences-backed [CaptureStore]. Holds no secrets: pause state, quiet list, the day's
- * count, health counters and Gmail bookkeeping (ids and a historyId, never mail content or tokens).
+ * count, health counters and Gmail bookkeeping (ids, a backlog of ids and a historyId in one sync state, never mail content or tokens).
  * Screen-rule overrides are JSON files in filesDir/capture-rules/ (one rule per file).
  */
 class CaptureStateStore private constructor(context: Context) : CaptureStore {
@@ -46,6 +46,8 @@ class CaptureStateStore private constructor(context: Context) : CaptureStore {
     override fun gmailSync(): GmailSyncState = read(K_GMAIL, GmailSyncState.serializer(), GmailSyncState())
 
     override fun saveGmailSync(s: GmailSyncState) = synchronized(lock) { write(K_GMAIL, GmailSyncState.serializer(), s) }
+
+
 
     override fun gmailLastAttemptAt(): Long? = prefs.getLong(K_GMAIL_ATTEMPT, -1L).takeIf { it >= 0 }
 

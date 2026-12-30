@@ -3,6 +3,7 @@ package app.ledgerline.wear.logic
 import app.ledgerline.sync.QuickAddReply
 import app.ledgerline.sync.QuickAddRequest
 import app.ledgerline.sync.QuickAddStatus
+import app.ledgerline.sync.TodayDto
 import app.ledgerline.sync.WatchDirection
 import kotlinx.serialization.Serializable
 
@@ -10,8 +11,10 @@ import kotlinx.serialization.Serializable
  * The watch's offline queue of quick adds (design.md §4.3, hub-architecture.md §7 "Offline quick add").
  *
  * Life of an item: HELD for the 5 s undo window -> QUEUED -> SENT (the Data Layer accepted the
- * message) -> CONFIRMED (the phone replied saved/duplicate) -> pruned once a TodayDto computed after
- * the confirmation arrives (until then its amount still drains the ring, so the ring never jumps back).
+ * message) -> CONFIRMED (the phone replied saved/duplicate) -> pruned once a TodayDto lists its client
+ * id in [TodayDto.reflectedQuickAdds] (until then its amount still drains the ring, so the ring never
+ * jumps back). Only the phone's ledger decides what /today counts, so no watch time is ever compared
+ * with a phone time; a SENT item whose reply was lost is pruned the same way and never re-sent.
  * A SENT item with no reply is sent again after a backoff; the phone dedupes by clientId.
  * REJECTED items stay until the owner sees and dismisses them.
  *
@@ -82,9 +85,21 @@ data class QuickAddQueue(val items: List<PendingAdd> = emptyList()) {
         }
     }
 
-    /** A TodayDto computed at [asOf] includes everything confirmed before it: drop those. */
-    fun onToday(asOf: Long): QuickAddQueue =
-        copy(items = items.filterNot { it.stage == Stage.CONFIRMED && it.confirmedAt <= asOf })
+    /**
+     * Drops every item [today] already counts: those whose client id it lists (any stage but REJECTED,
+     * which waits for the owner). An older phone sends no list; then, as before, a TodayDto computed at
+     * or after an item's confirmation is taken to include it (watch time against phone time: only a
+     * fallback, and the confirmed TTL bounds the error).
+     */
+    fun onToday(today: TodayDto): QuickAddQueue {
+        val reflected = today.reflectedQuickAdds
+        return if (reflected != null) {
+            val ids = reflected.toSet()
+            copy(items = items.filterNot { it.stage != Stage.REJECTED && it.clientId in ids })
+        } else {
+            copy(items = items.filterNot { it.stage == Stage.CONFIRMED && it.confirmedAt <= today.asOf })
+        }
+    }
 
     /** Confirmed items older than this are dropped even without a newer TodayDto. */
     fun expire(now: Long, confirmedTtlMs: Long = CONFIRMED_TTL_MS): QuickAddQueue =

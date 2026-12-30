@@ -1,13 +1,13 @@
 package app.ledgerline.core.store
 
 import app.ledgerline.core.Account
-import app.ledgerline.core.CaptureState
 import app.ledgerline.core.Category
 import app.ledgerline.core.Evidence
 import app.ledgerline.core.LedgerChanges
 import app.ledgerline.core.Source
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.TxnEdit
+import app.ledgerline.core.TxnIdentity
 import app.ledgerline.core.category.CategoryRule
 import app.ledgerline.core.goals.Goal
 import app.ledgerline.core.goals.GoalContribution
@@ -30,10 +30,13 @@ interface LedgerStore {
     fun insertEvidence(e: Evidence): Boolean
     /** Replaces the stored copy that has the same (source, sourceRef) with [e]. */
     fun replaceEvidence(e: Evidence)
+    /** Only for evidence the owner typed in and took back ([LedgerBook.removeManual]); captured evidence is never deleted. */
+    fun deleteEvidence(id: String)
     fun evidence(): List<Evidence>
     fun evidenceByKey(source: Source, sourceRef: String): Evidence?
 
     // derived transactions
+    /** Writes changed rows and persists the stable ids in [LedgerChanges.identities] (source of truth). */
     fun applyChanges(changes: LedgerChanges)
     fun replaceTransactions(all: List<Transaction>)
     /** Newest first. */
@@ -47,9 +50,12 @@ interface LedgerStore {
     fun edits(): List<TxnEdit>
     fun setSeparated(evidenceId: String, separated: Boolean)
     fun separated(): Set<String>
+    /** Stable transaction ids handed out so far, in [TxnIdentity.seq] order. */
+    fun txnIdentities(): List<TxnIdentity>
 
     // reference data
     fun upsertAccount(a: Account)
+    fun deleteAccount(id: String)
     fun accounts(): List<Account>
     fun upsertCategory(c: Category)
     fun categories(): List<Category>
@@ -76,9 +82,7 @@ interface LedgerStore {
     fun deleteIncome(id: String)
     fun incomes(): List<Income>
 
-    // switches and settings
-    fun captureState(): CaptureState
-    fun setCaptureState(s: CaptureState)
+    // settings (the capture switch lives in the capture module, not in the ledger)
     fun moneySettings(): MoneySettings
     fun setMoneySettings(s: MoneySettings)
 }
@@ -89,6 +93,7 @@ class InMemoryLedgerStore : LedgerStore {
     private val txns = HashMap<String, Transaction>()
     private val edits = ArrayList<TxnEdit>()
     private val separated = LinkedHashSet<String>()
+    private val identities = LinkedHashMap<String, TxnIdentity>()
     private val accounts = LinkedHashMap<String, Account>()
     private val categories = LinkedHashMap<String, Category>()
     private val rules = LinkedHashMap<String, CategoryRule>()
@@ -97,7 +102,6 @@ class InMemoryLedgerStore : LedgerStore {
     private val contributions = LinkedHashMap<String, GoalContribution>()
     private val bills = LinkedHashMap<String, Bill>()
     private val incomes = LinkedHashMap<String, Income>()
-    private var capture = CaptureState()
     private var settings = MoneySettings()
 
     override fun <T> inTransaction(block: () -> T): T = block()
@@ -113,6 +117,7 @@ class InMemoryLedgerStore : LedgerStore {
         evidenceById[e.id] = e
     }
 
+    override fun deleteEvidence(id: String) { evidenceById.remove(id) }
     override fun evidence(): List<Evidence> = evidenceById.values.toList()
     override fun evidenceByKey(source: Source, sourceRef: String): Evidence? =
         evidenceById.values.firstOrNull { it.source == source && it.sourceRef == sourceRef }
@@ -120,6 +125,8 @@ class InMemoryLedgerStore : LedgerStore {
     override fun applyChanges(changes: LedgerChanges) {
         changes.removedIds.forEach { txns.remove(it) }
         changes.upserted.forEach { txns[it.id] = it }
+        changes.removedIdentities.forEach { identities.remove(it) }
+        changes.identities.forEach { identities[it.evidenceId] = it }
     }
 
     override fun replaceTransactions(all: List<Transaction>) { txns.clear(); all.forEach { txns[it.id] = it } }
@@ -132,8 +139,10 @@ class InMemoryLedgerStore : LedgerStore {
     override fun edits(): List<TxnEdit> = edits.toList()
     override fun setSeparated(evidenceId: String, separated: Boolean) { if (separated) this.separated.add(evidenceId) else this.separated.remove(evidenceId) }
     override fun separated(): Set<String> = separated.toSet()
+    override fun txnIdentities(): List<TxnIdentity> = identities.values.sortedWith(compareBy<TxnIdentity>({ it.seq }, { it.evidenceId }))
 
     override fun upsertAccount(a: Account) { accounts[a.id] = a }
+    override fun deleteAccount(id: String) { accounts.remove(id) }
     override fun accounts(): List<Account> = accounts.values.sortedBy { it.id }
     override fun upsertCategory(c: Category) { categories[c.id] = c }
     override fun categories(): List<Category> = categories.values.sortedBy { it.id }
@@ -161,8 +170,6 @@ class InMemoryLedgerStore : LedgerStore {
     override fun deleteIncome(id: String) { incomes.remove(id) }
     override fun incomes(): List<Income> = incomes.values.sortedBy { it.id }
 
-    override fun captureState(): CaptureState = capture
-    override fun setCaptureState(s: CaptureState) { capture = s }
     override fun moneySettings(): MoneySettings = settings
     override fun setMoneySettings(s: MoneySettings) { settings = s }
 

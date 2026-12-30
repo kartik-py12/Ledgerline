@@ -17,6 +17,7 @@ import app.ledgerline.capture.CaptureStateStore
 import app.ledgerline.capture.core.CaptureHost
 import app.ledgerline.capture.core.CaptureStore
 import app.ledgerline.capture.core.EvidenceSink
+import app.ledgerline.capture.core.GmailSwitch
 import app.ledgerline.capture.core.GmailTokenProvider
 import app.ledgerline.capture.gmail.GmailSyncWorker
 import app.ledgerline.core.store.SqlLedgerStore
@@ -44,7 +45,10 @@ class LedgerlineApp : Application(), CaptureHost, HasGraph {
         )
         // Built before the graph so the graph can hand it to capture; reads the owner's switch when asked.
         val settings = AppSettings(this)
-        gmailAuth = GmailAuth(this, configured = config.googleServerClientId.isNotBlank(), enabled = { settings.gmailEnabled })
+        // Gmail's one switch lives in the capture module (GmailSwitch); move an owner's old app-side flag over once.
+        val captureState = CaptureStateStore.get(this)
+        GmailSwitch.migrateLegacy(captureState, settings.takeLegacyGmailEnabled())
+        gmailAuth = GmailAuth(this, configured = config.googleServerClientId.isNotBlank(), enabled = { GmailSwitch.isOn(captureState) })
         val g = AppGraph(
             context = this,
             // Runs on the ledger writer thread, which may start before this constructor returns: use only its argument.
@@ -58,7 +62,7 @@ class LedgerlineApp : Application(), CaptureHost, HasGraph {
         )
         graphRef = g
         g.start()
-        if (g.settings.gmailEnabled) GmailSyncWorker.schedule(this)
+        if (GmailSwitch.isOn(captureState)) GmailSyncWorker.schedule(this)
         HubSyncWorker.schedule(this)
     }
 
@@ -71,7 +75,9 @@ class LedgerlineApp : Application(), CaptureHost, HasGraph {
 class HubSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as? LedgerlineApp ?: return Result.success()
-        if (!app.graph.hub.isPaired || app.graph.settings.macAiOff) return Result.success()
+        if (!app.graph.hub.isPaired) return Result.success()
+        // Mac AI off: only deliver a forget that is still owed (review finding 6), never a sync.
+        if (app.graph.settings.macAiOff) { app.graph.hub.flushPendingForget(); return Result.success() }
         return when (app.graph.controller.syncNow()) {
             is SyncOutcome.Done, is SyncOutcome.SchemaUnsupported -> Result.success()
             is SyncOutcome.Failed -> Result.retry()

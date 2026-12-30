@@ -38,13 +38,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.ledgerline.wear.logic.RingArc
+import app.ledgerline.wear.logic.RingModel
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
  * The Today ring (design.md §2.9): track, 25/50/75% ticks, lime arc of what's LEFT clockwise from
- * 12 o'clock; when over, the ring is full and a tangerine segment runs on for the overspend.
+ * 12 o'clock; when over, the lime is gone and a tangerine arc shows the overspend ([RingModel]).
  */
 @Composable
 fun Ring(leftFraction: Float, overFraction: Float, stroke: Dp, modifier: Modifier = Modifier, dimmed: Boolean = false) {
@@ -70,18 +72,20 @@ fun Ring(leftFraction: Float, overFraction: Float, stroke: Dp, modifier: Modifie
             val inner = Offset(c.x + (r - sw / 2f) * cos(a), c.y + (r - sw / 2f) * sin(a))
             drawLine(WatchColors.NightRule, inner, outer, strokeWidth = 2.dp.toPx())
         }
-        if (overFraction > 0f) {
-            drawArc(WatchColors.Lime.copy(alpha = alpha), -90f, 360f, false, topLeft, arcSize, style = Stroke(sw, cap = StrokeCap.Butt))
-            drawArc(WatchColors.Tangerine.copy(alpha = alpha), -90f, 360f * overFraction.coerceIn(0f, 1f), false, topLeft, arcSize, style = Stroke(sw, cap = StrokeCap.Butt))
-        } else if (leftFraction > 0f) {
-            drawArc(WatchColors.Lime.copy(alpha = alpha), -90f, 360f * leftFraction.coerceIn(0f, 1f), false, topLeft, arcSize, style = Stroke(sw, cap = StrokeCap.Butt))
+        for (arc in RingModel.arcs(leftFraction, overFraction)) {
+            val color = when (arc.role) {
+                RingArc.Role.TRACK -> continue // drawn above, under the ticks
+                RingArc.Role.LEFT -> WatchColors.Lime
+                RingArc.Role.OVER -> WatchColors.Tangerine
+            }
+            drawArc(color.copy(alpha = alpha), -90f, arc.sweepDeg, false, topLeft, arcSize, style = Stroke(sw, cap = StrokeCap.Butt))
         }
     }
 }
 
 /**
  * The highlighter stroke behind a number (design.md §2.1, watch variant): it runs under the lower
- * 40% of the digits only, so paper-coloured digits stay readable; ragged top/bottom, cut end,
+ * part of the digits only (about a quarter of the cap height), so paper-coloured digits stay readable; ragged top/bottom, cut end,
  * rotated −1.5°. Fixed wobble so it is identical every frame.
  */
 fun Modifier.highlighter(color: Color, enabled: Boolean = true): Modifier = if (!enabled) this else drawBehind { drawHighlighter(color) }
@@ -92,8 +96,10 @@ fun DrawScope.drawHighlighter(color: Color) {
     val left = -6.dp.toPx()
     val right = size.width + 10.dp.toPx()
     // Glyph box for a line-height = font-size face: baseline ~ 80% down; digits ~ 70% tall.
-    val bottom = size.height * 0.93f
-    val top = size.height * 0.66f
+    // Kept low (ui-review.md finding 32): paper digits on lime are low contrast, so the stroke covers
+    // only the bottom of the glyphs and the band under the baseline.
+    val bottom = size.height * 0.97f
+    val top = size.height * 0.71f
     val w = 1.5.dp.toPx()
     val p = Path()
     val n = WOBBLE.size - 1
@@ -158,6 +164,8 @@ fun WatchChip(
     trailing: String? = null,
     trailingColor: Color = WatchColors.Paper,
     leading: (@Composable () -> Unit)? = null,
+    /** The secondary line is a figure, time or count (mono); words use the body face (design.md §1.3). */
+    secondaryMono: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val fill = when {
@@ -181,8 +189,8 @@ fun WatchChip(
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
-            BasicText(label, style = WatchType.body(text), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (secondary != null) BasicText(secondary, style = WatchType.numS(text2), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicText(label, style = WatchType.body(text), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (secondary != null) BasicText(secondary, style = if (secondaryMono) WatchType.numS(text2) else WatchType.label(text2), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
@@ -191,18 +199,35 @@ fun WatchChip(
     }
 }
 
-/** A small outline chip (filters, account toggle). */
+/**
+ * A small chip: outline (a pick), [selected] (paper fill), or [source] (night2 fill, no outline: the
+ * account a quick add comes "from", so it never reads as one more payee pick).
+ */
 @Composable
-fun SmallChip(label: String, modifier: Modifier = Modifier, selected: Boolean = false, onClick: (() -> Unit)? = null) {
+fun SmallChip(label: String, modifier: Modifier = Modifier, selected: Boolean = false, source: Boolean = false, onClick: (() -> Unit)? = null) {
     Box(
         modifier
             .defaultMinSize(minHeight = 40.dp)
-            .let { if (selected) it.background(WatchColors.Paper, CircleShape) else it.border(1.dp, WatchColors.NightRule, CircleShape) }
+            .let {
+                when {
+                    selected -> it.background(WatchColors.Paper, CircleShape)
+                    source -> it.background(WatchColors.Night2, RoundedCornerShape(10.dp))
+                    else -> it.border(1.dp, WatchColors.NightRule, CircleShape)
+                }
+            }
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(label, style = WatchType.label(if (selected) WatchColors.Ink else WatchColors.Paper))
+    }
+}
+
+/** A lane stamp ("BUY NOW"): ink caps on a filled tag. */
+@Composable
+fun Stamp(text: String, fill: Color, modifier: Modifier = Modifier) {
+    Box(modifier.background(fill, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+        BasicText(text, style = WatchType.caps(WatchColors.Ink).copy(fontSize = 10.sp, lineHeight = 13.sp))
     }
 }
 
@@ -217,15 +242,18 @@ fun Monogram(text: String, modifier: Modifier = Modifier, round: Boolean = false
     }
 }
 
-/** Goal progress as a mini 270° arc (design.md §4.4). */
+/** Goal progress as a mini 270° arc (design.md §4.4), with the percent inside when [label] is given. */
 @Composable
-fun MiniArc(fraction: Float, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(30.dp)) {
-        val sw = 3.dp.toPx()
-        val inset = sw / 2f
-        val s = Size(size.width - sw, size.height - sw)
-        drawArc(WatchColors.NightRule, 135f, 270f, false, Offset(inset, inset), s, style = Stroke(sw))
-        drawArc(WatchColors.Lime, 135f, 270f * fraction.coerceIn(0f, 1f), false, Offset(inset, inset), s, style = Stroke(sw))
+fun MiniArc(fraction: Float, modifier: Modifier = Modifier, label: String? = null, size: Dp = 30.dp) {
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size)) {
+            val sw = 3.dp.toPx()
+            val inset = sw / 2f
+            val s = Size(this.size.width - sw, this.size.height - sw)
+            drawArc(WatchColors.NightRule, 135f, 270f, false, Offset(inset, inset), s, style = Stroke(sw))
+            drawArc(WatchColors.Lime, 135f, 270f * fraction.coerceIn(0f, 1f), false, Offset(inset, inset), s, style = Stroke(sw))
+        }
+        if (label != null) BasicText(label, style = WatchType.numS(WatchColors.Paper).copy(fontSize = 11.sp, lineHeight = 12.sp))
     }
 }
 

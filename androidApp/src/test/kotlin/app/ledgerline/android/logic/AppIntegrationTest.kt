@@ -156,6 +156,12 @@ class AppIntegrationTest {
         val g = rig.repo.groups().single()
         val e = g.expenses.single()
         assertEquals(rig.repo.transaction(t.id)!!.splitId, e.id)
+        assertEquals("the expense id is the per-install one for (payment, group)",
+            app.ledgerline.core.split.SplitIds.clientExpenseId(t.id, "g1", "test-install-salt-0123456789"), e.id)
+        // A second tap shares nothing twice.
+        rig.repo.shareToGroup(t.id, "g1")
+        rig.writer.read { }
+        assertEquals(1, rig.server.bodies.count { it.first == "/groups/g1/expenses" })
         assertEquals(t.amountPaise, e.paidBy[SharingMapper.ME])
         val myShare = t.amountPaise - 2 * (t.amountPaise / 3) // the fake server gives the owner the remainder
         assertEquals("the others owe the owner their shares", t.amountPaise - myShare, g.summary.balances.getValue(SharingMapper.ME))

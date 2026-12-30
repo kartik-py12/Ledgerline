@@ -64,6 +64,17 @@ object WatchPaths {
     const val INSIGHTS_MAX_CARDS: Int = 5
     const val RECENT_MAX_ITEMS: Int = 10
     const val GOALS_MAX_WISHES: Int = 5
+
+    // ---- Timing -------------------------------------------------------------------------------
+    /**
+     * The phone sends the final `/ledgerline/ask/reply` (answer or failed) within this long of
+     * receiving an ask: it is the hub client's ask timeout (`LedgerlineHubClient.askTimeoutMs`), after
+     * which the phone cancels the ask on the Mac and replies `failed` + `timeout`. Keep the two equal.
+     */
+    const val ASK_PHONE_DEADLINE_MS: Long = 180_000
+
+    /** Extra the watch allows on top of [ASK_PHONE_DEADLINE_MS]: connecting to the hub and the Bluetooth hops. */
+    const val ASK_TRANSIT_GRACE_MS: Long = 20_000
 }
 
 /** Schema version written into every DTO's `v`. Bump only for a change old readers can't ignore. */

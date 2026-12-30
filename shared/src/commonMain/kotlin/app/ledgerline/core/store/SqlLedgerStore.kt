@@ -2,8 +2,6 @@ package app.ledgerline.core.store
 
 import app.ledgerline.core.Account
 import app.ledgerline.core.AccountKind
-import app.ledgerline.core.CaptureMode
-import app.ledgerline.core.CaptureState
 import app.ledgerline.core.Category
 import app.ledgerline.core.CategoryKind
 import app.ledgerline.core.Direction
@@ -12,6 +10,7 @@ import app.ledgerline.core.LedgerChanges
 import app.ledgerline.core.Source
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.TxnEdit
+import app.ledgerline.core.TxnIdentity
 import app.ledgerline.core.TxnStatus
 import app.ledgerline.core.category.CategoryRule
 import app.ledgerline.core.category.RuleKind
@@ -26,7 +25,6 @@ import app.ledgerline.db.LedgerDb
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
-import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -44,7 +42,6 @@ import app.ledgerline.db.Wish as WishRow
 class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val strings = ListSerializer(String.serializer())
-    private val stringSet = SetSerializer(String.serializer())
     private val changesSer = MapSerializer(String.serializer(), String.serializer().nullable)
 
     override fun <T> inTransaction(block: () -> T): T = db.transactionWithResult { block() }
@@ -66,6 +63,8 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
         insertEvidence(e)
     }
 
+    override fun deleteEvidence(id: String) { db.evidenceQueries.deleteEvidence(id) }
+
     override fun evidence(): List<Evidence> = db.evidenceQueries.allEvidence().executeAsList().map { it.toDomain() }
 
     override fun evidenceByKey(source: Source, sourceRef: String): Evidence? =
@@ -83,8 +82,13 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
         db.transaction {
             changes.removedIds.forEach { db.txnQueries.deleteTxn(it) }
             changes.upserted.forEach { upsertTxn(it) }
+            changes.removedIdentities.forEach { db.txnIdentityQueries.deleteIdentity(it) }
+            changes.identities.forEach { db.txnIdentityQueries.upsertIdentity(it.evidenceId, it.txnId, it.seq) }
         }
     }
+
+    override fun txnIdentities(): List<TxnIdentity> =
+        db.txnIdentityQueries.allIdentities().executeAsList().map { TxnIdentity(it.evidence_id, it.txn_id, it.seq) }
 
     override fun replaceTransactions(all: List<Transaction>) = db.transaction {
         db.txnQueries.deleteAllTxns()
@@ -132,6 +136,8 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
         db.accountQueries.upsertAccount(a.id, a.name, a.kind.name, a.last4, json.encodeToString(strings, a.aliases),
             a.openingBalancePaise, a.openingAt, if (a.spendable) 1 else 0, if (a.archived) 1 else 0)
     }
+
+    override fun deleteAccount(id: String) { db.accountQueries.deleteAccount(id) }
 
     override fun accounts(): List<Account> = db.accountQueries.allAccounts().executeAsList().map { it.toDomain() }
 
@@ -201,32 +207,13 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
     override fun deleteIncome(id: String) { db.scheduleQueries.deleteIncome(id) }
     override fun incomes(): List<Income> = db.scheduleQueries.allIncomes().executeAsList().map { json.decodeFromString(Income.serializer(), it) }
 
-    // ---- switches ----------------------------------------------------------------------------
-
-    override fun captureState(): CaptureState {
-        val row = db.captureStateQueries.getCaptureState().executeAsOneOrNull() ?: return CaptureState()
-        val mode = when (row.mode) {
-            "PAUSED" -> CaptureMode.PausedUntil(row.paused_until ?: 0)
-            "OFF" -> CaptureMode.Off
-            else -> CaptureMode.On
-        }
-        return CaptureState(mode, json.decodeFromString(stringSet, row.quiet_apps))
-    }
-
-    override fun setCaptureState(s: CaptureState) {
-        val (mode, until) = when (val m = s.mode) {
-            CaptureMode.On -> "ON" to null
-            CaptureMode.Off -> "OFF" to null
-            is CaptureMode.PausedUntil -> "PAUSED" to m.untilMillis
-        }
-        db.captureStateQueries.putCaptureState(mode, until, json.encodeToString(stringSet, s.quietApps.sorted().toSet()))
-    }
+    // ---- settings ----------------------------------------------------------------------------
 
     override fun moneySettings(): MoneySettings =
-        db.captureStateQueries.getSetting(KEY_MONEY).executeAsOneOrNull()?.let { json.decodeFromString(MoneySettings.serializer(), it) } ?: MoneySettings()
+        db.settingQueries.getSetting(KEY_MONEY).executeAsOneOrNull()?.let { json.decodeFromString(MoneySettings.serializer(), it) } ?: MoneySettings()
 
     override fun setMoneySettings(s: MoneySettings) {
-        db.captureStateQueries.putSetting(KEY_MONEY, json.encodeToString(MoneySettings.serializer(), s))
+        db.settingQueries.putSetting(KEY_MONEY, json.encodeToString(MoneySettings.serializer(), s))
     }
 
     companion object {

@@ -126,3 +126,29 @@ describe('rate limiting', () => {
     }
   });
 });
+
+describe('rate limiting behind a reverse proxy (review A5)', () => {
+  it('keys the auth limit on the forwarded client address only when the proxy is trusted', async () => {
+    const attempt = (t: TestApp, ip: string) =>
+      t.http.post('/auth/google').set('X-Forwarded-For', ip).send({ idToken: 'bad-token-xxxxxxxx' });
+    const trusted = await createTestApp({ authRateLimitPerMinute: 2, trustProxy: ['loopback'] });
+    try {
+      // Two clients behind the proxy each get their own bucket.
+      expect((await attempt(trusted, '203.0.113.7')).status).toBe(401);
+      expect((await attempt(trusted, '203.0.113.7')).status).toBe(401);
+      expect((await attempt(trusted, '203.0.113.7')).status).toBe(429);
+      expect((await attempt(trusted, '198.51.100.9')).status).toBe(401);
+    } finally {
+      await trusted.close();
+    }
+    const untrusted = await createTestApp({ authRateLimitPerMinute: 2, trustProxy: false });
+    try {
+      // Not trusted: X-Forwarded-For is ignored, so it can't be used to dodge the limit.
+      expect((await attempt(untrusted, '203.0.113.7')).status).toBe(401);
+      expect((await attempt(untrusted, '198.51.100.1')).status).toBe(401);
+      expect((await attempt(untrusted, '198.51.100.2')).status).toBe(429);
+    } finally {
+      await untrusted.close();
+    }
+  });
+});

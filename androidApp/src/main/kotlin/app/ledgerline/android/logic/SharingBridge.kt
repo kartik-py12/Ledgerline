@@ -1,5 +1,7 @@
 package app.ledgerline.android.logic
 
+import app.ledgerline.net.GroupSyncCache
+import app.ledgerline.core.split.SplitIds
 import app.ledgerline.core.Transaction
 import app.ledgerline.core.split.Expense
 import app.ledgerline.core.split.Settlement
@@ -85,6 +87,12 @@ class SharingBridge(
     private val client: SharingClient?,
     private val outbox: SharingOutbox?,
     private val newId: () -> String,
+    /**
+     * A per-install secret (at least 16 characters) for the shared expense's client id
+     * ([SplitIds.clientExpenseId]): the same payment in the same group always gets the same id, so a
+     * retry or a double tap can't share it twice, and the id says nothing about the payment.
+     */
+    private val installSalt: () -> String,
     private val days: Days = Days(),
     private val log: (String) -> Unit = {},
     private val onChange: () -> Unit = {},
@@ -98,6 +106,8 @@ class SharingBridge(
     @Volatile var groups: List<GroupData> = emptyList()
         private set
     @Volatile private var views: Map<String, GroupView> = emptyMap()
+    /** Per group: what was synced and the changeSeq cursors, so a refresh reads only what changed. */
+    private val caches = java.util.concurrent.ConcurrentHashMap<String, GroupSyncCache>()
 
     val enabled: Boolean get() = client != null && outbox != null
 
@@ -108,7 +118,8 @@ class SharingBridge(
         try {
             val vs = c.groups().map { c.group(it.id) }
             groups = vs.map { v ->
-                val g = SharingMapper.group(v, c.expenses(v.id), c.settlements(v.id), days)
+                val cache = c.sync(v.id, caches[v.id] ?: GroupSyncCache()).also { caches[v.id] = it }
+                val g = SharingMapper.group(v, cache.expenses.values.toList(), cache.settlements.values.toList(), days)
                 g.copy(vpas = payeeVpas(c, v, g))
             }
             views = vs.associateBy { it.id }
@@ -138,7 +149,7 @@ class SharingBridge(
         val ob = outbox ?: return ShareResult.Refused("Sharing isn't set up")
         val view = views[groupId] ?: return ShareResult.Refused("That group isn't loaded yet")
         return try {
-            val req = ShareTransaction.request(txn, SharingMapper.splitChoice(view, categoryName), newId, days.zone)
+            val req = ShareTransaction.request(txn, SharingMapper.splitChoice(view, categoryName), { SplitIds.clientExpenseId(txn.id, groupId, installSalt()) }, days.zone)
             ob.createExpense(groupId, req)
             val report = ob.flush()
             refresh()

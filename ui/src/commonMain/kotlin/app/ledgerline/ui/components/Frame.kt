@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -50,8 +51,9 @@ object Insets {
 }
 
 /**
- * The phone frame: status bar inset, content, then the text tab bar (when [tab] is set), with the
- * Ask button floating above it and an optional toast. Sheets are drawn by the screen inside [overlay].
+ * The phone frame: status bar inset, content, then the text tab bar (when [tab] is set) with the Ask
+ * button docked at its right end, so Ask never sits over content (amounts, stamps, a just-arrived row).
+ * An optional toast rises above the bar. Sheets are drawn by the screen inside [overlay].
  */
 @Composable
 fun AppFrame(
@@ -61,6 +63,8 @@ fun AppFrame(
     showAsk: Boolean = tab != null,
     askConnected: Boolean = true,
     onAsk: () -> Unit = {},
+    /** Long-press on Ask: push to talk (opens the sheet listening). */
+    onAskHold: (() -> Unit)? = null,
     toast: String? = null,
     toastAction: String? = null,
     onToastAction: () -> Unit = {},
@@ -74,14 +78,13 @@ fun AppFrame(
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(Insets.status))
             Box(Modifier.weight(1f).fillMaxWidth()) { content() }
-            if (tab != null) TabBar(tab, onTab, timelineBadge)
+            if (tab != null) TabBar(tab, onTab, timelineBadge, ask = if (showAsk) ({ AskButton(onAsk, askConnected, size = 48.dp, onLongPress = onAskHold) }) else null)
             Spacer(Modifier.height(Insets.gesture).fillMaxWidth().background(c.paper))
         }
         val bottom = Insets.gesture + (if (tab != null) Insets.tabBar else 0.dp)
-        if (showAsk) AskButton(onAsk, askConnected, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = bottom + 16.dp))
         AnimatedVisibility(
             visible = toast != null,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + 16.dp + if (showAsk) 72.dp else 0.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + 16.dp),
             enter = if (Ledger.motion.reduced) fadeIn() else fadeIn() + slideInVertically { it / 3 },
             exit = fadeOut(),
         ) { Toast(toast ?: "", action = toastAction, onAction = onToastAction) }
@@ -91,40 +94,49 @@ fun AppFrame(
     }
 }
 
-/** Text tab bar (design.md 2.17): no icons; the active tab gets the lime highlighter underline. */
+/**
+ * Text tab bar (design.md 2.17): no icons; the active tab gets the lime highlighter underline. [ask]
+ * docks the Ask button at the right end; the tabs share the rest of the width.
+ */
 @Composable
-fun TabBar(selected: Tab, onTab: (Tab) -> Unit, timelineBadge: Boolean) {
+fun TabBar(selected: Tab, onTab: (Tab) -> Unit, timelineBadge: Boolean, ask: (@Composable () -> Unit)? = null) {
     val c = Ledger.colors
     Column(Modifier.fillMaxWidth().height(Insets.tabBar).background(c.paper)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.rule))
-        Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            Tab.entries.forEach { t ->
-                val sel = t == selected
-                Column(
-                    Modifier.width(IntrinsicSize.Max).clip(CircleShape).clickable(role = Role.Tab) { onTab(t) }.padding(horizontal = 6.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(t.label, style = Ledger.type.label.copy(fontWeight = FontWeight.SemiBold, color = if (sel) c.ink else c.ink2), maxLines = 1)
-                        if (t == Tab.Timeline && timelineBadge) {
-                            Spacer(Modifier.width(4.dp))
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(c.tangerine))
+        Row(Modifier.fillMaxWidth().weight(1f).padding(start = 4.dp, end = if (ask != null) 12.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                Tab.entries.forEach { t ->
+                    val sel = t == selected
+                    Column(
+                        Modifier.width(IntrinsicSize.Max).clip(CircleShape).clickable(role = Role.Tab) { onTab(t) }.padding(horizontal = 4.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(t.label, style = Ledger.type.label.copy(fontWeight = FontWeight.SemiBold, color = if (sel) c.ink else c.ink2), maxLines = 1)
+                            if (t == Tab.Timeline && timelineBadge) {
+                                Spacer(Modifier.width(3.dp))
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(c.tangerine))
+                            }
                         }
+                        Spacer(Modifier.height(5.dp))
+                        if (sel) TabUnderline(rememberDrawIn(t, 0), Modifier.fillMaxWidth()) else Spacer(Modifier.height(3.dp))
                     }
-                    Spacer(Modifier.height(5.dp))
-                    if (sel) TabUnderline(rememberDrawIn(t, 0), Modifier.fillMaxWidth()) else Spacer(Modifier.height(3.dp))
                 }
             }
+            if (ask != null) { Spacer(Modifier.width(6.dp)); ask() }
         }
     }
 }
 
-/** Ask button (design.md 2.16): ink circle with a drawn mic; a dot top-right shows the hub state. */
+/** Ask button (design.md 2.16): ink circle with a drawn mic, docked in the tab bar; a dot top-right shows the hub state. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun AskButton(onClick: () -> Unit, connected: Boolean, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 56.dp) {
+fun AskButton(onClick: () -> Unit, connected: Boolean, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 56.dp, onLongPress: (() -> Unit)? = null) {
     val c = Ledger.colors
+    val press = if (onLongPress == null) Modifier.clickable(role = Role.Button, onClick = onClick)
+    else Modifier.combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongPress)
     Box(modifier.size(size).semantics { contentDescription = "Ask" }) {
-        Box(Modifier.fillMaxSize().clip(CircleShape).background(c.ink).border(1.dp, c.paper, CircleShape).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().clip(CircleShape).background(c.ink).then(press), contentAlignment = Alignment.Center) {
             MicMark(Modifier.size(size * 0.43f))
         }
         Canvas(Modifier.align(Alignment.TopEnd).offset((-2).dp, 2.dp).size(12.dp)) {

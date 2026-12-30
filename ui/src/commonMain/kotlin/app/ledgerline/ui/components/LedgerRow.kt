@@ -83,11 +83,11 @@ fun LedgerRow(row: RowModel, onClick: () -> Unit, modifier: Modifier = Modifier,
             }
             Spacer(Modifier.width(10.dp))
             Column(horizontalAlignment = Alignment.End) {
-                val amount = if (row.credit) "+" + Fmt.money(row.amountPaise) else Fmt.money(row.amountPaise)
+                val amount = if (row.credit && !row.ownTransfer) "+" + Fmt.money(row.amountPaise) else Fmt.money(row.amountPaise)
                 Text(
                     amount,
                     style = t.num.copy(
-                        color = when { row.struck -> c.ink3; row.credit -> c.credit; else -> c.ink },
+                        color = when { row.struck -> c.ink3; row.ownTransfer -> c.ink2; row.credit -> c.credit; else -> c.ink },
                         textDecoration = if (row.struck) TextDecoration.LineThrough else null,
                     ),
                     maxLines = 1,

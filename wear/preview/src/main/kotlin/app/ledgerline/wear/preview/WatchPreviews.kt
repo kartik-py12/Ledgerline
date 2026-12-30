@@ -25,9 +25,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ledgerline.core.CaptureMode
+import app.ledgerline.core.Direction
+import app.ledgerline.core.Evidence
+import app.ledgerline.core.Source
 import app.ledgerline.core.CaptureState
 import app.ledgerline.core.category.Categories
 import app.ledgerline.core.sample.SampleData
+import app.ledgerline.core.time.plusDays
 import app.ledgerline.sync.AffordReply
 import app.ledgerline.sync.AskFailure
 import app.ledgerline.sync.AskReply
@@ -98,13 +102,39 @@ object PreviewData {
     val goals = WatchMapper.goals(book.store.goals(), book.wishlistPlan(now), month.today, now)
     val afford: AffordReply = book.wishlistPlan(now).firstOrNull { it.answer.lane == app.ledgerline.core.goals.Lane.PLAN }
         ?.let { WatchMapper.afford(it.answer, "r1", now) }
-        ?: WatchMapper.afford(book.canIAfford("Smart glasses", 44_300_00, now), "r1", now)
+        ?: WatchMapper.afford(book.canIAfford("Smart glasses", SampleData.PRICE_CHECK_PAISE, now), "r1", now)
     val categoryNames = Categories.defaults.associate { it.id to it.name }
 
     fun todayUi(dto: TodayDto = today, reachable: Boolean = true, pending: Long = 0, pendingCount: Int = 0, at: Long = now) =
         TodayModel.of(dto, at, reachable, pending, pendingCount, fmt)
 
-    val overToday: TodayDto = today.copy(spent = today.safeToSpend + 62_00, left = -62_00)
+    /**
+     * Over budget exactly as the phone's "today-over" render: a ₹350 Swiggy payment a minute after
+     * NOW (ui PreviewCatalog), through the same book and WatchMapper, so watch and phone show one figure.
+     */
+    val overToday: TodayDto = run {
+        val b = month.book()
+        val at = now + 60_000L
+        b.ingest(Evidence("preview-Swiggy-$at", Source.ACCESSIBILITY, "a11y:slice:preview:$at", Direction.DEBIT, 350_00, "INR", null, "SWIGGY", "swiggy.sample@ybl", null, at, at, app = "slice", parserVersion = "preview"))
+        WatchMapper.today(b.today(at), month.captureState, at, today.macState, accounts = b.store.accounts(), defaultAccountId = SampleData.SLICE)
+    }
+
+    /** When the Mac's AI resumes: the one sample value the phone's chip and Ask sheet also show. */
+    val hubResumeAt: Long = SampleData.AI_RESUMES_AT
+
+    /** Yesterday as the ledger has it (the phone's timeline reads the same book). */
+    val yesterday = book.today(SampleData.days.at(SampleData.TODAY.plusDays(-1), 23, 59))
+
+    /** The Mac's daily digest card, worded from [yesterday]'s figures rather than typed in. */
+    val yesterdayDigest: InsightDto = run {
+        val spent = yesterday.spentTodayPaise
+        val body = if (spent == 0L) "No spend yesterday. ${fmt.whole(yesterday.safeToSpendTodayPaise)} of room stayed in your plan."
+        else {
+            val under = yesterday.safeToSpendTodayPaise - spent
+            "${fmt.amount(spent)} spent, " + if (under >= 0) "${fmt.amount(under)} under your plan." else "${fmt.amount(-under)} over your plan."
+        }
+        InsightDto("i1", "digest", "Yesterday", body, null, now - 3_600_000, now - 3_600_000)
+    }
     val pausedCapture = WatchMapper.capture(CaptureState(CaptureMode.PausedUntil(now + 60 * 60_000)), now)
 
     val queue: QuickAddQueue = QuickAddQueue().enqueue(
@@ -140,7 +170,7 @@ object WatchPreviewCatalog {
         WatchPreview("watch-05-menu-preview", "App list (swipe up)") {
             PreviewList {
                 val mac = MacStatusModel.of(d.today.macState, d.now)
-                WatchChip("Recent", secondary = "Today · ${fmt.amount(d.today.spent)}")
+                WatchChip("Recent", secondary = "Today · ${fmt.amount(d.today.spent)}", secondaryMono = true)
                 WatchChip("Quick add", primary = true)
                 WatchChip("Goals", secondary = "Can I buy it?")
                 WatchChip("Ask", secondary = mac.label)
@@ -156,7 +186,7 @@ object WatchPreviewCatalog {
         },
         WatchPreview("watch-08-quickadd-preview", "Quick add (bezel)") {
             val picks = QuickAddModel.picks(d.recent)
-            QuickAddFace(fmt.hero(30_00), picks, picks.first(), QuickAddModel.accountLabel(d.today.accounts.firstOrNull()), "Turn the bezel · ₹1 steps", onSay = {})
+            QuickAddFace(fmt.hero(30_00), picks, picks.first(), QuickAddModel.accountLabel(d.today.accounts.firstOrNull()), "Turn the bezel, ₹1 a click", onSay = {})
         },
         WatchPreview("watch-09-quickadd-offline-preview", "Quick add saved offline") {
             QuickAddDoneFace(
@@ -197,12 +227,12 @@ object WatchPreviewCatalog {
         },
         WatchPreview("watch-17-ask-asleep-preview", "Ask, Mac asleep") {
             PreviewList {
-                AskFace(AskMachine.failure("What's my biggest spend this month?", AskFailure.MAC_ASLEEP, null, false, d.now), MacStatusModel.of(MacDto(HubState.MAC_UNREACHABLE), d.now), onAskLater = {})
+                AskFace(AskMachine.failure("What's my biggest spend this month?", AskFailure.MAC_ASLEEP, null, false, d.now), MacStatusModel.of(MacDto(HubState.MAC_UNREACHABLE), d.now), onAskLater = {}, onTodayRoom = {}, onGoals = {})
             }
         },
         WatchPreview("watch-18-ask-limit-preview", "Ask, usage limit") {
-            val mac = MacDto(HubState.USAGE_LIMITED, until = d.now + 2 * 60 * 60_000)
-            PreviewList { AskFace(AskMachine.preflight(mac, d.now)!!, MacStatusModel.of(mac, d.now)) }
+            val mac = MacDto(HubState.USAGE_LIMITED, until = d.hubResumeAt)
+            PreviewList { AskFace(AskMachine.preflight(mac, d.now)!!, MacStatusModel.of(mac, d.now), onTodayRoom = {}, onGoals = {}) }
         },
         WatchPreview("watch-19-capture-preview", "Capture paused") {
             PreviewList {
@@ -214,7 +244,7 @@ object WatchPreviewCatalog {
         WatchPreview("watch-20-insights-preview", "Insights from the Mac") {
             PreviewList("Insights") {
                 listOf(
-                    InsightDto("i1", "digest", "Yesterday", "₹194 spent, ₹290 under your plan. Food was most of it.", null, d.now - 3_600_000, d.now - 3_600_000),
+                    d.yesterdayDigest,
                     InsightDto("i2", "wish", "Earbuds price", "Down 6% this week at the shop you saved.", null, d.now - 86_400_000, d.now - 86_400_000, stale = true),
                 ).forEach { InsightItem(it.title, it.body, fmt.asOf(it.asOf, d.now), it.stale) }
             }
@@ -223,12 +253,12 @@ object WatchPreviewCatalog {
             PreviewList("Settings") {
                 SettingRow("Phone", "Connected")
                 SettingRow("Speak answers", "On")
-                SettingRow("Data", fmt.asOf(d.today.asOf, d.now))
-                SettingRow("Waiting to sync", "0 quick adds")
+                SettingRow("Data", fmt.asOf(d.today.asOf, d.now), mono = true)
+                SettingRow("Waiting to sync", "0 quick adds", mono = true)
             }
         },
         WatchPreview("watch-22-tile-preview", "Tile: Ledgerline today") { TilePreview() },
-        WatchPreview("watch-23-complication-preview", "Complications on a watch face") { ComplicationPreview() },
+        WatchPreview("watch-23-complication-preview", "Complications on a watch face: RANGED_VALUE (left) and SHORT_TEXT (right)") { ComplicationPreview() },
     )
 
     /** A Compose mirror of the ProtoLayout tile (the real tile is drawn by the system from LedgerTileService). */
@@ -267,7 +297,7 @@ object WatchPreviewCatalog {
                 T("SUN 20 DEC", WatchType.caps())
                 VSpace(14.dp)
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // RANGED_VALUE
+                    // RANGED_VALUE (the slot types are captioned in docs/screenshots/watch/README.md, not drawn)
                     Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
                         Canvas(Modifier.fillMaxSize()) {
                             drawArc(WatchColors.Night2, 135f, 270f, false, style = Stroke(5.dp.toPx()))
@@ -285,10 +315,6 @@ object WatchPreviewCatalog {
                             T(c.title, WatchType.label().copy(fontSize = 9.sp))
                         }
                     }
-                }
-                VSpace(10.dp)
-                Box(Modifier.background(WatchColors.Night2, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                    T("RANGED_VALUE · SHORT_TEXT", WatchType.label().copy(fontSize = 9.sp))
                 }
             }
         }

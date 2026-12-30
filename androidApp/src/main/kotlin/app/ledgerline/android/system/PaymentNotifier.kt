@@ -22,7 +22,13 @@ import kotlinx.coroutines.launch
  * and Not mine, the last two opening the phone). Framework APIs only (android.app.Notification,
  * RemoteInput, Notification.WearableExtender), so :appCheck type-checks it locally.
  */
-class PaymentNotifier(private val context: Context, private val smallIcon: Int, private val openTxn: (txnId: String, action: String) -> Intent) {
+class PaymentNotifier(
+    private val context: Context,
+    private val smallIcon: Int,
+    private val openTxn: (txnId: String, action: String) -> Intent,
+    /** The notification tag for a ledger id: the watch's opaque id (the tag bridges; the ledger id stays in phone-only intents). */
+    private val tagOf: (String) -> String = { it },
+) {
     private val nm = context.getSystemService(NotificationManager::class.java)
 
     fun ensureChannel() {
@@ -39,7 +45,8 @@ class PaymentNotifier(private val context: Context, private val smallIcon: Int, 
         val manager = nm ?: return
         if (Build.VERSION.SDK_INT >= 33 && !manager.areNotificationsEnabled()) return
         ensureChannel()
-        for (a in batch.alerts) manager.notify(a.txnId, PaymentNotificationContract.NOTIFICATION_ID, build(a))
+        // No tag (the id key can't be read right now): skip rather than tag with a UTR-derived id.
+        for (a in batch.alerts) runCatching { tagOf(a.txnId) }.getOrNull()?.let { manager.notify(it, PaymentNotificationContract.NOTIFICATION_ID, build(a)) }
         batch.summary?.let { manager.notify(SUMMARY_TAG, PaymentNotificationContract.NOTIFICATION_ID, summary(it)) }
     }
 
@@ -75,6 +82,9 @@ class PaymentNotifier(private val context: Context, private val smallIcon: Int, 
             .setContentIntent(activity(a.txnId, ACTION_OPEN))
             .addAction(categorise).addAction(split).addAction(notMine)
             .extend(wear)
+            // Lock screen: no payee or amount even with "show all content" (review item 22).
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(lockScreenVersion(LockScreen.PAYMENT))
             .build()
     }
 
@@ -85,6 +95,15 @@ class PaymentNotifier(private val context: Context, private val smallIcon: Int, 
         .setGroupSummary(true)
         .setOnlyAlertOnce(true)
         .setAutoCancel(true)
+        .setVisibility(Notification.VISIBILITY_PRIVATE)
+        .setPublicVersion(lockScreenVersion(LockScreen.PAYMENT))
+        .build()
+
+    /** What the lock screen shows instead of the payment: the app and a generic line, nothing personal. */
+    private fun lockScreenVersion(text: String): Notification = Notification.Builder(context, PaymentNotificationContract.CHANNEL_ID)
+        .setSmallIcon(smallIcon)
+        .setContentTitle(LockScreen.TITLE)
+        .setContentText(text)
         .build()
 
     private fun broadcast(txnId: String, action: String, mutable: Boolean): PendingIntent {
@@ -97,7 +116,7 @@ class PaymentNotifier(private val context: Context, private val smallIcon: Int, 
     private fun activity(txnId: String, action: String): PendingIntent =
         PendingIntent.getActivity(context, (txnId + action).hashCode(), openTxn(txnId, action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-    fun cancel(txnId: String) { nm?.cancel(txnId, PaymentNotificationContract.NOTIFICATION_ID) }
+    fun cancel(txnId: String) { runCatching { tagOf(txnId) }.getOrNull()?.let { nm?.cancel(it, PaymentNotificationContract.NOTIFICATION_ID) } }
 
     companion object {
         const val ACTION_OPEN = "app.ledgerline.action.OPEN_TXN"
@@ -118,7 +137,8 @@ class PaymentActionReceiver : BroadcastReceiver() {
                 graph.writer.write { b ->
                     val choices = PaymentNotificationContract.categoryChoices(b.store.categories().ifEmpty { app.ledgerline.core.category.Categories.defaults })
                     val cat = PaymentNotificationContract.categoryIdForChoice(reply, choices) ?: return@write
-                    if (b.ledger.transaction(txnId) != null) b.edit(txnId, mapOf(TxnFields.CATEGORY to cat), System.currentTimeMillis())
+                    // A kept id: the payment may have merged into another since the notification went up.
+                    b.ledger.resolve(txnId)?.let { t -> b.edit(t.id, mapOf(TxnFields.CATEGORY to cat), System.currentTimeMillis()) }
                 }
                 graph.notifier?.cancel(txnId)
             } finally {
@@ -150,6 +170,11 @@ class HeldAnswerNotifier(private val context: Context, private val smallIcon: In
             .setAutoCancel(true)
             .setLocalOnly(false)
             .setContentIntent(PendingIntent.getActivity(context, question.hashCode(), openTxn("", ACTION_ASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                Notification.Builder(context, PaymentNotificationContract.CHANNEL_ID).setSmallIcon(smallIcon)
+                    .setContentTitle(LockScreen.TITLE).setContentText(LockScreen.ANSWER).build(),
+            )
             .build()
         manager.notify("held-" + question.hashCode(), PaymentNotificationContract.NOTIFICATION_ID + 1, n)
     }
@@ -157,4 +182,11 @@ class HeldAnswerNotifier(private val context: Context, private val smallIcon: In
     companion object {
         const val ACTION_ASK = "app.ledgerline.action.OPEN_ASK"
     }
+}
+
+/** Lock-screen wording for Ledgerline's notifications: never a payee, an amount or a question. */
+object LockScreen {
+    const val TITLE = "Ledgerline"
+    const val PAYMENT = "New payment captured"
+    const val ANSWER = "Your answer is ready"
 }

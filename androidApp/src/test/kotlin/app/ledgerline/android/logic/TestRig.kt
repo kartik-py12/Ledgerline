@@ -74,6 +74,15 @@ class FakeSharingServer(ashaPaidFirst: Boolean = false) {
         {"id":"m_asha","displayName":"Asha Verma","position":1,"upiAvailable":true},
         {"id":"m_ravi","displayName":"Ravi Nair","position":2}]}"""
 
+    /** Requests that asked for changes after a cursor other than 0 (the phone's incremental syncs). */
+    val incremental = CopyOnWriteArrayList<String>()
+
+    private fun changed(rows: List<String>, after: String?): String {
+        val from = after?.toLong() ?: 0L
+        if (from > 0) incremental += after!!
+        return rows.withIndex().filter { it.index + 1 > from }.joinToString(",", "[", "]") { (i, r) -> r.trimEnd().removeSuffix("}") + ",\"changeSeq\":${i + 1}}" }
+    }
+
     val engine = MockEngine { req ->
         val path = req.url.encodedPath
         val body = (req.body as? TextContent)?.text ?: ""
@@ -81,8 +90,9 @@ class FakeSharingServer(ashaPaidFirst: Boolean = false) {
         when {
             req.method == HttpMethod.Get && path == "/groups" -> ok("""[{"id":"g1","name":"Flat","memberCount":3,"myMemberId":"m_me"}]""")
             req.method == HttpMethod.Get && path == "/groups/g1" -> ok(group)
-            req.method == HttpMethod.Get && path == "/groups/g1/expenses" -> ok("[" + expenses.joinToString(",") + "]")
-            req.method == HttpMethod.Get && path == "/groups/g1/settlements" -> ok("[" + settlements.joinToString(",") + "]")
+            // Rows carry changeSeq = their position + 1; changedAfter skips what the phone has seen.
+            req.method == HttpMethod.Get && path == "/groups/g1/expenses" -> ok(changed(expenses, req.url.parameters["changedAfter"]))
+            req.method == HttpMethod.Get && path == "/groups/g1/settlements" -> ok(changed(settlements, req.url.parameters["changedAfter"]))
             req.method == HttpMethod.Get && path == "/groups/g1/settle-up" -> {
                 val to = req.url.parameters["toMemberId"]
                 val amount = req.url.parameters["amountPaise"]?.toLong() ?: 0
@@ -113,10 +123,10 @@ class FakeSharingServer(ashaPaidFirst: Boolean = false) {
 }
 
 /** The app's object graph without Android: real writer, controller, hub client (unpaired), repository and sharing bridge. */
-class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, ashaPaidFirst: Boolean = false) : AutoCloseable {
+class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, ashaPaidFirst: Boolean = false, macAi: MacAiSwitch = MacAiSwitch { null }, openBook: (() -> LedgerBook)? = null) : AutoCloseable {
     private val exec = Executors.newSingleThreadExecutor()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val writer = LedgerWriter({ book }, scope, exec.asCoroutineDispatcher())
+    val writer = LedgerWriter(openBook ?: { book }, scope, exec.asCoroutineDispatcher())
     val puts = CopyOnWriteArrayList<Pair<String, ByteArray>>()
     val capture = FakeCapture { now }
     val env = FakeEnv()
@@ -127,8 +137,9 @@ class TestRig(book: LedgerBook, var now: Long, withSharing: Boolean = true, asha
     private val client = if (withSharing) SharingClient("https://sharing.test", server.engine, MemorySharingTokenStore(SharingTokens("acc", Long.MAX_VALUE, "ref", "u1")), now = { now }) else null
     private var ids = 0
     val outbox = client?.let { SharingOutbox(it, MemoryOutboxStore(), { now }) { "id-${++ids}" } }
-    val sharing = SharingBridge(client, outbox, newId = { "exp-${++ids}" })
-    val repo = AppLedgerRepository(scope, writer, controller, capture, sharing, env, macAi = MacAiSwitch { null }, clock = { now })
+    val sharing = SharingBridge(client, outbox, newId = { "exp-${++ids}" }, installSalt = { "test-install-salt-0123456789" })
+    var forgetPending = false
+    val repo = AppLedgerRepository(scope, writer, controller, capture, sharing, env, macAi = macAi, clock = { now }, forgetPending = { forgetPending })
 
     suspend fun start() {
         controller.start()

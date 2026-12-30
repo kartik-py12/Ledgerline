@@ -80,5 +80,18 @@ object Fmt {
         else -> "$b B"
     }
 
-    fun percent(part: Long, whole: Long): Int = if (whole <= 0) 0 else ((part * 100) / whole).toInt()
+    /** Whole percent, always floored (₹8,039 of ₹15,000 is 53%, never 54%): the one percent rule for every screen. */
+    fun percent(part: Long, whole: Long): Int = if (whole <= 0) 0 else ((part.coerceAtLeast(0) * 100) / whole).toInt().coerceAtMost(100)
+
+    fun percentOf(fraction: Float): Int = kotlin.math.floor(fraction.coerceIn(0f, 1f) * 100f + 1e-4f).toInt()
+
+    /** A true minus sign (U+2212), never a hyphen: "−₹59.41". */
+    const val MINUS = "\u2212"
+    fun negative(paise: Long): String = MINUS + money(kotlin.math.abs(paise))
+
+    /** Elapsed seconds in mono without the double-wide gap: "4s". */
+    fun seconds(n: Int): String = "${n}s"
+
+    /** A range with an en dash: "1–10 Dec". */
+    fun range(a: String, b: String): String = "$a\u2013$b"
 }

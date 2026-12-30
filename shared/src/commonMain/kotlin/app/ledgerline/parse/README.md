@@ -5,7 +5,7 @@ Pure Kotlin (commonMain). Three channels turn what the phone sees into `app.ledg
 | Channel | Input | Engine | Rules | `source` | `sourceRef` |
 |---|---|---|---|---|---|
 | Screen | flattened accessibility tree (`ScreenNode`) | `screen.RuleEngine` | `screen/rules/*Rule.kt` (JSON) | ACCESSIBILITY | fingerprint, see below |
-| Notification | `NotificationText` (package, title, text, bigText, postTime) | `notification.NotificationParser` → `text.TextTemplateEngine` | `notification/NotificationTemplates.kt` (JSON) | NOTIFICATION | `n_` + fingerprint(sms-or-package, sender, text, posted minute) |
+| Notification | `NotificationText` (package, title, text, bigText, postTime, `whenMillis` = Notification.when) | `notification.NotificationParser` → `text.TextTemplateEngine` | `notification/NotificationTemplates.kt` (JSON) | NOTIFICATION | `n_` + fingerprint(sms-or-package, sender, text, the app's `when`; the posted minute only when `when` is unknown) |
 | Email | `EmailMessage` (Gmail id, From, Subject, text/html) | `email.EmailParser` → `text.TextTemplateEngine` | `email/EmailTemplates.kt` (JSON) | GMAIL | Gmail message id (`id#n` for statement rows) |
 
 Every Evidence carries `parserVersion` = `a11y/<ruleId>@<v>`, `notif/<templateId>@<v>` or `gmail/<templateId>@<v>`.
@@ -88,7 +88,16 @@ Global negatives run before any template, and a rejection carries no text:
    also moved in the same text ("debited … next debit scheduled on …").
 4. **PROMO**: offers, cashback-up-to, pre-approved loans, unless the text says money moved.
 
-Any template's text containing failed / declined / unsuccessful gives status FAILED.
+Any template's text containing failed / declined / unsuccessful gives status FAILED, unless the
+template fixes a `status` itself: `sms.upi.reversal` emits DEBIT + REVERSED for "Rs X reversed to
+your A/c ... Ref No <UTR>", which joins the original debit by its UTR and takes it out of totals
+(merchant refunds stay ordinary credits).
+
+Notification identity: pass `whenMillis` (Notification.when) from the listener. It is the app's own
+time for the message (for SMS the message timestamp), so an update, a re-post after a reboot or the
+same SMS in a second SMS app keeps one `sourceRef`, while two separate identical SMS stay two. A
+re-sighting that still gets a new ref (no `when`, or a re-read screen) is folded by the matcher:
+see `core/MatchEngine.foldResightings`.
 
 ## rawExcerpt
 

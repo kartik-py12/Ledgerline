@@ -12,8 +12,10 @@ import app.ledgerline.core.category.Categories
  * Phone checklist (androidApp), per new payment:
  *  1. Channel [CHANNEL_ID] (importance DEFAULT, no sound needed: the watch vibrates by default).
  *  2. `setLocalOnly(false)` (the default) so it bridges; `setOnlyAlertOnce(true)` when updating.
- *  3. Group [GROUP_KEY]; tag = transaction id, id = [NOTIFICATION_ID] so updates replace in place
- *     and a dismissal on one side dismisses on the other.
+ *  3. Group [GROUP_KEY]; tag = the transaction's watch id (the same opaque id `WatchMapper.recent`
+ *     gets as `idOf`, never the ledger id, which derives from a UTR), id = [NOTIFICATION_ID] so updates
+ *     replace in place and a dismissal on one side dismisses on the other. [EXTRA_TXN_ID] rides in the
+ *     PendingIntents only (they run on the phone; the watch never reads their extras).
  *  4. `NotificationCompat.WearableExtender().setBridgeTag(BRIDGE_TAG)` plus these actions added to
  *     the extender (they then show on the watch even if the phone shows different ones), in order:
  *     - "Category": PendingIntent (FLAG_MUTABLE, needed for RemoteInput) to the phone's receiver
@@ -47,9 +49,12 @@ object PaymentNotificationContract {
     val VIBRATE_NORMAL: LongArray = longArrayOf(0, 140)
     val VIBRATE_OVER: LongArray = longArrayOf(0, 120, 140, 120)
 
-    /** "₹30 · Chai Point Corner" (paise shown only when present). */
+    /**
+     * "₹30 · Chai Point Corner" (paise shown only when present). The title bridges to the watch, so the
+     * payee goes through [PayeeScrub] like the watch's Recent rows: no UPI id, account or reference number.
+     */
     fun title(amountPaise: Long, counterparty: String?): String =
-        listOfNotNull(app.ledgerline.core.MoneyFormat.rupees(amountPaise), counterparty?.trim()?.takeIf { it.isNotEmpty() }).joinToString(" · ")
+        listOfNotNull(app.ledgerline.core.MoneyFormat.rupees(amountPaise), PayeeScrub.payee(counterparty)).joinToString(" · ")
 
     /** "Slice · ₹260.59 left today", or "₹62 over today" (with the account when known). */
     fun text(account: String?, leftTodayPaise: Long): String {

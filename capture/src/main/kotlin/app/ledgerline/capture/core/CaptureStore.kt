@@ -14,6 +14,8 @@ interface CaptureStore {
     fun gmailSync(): GmailSyncState
     fun saveGmailSync(s: GmailSyncState)
 
+    /** Gmail ids listed but not fetched yet (over a run's fetch cap), oldest first; fetched before anything new. */
+
     /** Last Gmail attempt (success or failure), for the failure backoff. */
     fun gmailLastAttemptAt(): Long?
     fun setGmailLastAttemptAt(at: Long)

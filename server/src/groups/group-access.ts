@@ -16,8 +16,11 @@ export async function requireMember(
   opts: { lockGroup?: boolean; shareGroup?: boolean } = {},
 ): Promise<MemberRow> {
   let gq = db.selectFrom('groups').select(['id']).where('id', '=', groupId).where('deletedAt', 'is', null);
-  // lockGroup: membership/structure changes (FOR UPDATE). shareGroup: money writes (FOR SHARE),
-  // so a member can't leave or be removed while an expense touching their balance commits.
+  // lockGroup (FOR UPDATE): membership/structure changes and every money write. Money writes
+  // bump the group's change counter (GroupsService.touch), so they must hold the row lock
+  // exclusively: two writers holding FOR SHARE and then both updating the row deadlock, and
+  // the exclusive lock is what hands out change_seq values in commit order (review A3).
+  // shareGroup (FOR SHARE): writes that don't touch the group row (comments).
   if (opts.lockGroup) gq = gq.forUpdate();
   else if (opts.shareGroup) gq = gq.forShare();
   const group = await gq.executeTakeFirst();

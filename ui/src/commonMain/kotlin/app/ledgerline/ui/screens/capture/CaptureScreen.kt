@@ -2,6 +2,7 @@ package app.ledgerline.ui.screens.capture
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import app.ledgerline.ui.components.Header
 import app.ledgerline.ui.components.HighlightText
 import app.ledgerline.ui.components.LButton
 import app.ledgerline.ui.components.Rule
+import app.ledgerline.ui.components.Sheet
 import app.ledgerline.ui.components.StatusDot
 import app.ledgerline.ui.components.TextAction
 import app.ledgerline.ui.data.LedgerRepository
@@ -51,6 +53,14 @@ enum class PauseChoice(val label: String, val millis: Long?) { Min30("30 min", 3
 data class SourceRow(val name: String, val detail: String, val status: String, val dot: DotStyle, val action: String?)
 data class QuietApp(val pkg: String, val label: String)
 
+/** Apps the owner can mark quiet (never read). Package names match capture's screen rules. */
+val KnownApps = listOf(
+    QuietApp("indwin.c3.shareapp", "Slice"), QuietApp("com.phonepe.app", "PhonePe"),
+    QuietApp("com.google.android.apps.nbu.paisa.user", "Google Pay"), QuietApp("net.one97.paytm", "Paytm"),
+    QuietApp("com.sbi.lotusintouch", "YONO SBI"), QuietApp("in.org.npci.upiapp", "BHIM"),
+    QuietApp("com.dreamplug.androidapp", "CRED"), QuietApp("com.mobikwik_new", "MobiKwik"),
+)
+
 sealed interface CaptureUiState {
     data object Loading : CaptureUiState
     data class Content(
@@ -63,6 +73,10 @@ sealed interface CaptureUiState {
         val alerts: List<String>,
         val quiet: List<QuietApp>,
         val toast: String? = null,
+        /** Capturing, but a required source is off: the hero says "Partly capturing" with a hollow stroke. */
+        val partial: Boolean = false,
+        val quietSheet: Boolean = false,
+        val quietChoices: List<QuietApp> = emptyList(),
     ) : CaptureUiState
 }
 
@@ -73,6 +87,8 @@ interface CaptureActions {
     fun resume() {}
     fun fixSource(name: String) {}
     fun addQuietApp() {}
+    fun closeQuietSheet() {}
+    fun makeQuiet(pkg: String) {}
     fun removeQuiet(pkg: String) {}
     fun addTile() {}
 }
@@ -80,6 +96,7 @@ interface CaptureActions {
 class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presenter<CaptureUiState>(repo, scope, CaptureUiState.Loading), CaptureActions {
     private var choice = PauseChoice.Min30
     private var toast: String? = null
+    private var quietSheet = false
     override fun errorState(e: Throwable) = CaptureUiState.Loading
 
     override fun build(): CaptureUiState {
@@ -88,35 +105,63 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
         val mode = cap.state.effectiveMode(now)
         val capturing = mode == CaptureMode.On
         val lastPayment = repo.transactions().filter { it.occurredAt <= now }.maxOfOrNull { it.occurredAt }
-        val healthy = cap.sources.count { !it.stale }
+        // One source list for the chip, this screen and Accounts' coverage grid (CaptureStatus.sources).
         val sources = cap.sources.map { s ->
-            val name = when (s.key) { "ACCESSIBILITY" -> "Screen reading (accessibility)"; "NOTIFICATION" -> "Notifications"; else -> "Gmail" }
+            val name = when (s.key) {
+                "ACCESSIBILITY" -> "Screen reading (accessibility)"
+                "NOTIFICATION" -> "Notifications"
+                "GMAIL" -> "Gmail"
+                "ACCOUNT_AGGREGATOR" -> "Bank statements"
+                else -> Chips.sourceName(s.key)
+            }
             val detail = when (s.key) {
                 "ACCESSIBILITY" -> "Slice, PhonePe, Google Pay, YONO, Paytm, BHIM"
                 "NOTIFICATION" -> "Bank and UPI app pings · last ${Fmt.ago(s.lastSeenAt, now)}"
-                else -> "Bank alert emails · checked ${s.lastSeenAt?.let { Fmt.time(it) } ?: "never"}"
+                "GMAIL" -> "Bank alert emails · checked ${s.lastSeenAt?.let { Fmt.time(it) } ?: "never"}"
+                else -> "Statement lines · last ${s.lastSeenAt?.let { Fmt.shortDate(Fmt.date(it)) } ?: "never"}"
             }
+            val required = s.key in Chips.required
             when {
-                !s.permissionGranted -> SourceRow(name, "Off: Android turned it off after an update", "Off", DotStyle.Tangerine, "Fix")
+                !s.permissionGranted && required -> SourceRow(name, "Off: Android turned it off after an update", "Off", DotStyle.Tangerine, "Fix")
+                !s.permissionGranted -> SourceRow(name, "Not connected", "", DotStyle.Hollow, if (s.key == "GMAIL") "Set up" else null)
                 !capturing -> SourceRow(name, detail, "Paused", DotStyle.Hollow, null)
                 s.stale -> SourceRow(name, "Nothing seen ${Fmt.ago(s.lastSeenAt, now)}", "Quiet", DotStyle.TangerineRing, "Check")
                 else -> SourceRow(name, detail, "On", DotStyle.Credit, null)
             }
-        } + SourceRow("Bank statements", "Not connected", "", DotStyle.Hollow, "Set up")
+        }
         val alerts = cap.ruleAlerts.map { "${it.app}'s payment screen may have changed: ${it.misses} of the last ${it.window} weren't read cleanly. I'm using the general reader meanwhile." }
-        val quiet = cap.state.quietApps.sorted().map { QuietApp(it, it.substringAfterLast('.').replaceFirstChar { c -> c.uppercase() }) }
+        val quiet = cap.state.quietApps.sorted().map { QuietApp(it, appLabel(it)) }
+        val connected = Chips.connected(cap)
+        val off = Chips.degraded(cap)
+        val last = "last payment seen ${lastPayment?.let { Fmt.time(it) } ?: "never"}"
+        val summary = when {
+            mode is CaptureMode.PausedUntil -> "Nothing is read until ${Fmt.time(mode.untilMillis)}"
+            mode == CaptureMode.Off -> "Nothing is read until you resume"
+            off != null -> "${Chips.healthyCount(cap)} of ${cap.sources.size} sources on · ${Chips.sourceName(off).lowercase()} off"
+            else -> "${Chips.healthyCount(cap)} of ${cap.sources.size} sources on · $last"
+        }
         return CaptureUiState.Content(
             capturing = capturing,
-            stateWord = when (mode) { CaptureMode.On -> "Capturing"; is CaptureMode.PausedUntil -> "Paused"; CaptureMode.Off -> "Off" },
-            summary = "$healthy of ${cap.sources.size + 1} sources healthy · last payment seen ${lastPayment?.let { Fmt.time(it) } ?: "never"}",
+            stateWord = when {
+                mode is CaptureMode.PausedUntil -> "Paused"
+                mode == CaptureMode.Off -> "Off"
+                off != null || connected.isEmpty() -> "Partly capturing"
+                else -> "Capturing"
+            },
+            summary = summary,
             pausedUntil = Chips.pause(cap, now)?.label,
             choice = choice,
             sources = sources,
             alerts = alerts,
             quiet = quiet,
             toast = toast,
+            partial = capturing && off != null,
+            quietSheet = quietSheet,
+            quietChoices = if (quietSheet) KnownApps.filter { it.pkg !in cap.state.quietApps } else emptyList(),
         )
     }
+
+    private fun appLabel(pkg: String) = KnownApps.firstOrNull { it.pkg == pkg }?.label ?: pkg.substringAfterLast('.').replaceFirstChar { c -> c.uppercase() }
 
     override fun choose(c: PauseChoice) { choice = c; refresh() }
     override fun pause() {
@@ -125,19 +170,27 @@ class CapturePresenter(repo: LedgerRepository, scope: CoroutineScope) : Presente
         refresh()
     }
     override fun resume() { repo.resumeCapture(); toast = "Capture is on again"; refresh() }
-    override fun removeQuiet(pkg: String) { repo.setQuiet(pkg, false); refresh() }
+    override fun removeQuiet(pkg: String) { repo.setQuiet(pkg, false); toast = "${appLabel(pkg)} is read again"; refresh() }
+    override fun addQuietApp() { quietSheet = true; refresh() }
+    fun clearToast() { toast = null; refresh() }
+    override fun closeQuietSheet() { quietSheet = false; refresh() }
+    override fun makeQuiet(pkg: String) {
+        repo.setQuiet(pkg, true); quietSheet = false
+        toast = "${appLabel(pkg)} won't be read"; refresh()
+    }
 }
 
 @Composable
 fun CaptureScreen(state: CaptureUiState, actions: CaptureActions) {
     val c = Ledger.colors
     val t = Ledger.type
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(app.ledgerline.ui.components.screenScroll())) {
         Header("Capture", onBack = actions::back)
         if (state !is CaptureUiState.Content) return@Column
         Spacer(Modifier.height(22.dp))
         Box(Modifier.padding(horizontal = Space.margin + 4.dp)) {
-            HighlightText(state.stateWord, t.display.copy(fontSize = t.display.fontSize * 1.25f), stroke = if (state.capturing) c.lime else c.tangerine)
+            HighlightText(state.stateWord, t.display.copy(fontSize = t.display.fontSize * 1.25f), stroke = if (state.capturing && !state.partial) c.lime else c.tangerine, hollow = state.partial)
         }
         Spacer(Modifier.height(6.dp))
         Text(state.summary, style = t.label, modifier = Modifier.padding(horizontal = Space.margin))
@@ -191,7 +244,7 @@ fun CaptureScreen(state: CaptureUiState, actions: CaptureActions) {
         state.quiet.forEach { q ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text(q.label, style = t.body); Text(q.pkg, style = t.numS) }
-                TextAction("Remove", { actions.removeQuiet(q.pkg) }, color = c.ink2)
+                TextAction("Remove", { actions.removeQuiet(q.pkg) }, color = c.ink2, flushEnd = true)
             }
             Rule()
         }
@@ -210,6 +263,20 @@ fun CaptureScreen(state: CaptureUiState, actions: CaptureActions) {
             }
         }
         Spacer(Modifier.height(48.dp))
+    }
+    if (state is CaptureUiState.Content && state.quietSheet) Sheet(actions::closeQuietSheet, title = "Keep an app quiet") {
+        Text("Ledgerline never reads a quiet app's screens or notifications.", style = t.body.copy(color = c.ink2), modifier = Modifier.padding(horizontal = Space.margin))
+        Spacer(Modifier.height(10.dp))
+        Rule()
+        if (state.quietChoices.isEmpty()) Text("Every payment app on the list is already quiet.", style = t.body, modifier = Modifier.padding(horizontal = Space.margin, vertical = 16.dp))
+        state.quietChoices.forEach { q ->
+            Row(Modifier.fillMaxWidth().clickable { actions.makeQuiet(q.pkg) }.heightIn(min = 56.dp).padding(horizontal = Space.margin), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text(q.label, style = t.body); Text(q.pkg, style = t.numS) }
+                Text("Make quiet", style = t.label.copy(color = c.ink, fontWeight = FontWeight.SemiBold))
+            }
+            Rule()
+        }
+    }
     }
 }
 
