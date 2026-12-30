@@ -91,6 +91,10 @@ test("new payments: sorted into the owner's categories once, sent until the phon
     await add(first + 3, { entity: "transaction", data: { ...pay, category: "Food & drinks" } });
     assert.deepEqual(o.state.get().assigned, {});
     assert.equal(reviewed.length, 2);
+    // A new category: only what is still unsorted is looked at again.
+    await add(first + 4, { entity: "transaction", data: { ...pay, id: "n2" } });
+    await add(first + 5, { entity: "category", data: { id: "c2", name: "Transport", kind: "SPEND" } });
+    assert.deepEqual(reviewed.slice(2), [["n2"], ["n2"]]);
   } finally {
     await h.cleanup();
   }

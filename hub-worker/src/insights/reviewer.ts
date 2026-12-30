@@ -32,9 +32,12 @@ export interface ReviewerDeps {
   onError(e: unknown): void;
 }
 
-/** A payment counts as new again once its payee is known: that is when it can be sorted. */
-export function reviewKey(t: Txn): string {
-  return createHash("sha256").update([t.id, t.merchant ?? "", t.personLabel ?? "", t.upiId ?? "", t.note ?? ""].join("\u0000")).digest("hex").slice(0, 16);
+/**
+ * A payment counts as new again once its payee is known: that is when it can be sorted. One without a
+ * category is also looked at again when the owner's categories change (`categories`).
+ */
+export function reviewKey(t: Txn, categories = ""): string {
+  return createHash("sha256").update([t.id, t.merchant ?? "", t.personLabel ?? "", t.upiId ?? "", t.note ?? "", ...(categories ? [categories] : [])].join("\u0000")).digest("hex").slice(0, 16);
 }
 
 export class Reviewer {
@@ -63,11 +66,13 @@ export class Reviewer {
     while (this.again && !this.stopped) {
       this.again = false;
       // Without the owner's categories (the first sync hasn't come yet) nothing could be sorted.
-      if (!this.d.enabled() || !this.d.replica.categoryList().length) return;
+      const categories = this.d.replica.categoryList().map((c) => c.name).join("\u0001");
+      if (!this.d.enabled() || !categories) return;
       const all = this.d.replica.allTransactions();
-      const keys = new Map(all.map((t) => [t.id, reviewKey(t)]));
+      // Both are remembered, so a payment that gets its category from this run isn't new again.
+      const keysOf = (t: Txn) => (t.category ? [reviewKey(t)] : [reviewKey(t, categories), reviewKey(t)]);
       const done = new Set(this.d.state.get().reviewed);
-      const fresh = all.filter((t) => !done.has(keys.get(t.id)!)).slice(0, REVIEW_BATCH);
+      const fresh = all.filter((t) => !done.has(keysOf(t)[0])).slice(0, REVIEW_BATCH);
       if (!fresh.length) return;
       const out = await this.d.runJob("review", jobPrompt("review", { payments: fresh, zone: this.d.zone }));
       if (this.stopped) return;
@@ -78,8 +83,8 @@ export class Reviewer {
         }, RETRY_MS);
         return;
       }
-      const current = new Set(keys.values());
-      await this.d.state.update((s) => void (s.reviewed = [...s.reviewed.filter((k) => current.has(k)), ...fresh.map((t) => keys.get(t.id)!)]));
+      const current = new Set(all.flatMap(keysOf));
+      await this.d.state.update((s) => void (s.reviewed = [...s.reviewed.filter((k) => current.has(k)), ...fresh.flatMap(keysOf)]));
       if (!isNothingNew(out)) await this.tell(out, fresh);
       if (fresh.length === REVIEW_BATCH) this.again = true;
     }
