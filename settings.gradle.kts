@@ -108,3 +108,5 @@ if (androidEnabled) {
 } else {
     logger.lifecycle("Ledgerline: Android modules OFF (no Android SDK found or -Pledgerline.android=false). Building JVM/desktop targets only.")
 }
+
+include(":wearPreview"); project(":wearPreview").projectDir = file("wear/preview") // watch logic tests + face previews on the JVM (wear/preview/build.gradle.kts)

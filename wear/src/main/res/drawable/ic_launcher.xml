@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ink disc, lime ring segment (what's left), lime highlighter stroke. No icon font. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#0E1712" android:pathData="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
+    <path android:strokeColor="#18241D" android:strokeWidth="4" android:fillColor="#00000000"
+        android:pathData="M24,6a18,18 0,1 1,0 36a18,18 0,1 1,0 -36z" />
+    <path android:strokeColor="#C8F25A" android:strokeWidth="4" android:fillColor="#00000000"
+        android:pathData="M24,6a18,18 0,0 1,16.5 25.2" />
+    <path android:fillColor="#C8F25A" android:pathData="M14,26.5 L33.5,25 L34.5,30.5 L13.5,31.5 Z" />
+</vector>

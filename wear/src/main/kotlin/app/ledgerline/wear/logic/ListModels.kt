@@ -1,0 +1,177 @@
+package app.ledgerline.wear.logic
+
+import app.ledgerline.sync.AffordReply
+import app.ledgerline.sync.GoalDto
+import app.ledgerline.sync.GoalsDto
+import app.ledgerline.sync.RecentDto
+import app.ledgerline.sync.TxnDto
+import app.ledgerline.sync.WatchDirection
+import app.ledgerline.sync.WatchLane
+import app.ledgerline.sync.WatchTxnStatus
+import app.ledgerline.sync.WishDto
+
+/** One line of the Recent list (design.md §4.2). */
+sealed interface RecentLine {
+    data class Header(val text: String) : RecentLine
+    data class Row(
+        val id: String,
+        val payee: String,
+        /** Two-letter monogram for the stamp ("CC" for Campus Canteen); emoji are never rendered. */
+        val monogram: String,
+        val time: String,
+        val amount: String,
+        val credit: Boolean,
+        /** Failed or reversed: drawn struck through, with [tag]. */
+        val struck: Boolean,
+        val tag: String?,
+        /** True for a quick add the phone hasn't confirmed yet. */
+        val waiting: Boolean,
+        val needsReview: Boolean,
+        val detail: String,
+    ) : RecentLine
+    data class Empty(val text: String) : RecentLine
+}
+
+object RecentModel {
+    /**
+     * Header per day ("Today · ₹194"), rows newest first. [pending] quick adds go on top of today,
+     * marked waiting. Day totals count confirmed and pending debits only.
+     */
+    fun lines(
+        dto: RecentDto?,
+        pending: List<QuickAddQueue.PendingAdd>,
+        now: Long,
+        fmt: WatchFormat = WatchFormat.IST,
+        categoryNames: Map<String, String> = emptyMap(),
+        /** The phone's day-to-day spend today (TodayDto.spent: bills and transfers excluded), plus queued adds. */
+        todaySpent: Long? = null,
+    ): List<RecentLine> {
+        val known = dto?.items.orEmpty()
+        val knownIds = known.map { it.id }.toSet()
+        // Rejected items are shown elsewhere; a confirmed one disappears once the phone's list has its row.
+        val local = pending.filter { p ->
+            when (p.stage) {
+                QuickAddQueue.Stage.REJECTED -> false
+                QuickAddQueue.Stage.CONFIRMED -> p.txnId == null || p.txnId !in knownIds
+                else -> true
+            }
+        }.map { p ->
+            TxnDto(
+                id = "pending_" + p.clientId, direction = p.request.direction, amount = p.request.amount,
+                counterparty = p.request.note ?: categoryNames[p.request.category] ?: "Quick add",
+                category = p.request.category, categoryName = categoryNames[p.request.category], time = p.request.createdAt,
+                status = WatchTxnStatus.PENDING, fromWatch = true,
+            ) to (p.stage != QuickAddQueue.Stage.CONFIRMED)
+        }
+        val all = (local + known.map { it to false })
+            .sortedWith(compareByDescending<Pair<TxnDto, Boolean>> { it.first.time }.thenBy { it.first.id })
+        val todayHeader = "Today · " + fmt.amount(todaySpent ?: 0)
+        if (all.isEmpty()) return listOf(RecentLine.Header(todayHeader), RecentLine.Empty("No payments today."))
+
+        val out = ArrayList<RecentLine>()
+        val today = fmt.date(now)
+        val byDay = all.groupBy { fmt.date(it.first.time) }
+        if (today !in byDay) {
+            out.add(RecentLine.Header(todayHeader))
+            out.add(RecentLine.Empty("No payments today."))
+        }
+        for ((day, rows) in byDay) {
+            val listed = rows.map { it.first }.filter { it.direction == WatchDirection.DEBIT && counts(it.status) }.sumOf { it.amount }
+            val spent = if (day == today && todaySpent != null) todaySpent else listed
+            val label = fmt.dayLabel(rows.first().first.time, now)
+            out.add(RecentLine.Header(if (spent > 0) "$label · ${fmt.amount(spent)}" else "$label · no spend"))
+            rows.forEach { (t, waiting) -> out.add(row(t, waiting, now, fmt, sameDay = day == today)) }
+        }
+        return out
+    }
+
+    private fun counts(s: WatchTxnStatus) = s == WatchTxnStatus.CONFIRMED || s == WatchTxnStatus.PENDING
+
+    fun row(t: TxnDto, waiting: Boolean, now: Long, fmt: WatchFormat, sameDay: Boolean = true): RecentLine.Row {
+        val payee = t.counterparty?.takeIf { it.isNotBlank() }?.let(::titleCase) ?: t.categoryName ?: "Payment"
+        val struck = t.status == WatchTxnStatus.FAILED || t.status == WatchTxnStatus.REVERSED
+        val tag = when {
+            t.status == WatchTxnStatus.FAILED -> "DECLINED"
+            t.status == WatchTxnStatus.REVERSED -> "REVERSED"
+            waiting -> "waiting for phone"
+            t.needsReview -> "needs review"
+            else -> null
+        }
+        val credit = t.direction == WatchDirection.CREDIT
+        val amount = (if (credit) "+" else "") + fmt.amount(t.amount)
+        val time = if (sameDay) fmt.timeShort(t.time) else fmt.dayLabel(t.time, now)
+        val detail = listOfNotNull(fmt.time12(t.time), t.categoryName ?: "Needs a category", t.account).joinToString(" · ")
+        return RecentLine.Row(t.id, payee, monogram(payee), time, amount, credit, struck, tag, waiting, t.needsReview, detail)
+    }
+
+    /** "CAMPUS CANTEEN" -> "Campus Canteen"; keeps short all-caps brands like "SBI". */
+    fun titleCase(s: String): String = s.trim().split(Regex("\\s+")).joinToString(" ") { w ->
+        if (w.length <= 3 && w.all { it.isUpperCase() || it.isDigit() }) w
+        else w.lowercase().replaceFirstChar { it.uppercase() }
+    }
+
+    fun monogram(name: String): String {
+        val words = name.split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }
+        return when {
+            words.isEmpty() -> "•"
+            words.size == 1 -> words[0].take(2).uppercase()
+            else -> (words[0].take(1) + words[1].take(1)).uppercase()
+        }
+    }
+}
+
+/** Goals and wishlist lines (design.md §4.4). */
+object GoalsModel {
+    data class GoalLine(val id: String, val name: String, val monogram: String, val percent: Int, val fraction: Float, val detail: String)
+    data class WishLine(val id: String, val name: String, val price: Long, val priceText: String, val lane: WatchLane, val laneText: String, val note: String)
+
+    fun goals(dto: GoalsDto?, fmt: WatchFormat = WatchFormat.IST): List<GoalLine> = dto?.goals.orEmpty().map { g -> goal(g, fmt) }
+
+    fun goal(g: GoalDto, fmt: WatchFormat): GoalLine {
+        val pct = g.percent.coerceIn(0, 100)
+        val detail = buildString {
+            append("${fmt.amount(g.saved)} of ${fmt.amount(g.target)}")
+            fmt.shortDateIso(g.targetDate)?.let { append(" · by ").append(it) }
+        }
+        return GoalLine(g.id, g.name, RecentModel.monogram(g.name), pct, pct / 100f, detail)
+    }
+
+    fun wishes(dto: GoalsDto?, fmt: WatchFormat = WatchFormat.IST): List<WishLine> = dto?.wishes.orEmpty().map { w -> wish(w, fmt) }
+
+    fun laneText(l: WatchLane): String = when (l) {
+        WatchLane.BUY_NOW -> "Buy now"
+        WatchLane.PLAN -> "Plan"
+        WatchLane.SOMEDAY -> "Someday"
+        WatchLane.UNKNOWN -> "Ask"
+    }
+
+    fun wish(w: WishDto, fmt: WatchFormat): WishLine {
+        val note = when (w.lane) {
+            WatchLane.PLAN -> listOfNotNull(w.dailySetAside?.let { "${fmt.amount(it)} a day" }, fmt.shortDateIso(w.readyBy)?.let { "yours by $it" }).joinToString(" → ")
+            WatchLane.BUY_NOW -> "Fits today's room"
+            WatchLane.SOMEDAY -> "Years away at today's pace".takeIf { yearsAway(w.reason) } ?: "Someday"
+            WatchLane.UNKNOWN -> ""
+        }
+        return WishLine(w.id, w.name, w.price, fmt.amount(w.price), w.lane, laneText(w.lane), note)
+    }
+
+    /** design.md §7: Someday reasons over 60 months read "Years away at today's pace". */
+    fun yearsAway(reason: String): Boolean {
+        val m = Regex("about (\\d+) months").find(reason) ?: return false
+        return (m.groupValues[1].toIntOrNull() ?: 0) > 60
+    }
+
+    /** The answer screen for a "Can I buy it?" reply. */
+    data class AffordUi(val title: String, val lane: WatchLane, val laneText: String, val headline: String, val roomLine: String, val reason: String, val canStartSaving: Boolean)
+
+    fun afford(r: AffordReply, fmt: WatchFormat = WatchFormat.IST): AffordUi {
+        val headline = when (r.lane) {
+            WatchLane.BUY_NOW -> "Yes. It fits."
+            WatchLane.PLAN -> listOfNotNull(r.dailySetAside?.let { "${fmt.amount(it)} a day" }, fmt.shortDateIso(r.readyBy)?.let { "yours by $it" }).joinToString(" → ")
+            WatchLane.SOMEDAY -> if (r.shortfall > 0) "${fmt.amount(r.shortfall)} short" else "Not yet"
+            WatchLane.UNKNOWN -> r.reason
+        }
+        val room = "Today's room → ${fmt.amount(r.safeAfter)}"
+        return AffordUi("${r.item} · ${fmt.amount(r.price)}", r.lane, laneText(r.lane), headline, room, r.reason, canStartSaving = r.lane == WatchLane.PLAN)
+    }
+}
