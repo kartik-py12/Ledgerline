@@ -28,6 +28,8 @@ data class CaptureState(
     /** IST day and number of screens sent to the reader ([UnreadScreens]). */
     val readDay: String? = null,
     val readCount: Int = 0,
+    /** The nightly balance check is running until then: its screens don't count against the daily share. */
+    val balanceCheckUntil: Long? = null,
     val v: Int = 1,
 ) {
     fun isPaused(now: Long): Boolean = pausedUntil != null && now < pausedUntil

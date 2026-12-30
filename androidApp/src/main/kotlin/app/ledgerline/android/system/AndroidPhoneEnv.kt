@@ -25,6 +25,8 @@ class AndroidPhoneEnv(
     /** The capture module's Gmail switch and its auth-needed flag (GmailSwitch), the one the sync worker reads. */
     private val gmail: () -> CaptureGmail,
     private val macName: () -> String,
+    /** The nightly balance check was switched or moved. */
+    private val onBalanceCheck: () -> Unit = {},
 ) : PhoneEnv {
     @Volatile var watchReachable: Boolean = false
 
@@ -40,13 +42,19 @@ class AndroidPhoneEnv(
         )
     }
 
-    override fun prefs(): PhonePrefs = PhonePrefs(settings.reducedMotion, settings.speakAnswers, settings.relayAllowed, settings.appLock)
+    override fun prefs(): PhonePrefs = PhonePrefs(settings.reducedMotion, settings.speakAnswers, settings.relayAllowed, settings.appLock,
+        settings.balanceCheck, settings.balanceCheckMinute)
 
     override fun savePrefs(p: PhonePrefs) {
         settings.reducedMotion = p.reducedMotion
         settings.speakAnswers = p.speakAnswers
         settings.relayAllowed = p.relayAllowed
         settings.appLock = p.appLock
+        if (settings.balanceCheck != p.balanceCheck || settings.balanceCheckMinute != p.balanceCheckMinute) {
+            settings.balanceCheck = p.balanceCheck
+            settings.balanceCheckMinute = p.balanceCheckMinute
+            onBalanceCheck()
+        }
     }
 
     override fun watchConnected(): Boolean = watchReachable

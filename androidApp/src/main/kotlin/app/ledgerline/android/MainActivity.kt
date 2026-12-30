@@ -17,6 +17,7 @@ import app.ledgerline.android.system.ConfirmDialogs
 import app.ledgerline.android.system.InviteText
 import app.ledgerline.android.system.PairChoice
 import app.ledgerline.android.system.GoogleIdTokens
+import app.ledgerline.android.system.BalanceCheckActivity
 import app.ledgerline.android.system.HeldAnswerNotifier
 import app.ledgerline.android.system.Onboarding
 import app.ledgerline.android.system.PaymentNotifier
@@ -152,6 +153,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            action == BalanceCheckActivity.ACTION_ACCOUNTS || action == BalanceCheckActivity.ACTION_CAPTURE -> {
+                navigator.replaceAll(Route.Root(Tab.Today))
+                navigator.push(if (action == BalanceCheckActivity.ACTION_CAPTURE) Route.Capture else Route.Accounts)
+            }
             action == HeldAnswerNotifier.ACTION_ASK -> navigator.openOverlay()
             action in setOf(PaymentNotifier.ACTION_OPEN, PaymentNotificationContract.ACTION_SPLIT, PaymentNotificationContract.ACTION_NOT_MINE) -> {
                 val txnId = intent.getStringExtra(PaymentNotificationContract.EXTRA_TXN_ID) ?: return
@@ -214,6 +219,10 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Opens one of the app's own pages ([BalanceCheckActivity]'s actions). */
+        fun openPage(context: Context, action: String): Intent =
+            Intent(context, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
         /** The intent a notification uses to open one payment ([PaymentNotifier], [HeldAnswerNotifier]). */
         fun openTxn(context: Context, txnId: String, action: String): Intent =
             Intent(context, MainActivity::class.java)

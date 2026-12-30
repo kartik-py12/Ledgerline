@@ -68,6 +68,8 @@ interface Platform {
     /** Bank mode: screen reading really off ([on]) or on again; opens Accessibility settings when only the owner can. */
     fun setBankMode(on: Boolean) {}
     fun requestAddBankTile() {}
+    /** The system's time picker; minutes after midnight. */
+    fun pickTime(minuteOfDay: Int, onPicked: (Int) -> Unit) {}
     /** Says [text] aloud, then calls [onDone] (also when speech is off or fails). */
     fun speak(text: String, onDone: () -> Unit) { onDone() }
     fun stopSpeaking() {}
@@ -248,6 +250,7 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
                             "gmail" -> platform.openSettings(Permission.GMAIL)
                             "bills" -> navigator.push(Route.Bills)
                             "accounts" -> navigator.push(Route.Accounts)
+                            "checktime" -> platform.pickTime(repo.settings().balanceCheckMinute, settingsP::setCheckTime)
                             else -> settingsP.open(key)
                         }
                     })

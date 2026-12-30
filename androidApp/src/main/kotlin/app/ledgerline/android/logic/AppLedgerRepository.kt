@@ -70,7 +70,8 @@ interface PhoneEnv {
 }
 
 /** The owner's app switches that live on the phone (not in the ledger). */
-data class PhonePrefs(val reducedMotion: Boolean = false, val speakAnswers: Boolean = true, val relayAllowed: Boolean = false, val appLock: Boolean = false)
+data class PhonePrefs(val reducedMotion: Boolean = false, val speakAnswers: Boolean = true, val relayAllowed: Boolean = false, val appLock: Boolean = false,
+    val balanceCheck: Boolean = true, val balanceCheckMinute: Int = NightlyCheck.DEFAULT_MINUTE)
 
 /** Hub operations the repository needs beyond the controller's ask/sync (one method, so tests fake it). */
 fun interface MacAiSwitch {
@@ -228,6 +229,7 @@ class AppLedgerRepository(
         return AppSettings(
             reducedMotion = p.reducedMotion, safetyBufferPaise = snap.inputs.settings.safetyBufferPaise, speakAnswers = p.speakAnswers,
             relayAllowed = p.relayAllowed, watchConnected = env.watchConnected(), appLock = p.appLock,
+            balanceCheck = p.balanceCheck, balanceCheckMinute = p.balanceCheckMinute,
         )
     }
 
@@ -292,7 +294,8 @@ class AppLedgerRepository(
     }
 
     override fun updateSettings(s: AppSettings) {
-        env.savePrefs(PhonePrefs(reducedMotion = s.reducedMotion, speakAnswers = s.speakAnswers, relayAllowed = s.relayAllowed, appLock = s.appLock))
+        env.savePrefs(PhonePrefs(reducedMotion = s.reducedMotion, speakAnswers = s.speakAnswers, relayAllowed = s.relayAllowed, appLock = s.appLock,
+            balanceCheck = s.balanceCheck, balanceCheckMinute = s.balanceCheckMinute))
         if (s.safetyBufferPaise != snap.inputs.settings.safetyBufferPaise && s.safetyBufferPaise >= 0) {
             write("buffer") { b -> b.store.setMoneySettings(b.store.moneySettings().copy(safetyBufferPaise = s.safetyBufferPaise)) }
         }

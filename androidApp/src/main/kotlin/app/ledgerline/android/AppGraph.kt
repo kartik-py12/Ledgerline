@@ -18,6 +18,7 @@ import app.ledgerline.android.logic.CaptureReader
 import app.ledgerline.android.logic.HubBridge
 import app.ledgerline.android.logic.LedgerWriter
 import app.ledgerline.android.logic.MacAiSwitch
+import app.ledgerline.android.logic.NightlyCheck
 import app.ledgerline.android.logic.ReaderResults
 import app.ledgerline.android.logic.ReplicaMapper
 import app.ledgerline.android.logic.SharingBridge
@@ -29,6 +30,7 @@ import app.ledgerline.android.system.DataLockNotifier
 import app.ledgerline.android.system.HeldAnswerNotifier
 import app.ledgerline.android.system.PaymentNotifier
 import app.ledgerline.android.system.HomeNetwork
+import app.ledgerline.android.system.NightlyCheckSystem
 import app.ledgerline.android.system.NsdHubDiscovery
 import app.ledgerline.android.watch.WatchMessageHandler
 import app.ledgerline.capture.CaptureRuntime
@@ -76,6 +78,8 @@ class AppGraph(
     val notificationIcon: Int = android.R.drawable.stat_notify_more,
     /** The activity intent that opens one payment (notification taps, Split, Not mine). */
     openTxnIntent: (txnId: String, action: String) -> Intent = { _, _ -> Intent() },
+    /** The activity intent that opens one of the app's own pages (BalanceCheckActivity.ACTION_*). */
+    val openPageIntent: (action: String) -> Intent = { Intent() },
     /** Whether Gmail read-only capture is authorised (GmailAuth lives in a CI-only file). */
     gmailConnected: () -> Boolean = { false },
 ) {
@@ -122,9 +126,14 @@ class AppGraph(
         scope, PrefsReadQueueStore(SecurePrefs(context, "ledgerline_reader", sealer)), System::currentTimeMillis,
         enabled = { !settings.macAiOff },
         ask = { u, r -> HubBridge.readReply(hub.readCapture(u.id, u.kind.wire, u.app, r.text, u.at)) },
-        apply = { u, r, items -> ReaderResults(writer, countCapture = ::countCapture).apply(u, r, items) },
+        apply = { u, r, items -> ReaderResults(writer, countCapture = ::countCapture, onBalances = { scope.launch { nightly.changed() } }).apply(u, r, items) },
         log = { Log.i(TAG, it) },
     )
+
+    /** The nightly balance check: reminder, window and progress. */
+    val nightly: NightlyCheck by lazy {
+        NightlyCheck(scope, NightlyCheckSystem(context, settings, writer, { reader.status.value }, macReads = { hub.isPaired && !settings.macAiOff }, notificationIcon))
+    }
 
     private fun countCapture() { CaptureRuntime.store(context).updateState { it.countedOne(System.currentTimeMillis()) } }
 
@@ -140,6 +149,7 @@ class AppGraph(
         context, settings, gmailConnected,
         gmail = { CaptureRuntime.store(context).state().let { CaptureGmail(it.gmailEnabled, it.gmailAuthNeeded) } },
         macName = { hub.pairedMacName ?: "your Mac" },
+        onBalanceCheck = { scope.launch { nightly.settingsChanged() } },
     )
 
     /** Null when no sharing server is configured (BuildConfig.SHARING_BASE_URL empty). */
@@ -185,7 +195,9 @@ class AppGraph(
         // Texts kept while the Mac was away: now, and whenever it answers again.
         reader.kick()
         scope.launch { hub.status.map { it.state.canAsk && it.live }.distinctUntilChanged().collect { if (it) reader.drain() } }
-        scope.launch { reader.status.collect { repository.invalidate() } }
+        scope.launch { reader.status.collect { repository.invalidate(); nightly.changed() } }
+        scope.launch { nightly.arm() }
+        capture.onChange { scope.launch { nightly.changed() } }
     }
 
     companion object {

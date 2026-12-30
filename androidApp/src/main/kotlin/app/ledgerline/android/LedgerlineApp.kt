@@ -59,6 +59,7 @@ class LedgerlineApp : Application(), CaptureHost, HasGraph {
             config = config,
             notificationIcon = R.drawable.ic_stat_ledgerline,
             openTxnIntent = { txnId, action -> MainActivity.openTxn(this, txnId, action) },
+            openPageIntent = { action -> MainActivity.openPage(this, action) },
             gmailConnected = { config.googleServerClientId.isNotBlank() && !gmailAuth.needsConsent },
         )
         graphRef = g

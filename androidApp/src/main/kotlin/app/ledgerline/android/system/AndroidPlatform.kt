@@ -3,6 +3,7 @@ package app.ledgerline.android.system
 import android.Manifest
 import android.app.Activity
 import android.app.StatusBarManager
+import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -19,6 +20,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.text.format.DateFormat
 import app.ledgerline.capture.a11y.BankMode
 import app.ledgerline.capture.tile.BankModeTileService
 import app.ledgerline.capture.tile.PauseTileService
@@ -59,6 +61,10 @@ class AndroidPlatform(
     }
 
     override fun openSettings(permission: Permission) = openSettingsFor(permission)
+
+    override fun pickTime(minuteOfDay: Int, onPicked: (Int) -> Unit) {
+        TimePickerDialog(activity, { _, h, m -> onPicked(h * 60 + m) }, minuteOfDay / 60, minuteOfDay % 60, DateFormat.is24HourFormat(activity)).show()
+    }
 
     override fun setBankMode(on: Boolean) {
         val r = if (on) BankMode.turnOn(activity) else BankMode.turnOff(activity)

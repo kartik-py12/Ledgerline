@@ -702,3 +702,17 @@ class BankModeUiTest {
         assertNull(row.action)
     }
 }
+
+class NightlyCheckSettingsTest {
+    @Test fun theOwnerSwitchesAndMovesTheReminder() {
+        val r = FakeRepository()
+        val p = app.ledgerline.ui.screens.settings.SettingsPresenter(r, scope).also { it.refresh() }
+        fun row(key: String) = p.state.value.groups.flatMap { it.rows }.firstOrNull { it.key == key }
+        assertEquals(true, row("check")!!.toggle)
+        assertEquals("11:00 PM", row("checktime")!!.value!!.substringBefore(" ·"))
+        p.setCheckTime(22 * 60 + 5)
+        assertEquals("10:05 PM", row("checktime")!!.value!!.substringBefore(" ·"))
+        p.toggle("check", false); p.refresh()
+        assertNull(row("checktime"))
+    }
+}

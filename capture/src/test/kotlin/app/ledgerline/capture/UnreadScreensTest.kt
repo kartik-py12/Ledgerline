@@ -86,6 +86,16 @@ class UnreadScreensTest {
         assertEquals(4, got.size)
     }
 
+    @Test fun theNightlyCheckMayReadOnAfterTheDaysShareIsUsed() {
+        for (i in 1..4) repeat(2) { s.look(slice, "Balance ₹$i.00", now + i * 20_000L + it * 1_200) }
+        assertEquals(3, got.size)
+        store.updateState { it.copy(balanceCheckUntil = now + 600_000) }
+        repeat(2) { s.look(slice, "Balance ₹8.00", now + 200_000 + it * 1_200) }
+        assertEquals(4, got.size)
+        repeat(2) { s.look(slice, "Balance ₹9.00", now + 700_000 + it * 1_200) }
+        assertEquals("over", 4, got.size)
+    }
+
     @Test fun rowsKeepALabelAndItsAmountTogether() {
         val text = PictureText.join(listOf(
             PictureLine("₹1,234", 800, 402, 1000, 450), PictureLine("Savings", 40, 400, 300, 446), PictureLine("Jar", 40, 520, 200, 560),

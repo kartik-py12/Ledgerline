@@ -236,6 +236,23 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("ui.reducedMotion", false)
         set(v) { prefs.edit().putBoolean("ui.reducedMotion", v).apply() }
 
+    var balanceCheck: Boolean
+        get() = prefs.getBoolean("check.on", true)
+        set(v) { prefs.edit().putBoolean("check.on", v).apply() }
+
+    /** Minutes after midnight on the phone's clock. */
+    var balanceCheckMinute: Int
+        get() = prefs.getInt("check.minute", app.ledgerline.android.logic.NightlyCheck.DEFAULT_MINUTE).coerceIn(0, 24 * 60 - 1)
+        set(v) { prefs.edit().putInt("check.minute", v).apply() }
+
+    var balanceCheckDueAt: Long?
+        get() = prefs.getLong("check.dueAt", 0).takeIf { it > 0 }
+        set(v) { prefs.edit().putLong("check.dueAt", v ?: 0).apply() }
+
+    var balanceCheckFrom: Long?
+        get() = prefs.getLong("check.from", 0).takeIf { it > 0 }
+        set(v) { prefs.edit().putLong("check.from", v ?: 0).apply() }
+
     var appLock: Boolean
         get() = prefs.getBoolean("ui.appLock", false)
         set(v) { prefs.edit().putBoolean("ui.appLock", v).apply() }

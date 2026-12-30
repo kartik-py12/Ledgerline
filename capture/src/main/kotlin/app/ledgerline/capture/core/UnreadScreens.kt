@@ -65,7 +65,8 @@ class UnreadScreens(
         if (seen.numbers.isEmpty()) return Next.DONE
         sent.removeAll { now - it.at > RESEND_MS }
         if (sent.any { same(it, seen) }) return Next.DONE
-        if (!store.takeScreenRead(now, dailyCap)) return Next.DONE
+        val checking = (store.state().balanceCheckUntil ?: 0) > now
+        if (!store.takeScreenRead(now, if (checking) dailyCap + CHECK_EXTRA else dailyCap)) return Next.DONE
         sent += seen
         UnreadText.screen(pkg, text, now)?.let(sink::submit)
         return Next.DONE
@@ -80,6 +81,8 @@ class UnreadScreens(
 
     companion object {
         const val LOOK_AGAIN_MS = 1_200L
+        /** More screens a day while the owner runs the nightly balance check. */
+        private const val CHECK_EXTRA = 20
         private const val MAX_LOOKS = 6
         private const val SAME_VISIT_MS = 10_000L
         private const val RESEND_MS = 10 * 60_000L

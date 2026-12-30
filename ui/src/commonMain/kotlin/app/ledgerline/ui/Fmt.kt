@@ -36,6 +36,12 @@ object Fmt {
         return "$h12:${t.minute.toString().padStart(2, '0')} ${if (t.hour < 12) "AM" else "PM"}"
     }
 
+    /** "11:00 PM" for minutes after midnight. */
+    fun clock(minuteOfDay: Int): String {
+        val h = minuteOfDay / 60
+        return "${if (h % 12 == 0) 12 else h % 12}:${(minuteOfDay % 60).toString().padStart(2, '0')} ${if (h < 12) "AM" else "PM"}"
+    }
+
     /** "20 Dec". */
     fun shortDate(d: LocalDate): String = "${d.day} ${MONTHS[d.month.number - 1]}"
 

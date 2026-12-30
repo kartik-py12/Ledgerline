@@ -49,6 +49,8 @@ Balances per account with the sources that cover each one. Capture shows each so
 
 <p><img src="screenshots/phone/accounts-content.png" width="260" alt="Accounts"> <img src="screenshots/phone/bills-content.png" width="260" alt="Bills and autopay"> <img src="screenshots/phone/capture-on.png" width="260" alt="Capture"> <img src="screenshots/phone/capture-paused.png" width="260" alt="Paused"></p>
 
+**Nightly balance check.** At 11 PM (Settings, "Nightly balance check", to change the time or turn it off) Ledgerline reminds you to look at your balances. Tapping it opens Slice; you open the balance pages and type your PIN yourself. For ten minutes the notification shows which accounts were read and which are left. If they were all read already that day there is no reminder. If a balance doesn't match the payments Ledgerline saw, Accounts says something may be missing. The notification never shows an amount.
+
 **Bank mode.** Some bank apps, YONO SBI among them, don't open while an app can read the screen. The Bank mode tile (or the button on the Capture screen) turns Ledgerline's screen reading completely off; tap it again afterwards. Android lets an app turn its own screen reading off, but not on, so the second tap opens Accessibility settings. To make both a single tap, allow it once from a computer:
 
 ```
