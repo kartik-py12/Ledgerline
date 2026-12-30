@@ -6,6 +6,7 @@ import app.ledgerline.hub.protocol.FailReason
 import app.ledgerline.hub.protocol.HostPolicy
 import app.ledgerline.hub.protocol.HostPort
 import app.ledgerline.hub.protocol.Inbound
+import app.ledgerline.hub.protocol.NotConnectedException
 import app.ledgerline.hub.protocol.Out
 import app.ledgerline.hub.protocol.ProtocolException
 import app.ledgerline.hub.protocol.QrPairing
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -159,6 +161,8 @@ class LedgerlineHubClient(
     private val syncMutex = Mutex()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<LedgerIn>>()
     private val holds = ConcurrentHashMap.newKeySet<String>()
+    private val voiceIn = ConcurrentHashMap<String, Channel<Heard>>()
+    private val voiceOut = ConcurrentHashMap<String, Channel<SpokenAudio>>()
     @Volatile private var lingerUntil = 0L
     @Volatile private var welcomeJob: Job? = null
     @Volatile private var lastConnected: ConnState.Connected? = null
@@ -327,6 +331,8 @@ class LedgerlineHubClient(
         live.update { it.copy(welcomed = false) }
         // The worker cancels a device's asks when its last connection goes (worker-api.md); say so.
         for ((id, ch) in asks) ch.trySend(AskEvent.Failed(id, "disconnected"))
+        voiceIn.keys.toList().forEach { voiceIn.remove(it)?.close() }
+        voiceOut.keys.toList().forEach { voiceOut.remove(it)?.close(SpeechUnavailable("disconnected")) }
         if (syncActive) syncReplies.trySend(LedgerIn.SyncState(null, ok = false, haveSeq = -1, error = "disconnected"))
         pending.values.forEach { it.completeExceptionally(IllegalStateException("disconnected")) }
         pending.clear()
@@ -369,6 +375,13 @@ class LedgerlineHubClient(
         if (msg is Inbound.RelayInfo) {
             credentials.load()?.let { c -> if (c.relayUrl != msg.url) credentials.save(c.copy(relayUrl = msg.url)) }
             return
+        }
+        when (msg) {
+            is Inbound.SttResult -> { voiceIn[msg.streamId]?.trySend(Heard(msg.text, msg.isFinal)); return }
+            is Inbound.SttEnd -> { voiceIn.remove(msg.streamId)?.close(); return }
+            is Inbound.TtsAudio -> { voiceOut[msg.streamId]?.trySend(SpokenAudio(msg.sampleRate, msg.pcm16le)); return }
+            is Inbound.TtsEnd -> { voiceOut.remove(msg.streamId)?.close(msg.error?.let(::SpeechUnavailable)); return }
+            else -> Unit
         }
         val ev = LedgerIn.from(msg) ?: return
         _events.tryEmit(ev)
@@ -425,6 +438,43 @@ class LedgerlineHubClient(
     private suspend fun answerWhatIf(r: LedgerIn.WhatIfRequest) {
         val result = try { whatIf.whatIf(r.amountPaise, r.byDate) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
         client.send(if (result != null) LedgerOut.whatIfResult(r.id, result) else LedgerOut.whatIfResult(r.id, null, "unavailable"))
+    }
+
+    // ---- voice (the hub's Deepgram services; the key stays on the Mac) -------------------------------
+
+    /**
+     * Opens speech to text on the Mac. It runs until [SpeechInput.finish]: a pause never ends it.
+     * Null when the Mac can't be reached or refuses (no Deepgram key), so the caller can listen on the phone.
+     */
+    suspend fun openSpeech(language: String): SpeechInput? {
+        if (!ensureConnected()) return null
+        val streamId = newId("v")
+        val heard = Channel<Heard>(Channel.UNLIMITED)
+        voiceIn[streamId] = heard
+        val ok = try { (client.request { Out.sttStart(it, streamId, language) } as? Inbound.Ack)?.ok == true } catch (e: Exception) {
+            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) { voiceIn.remove(streamId); throw e }
+            false
+        }
+        if (!ok) { voiceIn.remove(streamId); return null }
+        return SpeechInput(heard, sendAudio = { client.send(Out.sttAudio(streamId, it)) }, stop = { client.send(Out.sttStop(streamId)) }, drop = {
+            voiceIn.remove(streamId)?.close(); client.send(Out.sttStop(streamId))
+        })
+    }
+
+    /** Has the Mac speak [text]; emits the sound as it is made. Throws [SpeechUnavailable] when it can't. */
+    fun speak(text: String): Flow<SpokenAudio> = flow {
+        if (!ensureConnected()) throw SpeechUnavailable("offline")
+        val streamId = newId("s")
+        val audio = Channel<SpokenAudio>(Channel.UNLIMITED)
+        voiceOut[streamId] = audio
+        try {
+            val r = try { client.request { Out.ttsStart(it, streamId, text.take(MAX_SPOKEN_CHARS)) } } catch (e: kotlinx.coroutines.TimeoutCancellationException) { null } catch (e: NotConnectedException) { null }
+            // An older hub has no such service and answers with an error.
+            if ((r as? Inbound.Ack)?.ok != true) throw SpeechUnavailable((r as? Inbound.Ack)?.error ?: "no speech service")
+            for (a in audio) emit(a)
+        } finally {
+            if (voiceOut.remove(streamId) != null) client.send(Out.ttsStop(streamId))
+        }
     }
 
     // ---- asks --------------------------------------------------------------------------------------
@@ -630,6 +680,7 @@ class LedgerlineHubClient(
     private fun newId(prefix: String) = prefix + UUID.randomUUID().toString().replace("-", "").take(12)
 
     companion object {
+        const val MAX_SPOKEN_CHARS = 2_000
         /** How long the phone waits for an answer before failed + timeout and a cancel on the Mac. */
         const val DEFAULT_ASK_TIMEOUT_MS: Long = 180_000
         const val MAX_INSIGHTS = 50

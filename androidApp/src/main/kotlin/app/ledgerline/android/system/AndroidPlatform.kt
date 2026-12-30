@@ -12,24 +12,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.text.format.DateFormat
 import app.ledgerline.capture.a11y.BankMode
 import app.ledgerline.capture.tile.BankModeTileService
 import app.ledgerline.capture.tile.PauseTileService
+import app.ledgerline.hub.LedgerlineHubClient
 import app.ledgerline.ui.Platform
 import app.ledgerline.ui.SpeechListener
 import app.ledgerline.ui.data.Permission
 import app.ledgerline.ui.data.UpiRequest
-import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The phone's [Platform]: what only Android can do for the shared UI. Framework APIs only, so
@@ -44,8 +35,8 @@ class AndroidPlatform(
     private val requestMic: () -> Unit,
     private val tileIcon: Int,
     private val bankTileIcon: Int,
+    hub: LedgerlineHubClient,
 ) : Platform {
-    private val main = Handler(Looper.getMainLooper())
 
     // ---- money hand-off, share, copy ------------------------------------------------------------
 
@@ -87,50 +78,13 @@ class AndroidPlatform(
         ) { /* result code: added, already added or dismissed; the capture screen re-reads its state anyway */ }
     }
 
-    // ---- text to speech --------------------------------------------------------------------------
+    // ---- voice -------------------------------------------------------------------------------------
 
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private val pendingDone = ConcurrentHashMap<String, () -> Unit>()
-    private var utterance = 0
+    private val speaker = Speaker(activity.applicationContext, hub)
+    private val listening = Listening(activity.applicationContext, hub)
 
-    private fun ensureTts(then: () -> Unit) {
-        // Still starting up: [then] sees ttsReady false and completes at once rather than hanging.
-        if (tts != null) { then(); return }
-        tts = TextToSpeech(activity.applicationContext) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            tts?.language = Locale.forLanguageTag("en-IN")
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) { finish(utteranceId) }
-                @Deprecated("Deprecated in Java") override fun onError(utteranceId: String?) { finish(utteranceId) }
-                override fun onError(utteranceId: String?, errorCode: Int) { finish(utteranceId) }
-            })
-            main.post(then)
-        }
-    }
-
-    private fun finish(id: String?) { id?.let { pendingDone.remove(it) }?.let { cb -> main.post { cb() } } }
-
-    override fun speak(text: String, onDone: () -> Unit) {
-        ensureTts {
-            val t = tts
-            if (!ttsReady || t == null) { onDone(); return@ensureTts }
-            val id = "ask-${++utterance}"
-            pendingDone[id] = onDone
-            if (t.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
-        }
-    }
-
-    override fun stopSpeaking() {
-        tts?.stop()
-        pendingDone.keys.toList().forEach { finish(it) }
-    }
-
-    // ---- speech to text (on-device recogniser) ---------------------------------------------------
-
-    private var recognizer: SpeechRecognizer? = null
-    private var levels = ArrayDeque(List(LEVELS) { 0.08f })
+    override fun speak(text: String, onDone: () -> Unit) = speaker.speak(text, onDone)
+    override fun stopSpeaking() = speaker.stop()
 
     override fun startListening(listener: SpeechListener) {
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -138,64 +92,18 @@ class AndroidPlatform(
             listener.onError("Microphone permission needed")
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(activity)) { listener.onError("No speech recogniser on this phone"); return }
-        cancelListening()
-        levels = ArrayDeque(List(LEVELS) { 0.08f })
-        val r = SpeechRecognizer.createSpeechRecognizer(activity)
-        recognizer = r
-        var heard = ""
-        r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {
-                levels.removeFirst(); levels.addLast(((rmsdB + 2f) / 12f).coerceIn(0.05f, 1f))
-                listener.onSpeech(heard, "", levels.toList())
-            }
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onError(error: Int) { release(r); listener.onError("speech error $error") }
-            override fun onResults(results: Bundle?) {
-                heard = best(results) ?: heard
-                listener.onSpeech(heard, "", levels.toList())
-                release(r)
-                listener.onEnd()
-            }
-            override fun onPartialResults(partialResults: Bundle?) {
-                best(partialResults)?.let { listener.onSpeech(heard, it, levels.toList()) }
-            }
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            // Prefer on-device recognition: the question never leaves the phone before it reaches the Mac.
-            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        r.startListening(intent)
+        speaker.stop() // or the microphone hears the answer being read
+        listening.start(listener)
     }
 
-    private fun best(b: Bundle?): String? = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
-
-    private fun release(r: SpeechRecognizer) {
-        if (recognizer === r) recognizer = null
-        r.destroy()
-    }
-
-    override fun stopListening() { recognizer?.stopListening() }
-
-    override fun cancelListening() { recognizer?.let { it.cancel(); release(it) } }
+    override fun stopListening(): Boolean = listening.finish()
+    override fun cancelListening() = listening.cancel()
 
     override fun exit() = activity.finish()
 
     /** Call from Activity.onDestroy. */
     fun release() {
-        cancelListening()
-        tts?.shutdown()
-        tts = null
-        pendingDone.clear()
-    }
-
-    private companion object {
-        const val LEVELS = 24
+        listening.cancel()
+        speaker.release()
     }
 }

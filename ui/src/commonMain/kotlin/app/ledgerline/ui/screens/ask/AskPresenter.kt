@@ -88,7 +88,7 @@ enum class LocalAsk(val label: String) { Room("Today's room"), Goals("Goals") }
 /**
  * The Ask flow: listening (levels and live transcript come from the platform recogniser), thinking
  * with the hub's progress stages, the answer card (spoken once by [speak]), and every hub state.
- * Plain StateFlow; the Android app binds Deepgram/on-device STT and TextToSpeech to it.
+ * Plain StateFlow; the Android app binds Deepgram through the Mac to it, with the phone's own speech as the fallback.
  */
 class AskPresenter(
     private val repo: LedgerRepository,
@@ -204,6 +204,13 @@ class AskPresenter(
     }
 
     override fun cancelListening() { phase = AskPhase.Idle; refresh() }
+
+    /** Listening broke off: what was heard goes into the box, so nothing has to be said again. */
+    fun listeningFailed() {
+        val l = phase as? AskPhase.Listening ?: return
+        (l.final + " " + l.partial).trim().takeIf { it.isNotEmpty() }?.let { input = it }
+        phase = AskPhase.Idle; refresh()
+    }
     override fun play(answer: AskOutcome.Answer) { speak(answer.speech); speaking = true; refresh() }
     override fun stopSpeaking() { speaking = false; refresh() }
     fun doneSpeaking() = stopSpeaking()

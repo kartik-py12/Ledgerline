@@ -75,7 +75,8 @@ interface Platform {
     fun stopSpeaking() {}
     /** Starts the speech recogniser for the Ask sheet; results go to [listener] until [stopListening] or [cancelListening]. */
     fun startListening(listener: SpeechListener) {}
-    fun stopListening() {}
+    /** The owner tapped Done. True when [SpeechListener.onEnd] follows with the last words; false when there is nothing to wait for. */
+    fun stopListening(): Boolean = false
     fun cancelListening() {}
     fun exit() {}
 }
@@ -84,9 +85,9 @@ interface Platform {
 interface SpeechListener {
     /** Live transcript: [final] is settled text, [partial] the words still changing; [levels] 0..1 for the waveform. */
     fun onSpeech(final: String, partial: String, levels: List<Float>)
-    /** The recogniser stopped on its own (end of speech): send what was heard. */
+    /** The last words are in, after [Platform.stopListening]: send what was heard. A pause in speech never ends it. */
     fun onEnd()
-    /** No speech, no permission or a recogniser error: drop back to typing. */
+    /** No permission or no recogniser: back to typing, with what was heard so far in the box. */
     fun onError(message: String)
 }
 
@@ -123,10 +124,10 @@ fun LedgerlineApp(repo: LedgerRepository, platform: Platform = NoPlatform, reduc
                 platform.startListening(object : SpeechListener {
                     override fun onSpeech(final: String, partial: String, levels: List<Float>) = ask.onSpeech(final, partial, levels)
                     override fun onEnd() = ask.stopListening()
-                    override fun onError(message: String) = ask.cancelListening()
+                    override fun onError(message: String) = ask.listeningFailed()
                 })
             }
-            override fun stopListening() { platform.stopListening(); ask.stopListening() }
+            override fun stopListening() { if (!platform.stopListening()) ask.stopListening() }
             override fun cancelListening() { platform.cancelListening(); ask.cancelListening() }
             override fun stopSpeaking() { platform.stopSpeaking(); ask.stopSpeaking() }
             override fun copy(text: String) = platform.copy(text)

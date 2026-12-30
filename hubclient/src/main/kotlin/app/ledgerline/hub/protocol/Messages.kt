@@ -182,6 +182,9 @@ sealed interface Inbound {
     data class History(val id: String?, val sessionId: String, val events: List<Event>, val more: Boolean) : Inbound { override val replyTo get() = id }
     data class SttResult(val streamId: String, val text: String, val isFinal: Boolean) : Inbound
     data class SttEnd(val streamId: String) : Inbound
+    /** Spoken text from the hub's "tts" service: PCM16LE mono, as it is made. */
+    class TtsAudio(val streamId: String, val sampleRate: Int, val pcm16le: ByteArray) : Inbound
+    data class TtsEnd(val streamId: String, val error: String?) : Inbound
     data class Error(val code: String, val message: String, val id: String?) : Inbound { override val replyTo get() = id }
     data class Paired(val deviceId: String, val deviceSecret: ByteArray, val bridgeId: String, val name: String) : Inbound
     /** Where to find the Mac when it can't be reached directly (docs/RELAY.md); null = no relay. */
@@ -273,6 +276,8 @@ object Wire {
                 "session.history" -> Inbound.History(o.str("id"), o.str("sessionId") ?: "", decodeList(o["events"]), o.bool("more") ?: false)
                 "stt.result" -> Inbound.SttResult(o.reqStr("streamId"), o.str("text") ?: "", o.bool("isFinal") ?: false)
                 "stt.end" -> Inbound.SttEnd(o.reqStr("streamId"))
+                "tts.audio" -> Inbound.TtsAudio(o.reqStr("streamId"), o.int("sampleRate") ?: 24_000, B64.decode(o.reqStr("data")))
+                "tts.end" -> Inbound.TtsEnd(o.reqStr("streamId"), o.str("error"))
                 "error" -> Inbound.Error(o.str("code") ?: "error", o.str("message") ?: "", o.str("id"))
                 "paired" -> Inbound.Paired(
                     deviceId = o.reqStr("deviceId"),
@@ -358,6 +363,8 @@ object Out {
         if (language != null) put("language", language)
     }
     fun sttAudio(streamId: String, pcm16le: ByteArray) = msg("stt.audio") { put("streamId", streamId); put("data", B64.encode(pcm16le)) }
+    fun ttsStart(id: String, streamId: String, text: String) = msg("tts.start") { put("id", id); put("streamId", streamId); put("text", text) }
+    fun ttsStop(streamId: String) = msg("tts.stop") { put("streamId", streamId) }
     fun sttStop(streamId: String) = msg("stt.stop") { put("streamId", streamId) }
     /** Agree on the app protocol (PROTOCOL.md 4c). [apps]: app id to supported [min, max]. */
     fun hubHello(id: String, apps: Map<String, IntRange>, features: List<String> = emptyList(), clientName: String? = null, clientVersion: String? = null) =

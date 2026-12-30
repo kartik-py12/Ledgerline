@@ -64,7 +64,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        platform = AndroidPlatform(this, ::openSettingsFor, { micPermission.launch(Manifest.permission.RECORD_AUDIO) }, graph.notificationIcon, CaptureR.drawable.ic_tile_bank)
+        platform = AndroidPlatform(
+            this, ::openSettingsFor, { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
+            graph.notificationIcon, CaptureR.drawable.ic_tile_bank, graph.hub,
+        )
 
         // System back (and predictive back on Android 13+) goes to the in-app stack while it has somewhere to go.
         val back = onBackPressedDispatcher.addCallback(this, enabled = false) { navigator.back() }
