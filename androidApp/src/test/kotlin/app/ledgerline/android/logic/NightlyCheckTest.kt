@@ -165,8 +165,10 @@ class NightlyCheckTest {
     @Test fun aHiddenPageIsSaidAndATypedBalanceCounts() = runBlocking {
         val c = check()
         c.tapped()
+        port.facts = NightlyCheck.Facts(accounts.map { it.copy(openingAt = port.clock - 3_600_000) }, emptyMap(), emptySet()); c.changed()
+        assertEquals("accounts added earlier today aren't read by that", "Left: Slice, Test Bank, Jar.", port.note!!.text)
         port.hidden = true; c.changed()
-        assertTrue(port.note!!.text, "Slice hides this page" in port.note!!.text)
+        assertTrue(port.note!!.text, "I can't read this Slice page" in port.note!!.text)
         assertEquals("the tap goes where the balance can be typed", Target.ACCOUNTS, c.tapped())
         port.facts = NightlyCheck.Facts(accounts.map { if (it.id == "a") it.copy(openingAt = port.clock) else it }, emptyMap(), emptySet()); c.changed()
         assertTrue(port.note!!.text, port.note!!.text.startsWith("Read: Slice. Left: Test Bank, Jar."))

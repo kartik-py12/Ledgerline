@@ -46,7 +46,7 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
         fun sliceInstalled(): Boolean
         /** What the reader on the Mac is waiting for, in one sentence, or null. */
         fun readerNote(): String?
-        /** The page in front is one Slice hides from other apps: nothing on it can be read. */
+        /** The page in front is one Android gives nothing for, so it can't be read. */
         fun pageHidden(): Boolean = false
         /** Lets the screen reader read more than its daily share until then. */
         fun allowReading(until: Long?)
@@ -127,7 +127,7 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
     private suspend fun follow(from: Long) {
         val f = port.facts()
         val all = f?.let { toRead(it.accounts) }.orEmpty()
-        val left = f?.let { left(all, it.checks, startOfDay(from)) } ?: all
+        val left = f?.let { left(all, it.checks, startOfDay(from), typedSince = from) } ?: all
         if (f != null && all.isNotEmpty() && left.isEmpty()) return finish()
         port.show(progress(all - left.toSet(), left, left.filter { it.id in unclear }, port.block(), if (port.pageHidden()) HIDDEN else port.readerNote()))
         timer?.cancel()
@@ -141,7 +141,7 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
         port.allowReading(null)
         val f = port.facts()
         val all = f?.let { toRead(it.accounts) }.orEmpty()
-        port.show(ended(all, f?.let { left(all, it.checks, startOfDay(from)) } ?: all, all.filter { it.id in f?.gaps.orEmpty() }, all.filter { it.id in unclear }, port.block(), port.readerNote()))
+        port.show(ended(all, f?.let { left(all, it.checks, startOfDay(from), typedSince = from) } ?: all, all.filter { it.id in f?.gaps.orEmpty() }, all.filter { it.id in unclear }, port.block(), port.readerNote()))
         unclear.clear()
     }
 
@@ -152,7 +152,7 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
         /** A reminder this late still makes sense (the phone was off, or Android held the alarm back). */
         const val LATE_MS = 2 * 3_600_000L
         const val DEFAULT_MINUTE = 23 * 60
-        private const val HIDDEN = "Slice hides this page from other apps, so I can't read it. Tap to type the balance in yourself."
+        private const val HIDDEN = "I can't read this Slice page. Tap to type the balance in yourself."
         private const val PUBLIC = "Nightly balance check"
 
         /** The next [minuteOfDay] after [now] on the clock of [zone]. A time a clock change skips moves on by the change. */
@@ -167,9 +167,12 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
         fun toRead(accounts: List<Account>): List<Account> =
             accounts.filter { !it.archived && it.kind != AccountKind.CARD && it.kind != AccountKind.CASH && (it.kind == AccountKind.BANK || !it.spendable) }
 
-        fun left(accounts: List<Account>, checks: Map<String, BalanceCheck>, since: Long): List<Account> =
-            // A balance the owner typed in sets [Account.openingAt] and needs no reading.
-            accounts.filter { maxOf(checks[it.id]?.at ?: Long.MIN_VALUE, it.openingAt) < since }
+        /**
+         * Not read since [since]. A balance the owner typed in counts from [typedSince], the start of the check:
+         * [Account.openingAt] is also the day an account was added, which says nothing about tonight.
+         */
+        fun left(accounts: List<Account>, checks: Map<String, BalanceCheck>, since: Long, typedSince: Long = Long.MAX_VALUE): List<Account> =
+            accounts.filter { (checks[it.id]?.at ?: Long.MIN_VALUE) < since && it.openingAt < typedSince }
 
         private fun names(a: List<Account>) = a.joinToString(", ") { it.name }
 
