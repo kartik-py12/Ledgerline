@@ -85,6 +85,8 @@ dependencyResolutionManagement {
 include(":shared")
 include(":ui")
 include(":desktopPreview")
+// Pure JVM: Ledgerline <-> Wristline hub client (always built; the Android app depends on it).
+include(":hubclient")
 
 // Local compile check for framework-only Android code (tools/android-check, docs/BUILD.md). Needs the
 // android.jar from scripts/make-local-sdk.sh; never used when real Android modules are ON.
@@ -93,6 +95,9 @@ val localAndroidJar = providers.gradleProperty("ledgerline.localAndroidJar").orN
 if (!androidEnabled && localAndroidJar != null) {
     include(":androidCheck")
     project(":androidCheck").projectDir = file("tools/android-check")
+    // Same idea for :androidApp's framework-only files and its pure-JVM unit tests (tools/app-check).
+    include(":appCheck")
+    project(":appCheck").projectDir = file("tools/app-check")
     gradle.beforeProject { extensions.extraProperties.set("ledgerline.localAndroidJar", localAndroidJar) }
 }
 
