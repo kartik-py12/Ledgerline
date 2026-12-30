@@ -199,6 +199,7 @@ class AppGraph(
         scope.launch { reader.status.collect { repository.invalidate(); nightly.changed() } }
         scope.launch { nightly.arm() }
         capture.onChange { scope.launch { nightly.changed() } }
+        scope.launch { writer.version.collect { nightly.changed() } } // a balance typed in counts too
     }
 
     companion object {

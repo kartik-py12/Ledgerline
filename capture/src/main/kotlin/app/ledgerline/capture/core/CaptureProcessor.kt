@@ -54,6 +54,15 @@ class CaptureProcessor(
     fun wantsScreen(packageName: String, now: Long): Boolean =
         packageName in screenPackages && store.state().allows(packageName, now)
 
+    /** The owner is running the balance check right now. */
+    fun checkingBalances(now: Long): Boolean = (store.state().balanceCheckUntil ?: 0) > now
+
+    /** Whether the page in front during the balance check could be opened at all; the check tells the owner. */
+    fun balancePage(hidden: Boolean, now: Long) {
+        val h = hidden && checkingBalances(now)
+        if (store.state().balancePageHidden != h) store.updateState { it.copy(balancePageHidden = h) }
+    }
+
     fun wantsNotification(packageName: String, now: Long): Boolean =
         packageName in notifications.packages && store.state().allows(packageName, now)
 

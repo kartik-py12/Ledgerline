@@ -30,6 +30,8 @@ data class CaptureState(
     val readCount: Int = 0,
     /** The nightly balance check is running until then: its screens don't count against the daily share. */
     val balanceCheckUntil: Long? = null,
+    /** The page in front during the balance check is one Android gives nothing for. */
+    val balancePageHidden: Boolean = false,
     val v: Int = 1,
 ) {
     fun isPaused(now: Long): Boolean = pausedUntil != null && now < pausedUntil

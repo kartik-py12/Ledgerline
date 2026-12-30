@@ -37,6 +37,21 @@ class LedgerlineAccessibilityService : AccessibilityService() {
     @Volatile private var windowTries = 0
     private val settle = Settle(DEBOUNCE_MS, MAX_WAIT_MS)
     private val captureRunnable = Runnable { synchronized(settle) { settle.looked() }; captureNow() }
+    /**
+     * A page that is already open and doesn't change sends no event. So the page in front is looked at once when the
+     * service starts, and every [LOOK_MS] while the owner runs the balance check.
+     */
+    @Volatile private var looking = false
+    private val lookRunnable: Runnable = object : Runnable {
+        override fun run() {
+            val p = processor ?: return
+            val now = System.currentTimeMillis()
+            val pkg = frontPackage(p)
+            if (pkg != null && p.wantsScreen(pkg, now) && pendingPackage.compareAndSet(null, pkg)) captureNow()
+            looking = p.checkingBalances(now)
+            if (looking) worker.postDelayed(this, LOOK_MS)
+        }
+    }
     /** The activity each package last opened, to recognise the UPI PIN page. */
     private val activities = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var picture: WindowTextReader? = null
@@ -52,6 +67,7 @@ class LedgerlineAccessibilityService : AccessibilityService() {
             BankMode.started(this)
             val p = CaptureRuntime.processor(this)
             processor = p
+            worker.post(lookRunnable)
             // Narrow the event stream to the packages the rules know. The XML lists the bundled set;
             // a rule override in filesDir/capture-rules can add a package, and only this app writes there.
             main.post { serviceInfo = serviceInfo?.apply { packageNames = p.screenPackages.toTypedArray() } }
@@ -69,6 +85,7 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) e.className?.toString()?.takeIf(UnreadScreens::isActivity)?.let { activities[pkg] = it }
         if (e.windowId >= 0) windowOf[pkg] = e.windowId
         windowTries = 0
+        if (!looking && p.checkingBalances(System.currentTimeMillis())) { looking = true; worker.postDelayed(lookRunnable, LOOK_MS) }
         pendingPackage.set(pkg)
         val delay = synchronized(settle) { settle.changed(android.os.SystemClock.uptimeMillis()) }
         worker.removeCallbacks(captureRunnable)
@@ -88,11 +105,13 @@ class LedgerlineAccessibilityService : AccessibilityService() {
             // Android often can't hand over a window that has just opened. The page may never change again, so no
             // event will bring us back: ask again ourselves.
             val again = ++windowTries <= MAX_WINDOW_TRIES
-            why(pkg, "no window yet, try $windowTries")
+            why(pkg, "no window yet, try $windowTries" + (if (windowTries == 1) "; " + windowFacts(pkg) else ""))
+            if (windowTries == HIDDEN_AFTER) p.balancePage(hidden = true, now)
             if (again) { pendingPackage.compareAndSet(null, pkg); worker.removeCallbacks(captureRunnable); worker.postDelayed(captureRunnable, WINDOW_RETRY_MS) }
             return
         }
         windowTries = 0
+        p.balancePage(hidden = false, now)
         if (!p.wantsScreen(pkg, now)) return
         val tree = NodeFlattener.flatten(root, AndroidNodes)
         val res = p.onScreen(pkg, tree, now)
@@ -122,6 +141,21 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         val all = try { windows.orEmpty() } catch (e: RuntimeException) { emptyList() }
         return (all.filter { it.id == windowOf[pkg] } + all.filter { it.isFocused || it.isActive })
             .firstNotNullOfOrNull { w -> w.root?.takeIf { it.packageName?.toString() == pkg } }
+    }
+
+    /** The payment app in front, from the windows themselves or, when Android won't open them, from its last event. */
+    private fun frontPackage(p: CaptureProcessor): String? {
+        rootInActiveWindow?.packageName?.toString()?.let { return it.takeIf { x -> x in p.screenPackages } }
+        val active = try { windows.orEmpty().firstOrNull { it.isActive } } catch (e: RuntimeException) { null } ?: return null
+        return windowOf.entries.firstOrNull { it.value == active.id }?.key
+    }
+
+    /** Which windows Android lists and which it hands over: ids, kinds and packages only. */
+    private fun windowFacts(pkg: String): String {
+        val active = rootInActiveWindow
+        val all = try { windows.orEmpty() } catch (e: RuntimeException) { return "windows failed: ${e.javaClass.simpleName}" }
+        return "event window ${windowOf[pkg]}, active root ${active?.let { "${it.windowId} ${it.packageName}" } ?: "null"}, listed " +
+            all.joinToString { w -> "${w.id}/type${w.type}${if (w.isActive) "/active" else ""}${if (w.isFocused) "/focused" else ""}/root=${w.root?.packageName ?: "null"}" }
     }
 
     /** One line on what was decided and why, for `adb logcat`. Never what the screen says. */
@@ -171,6 +205,9 @@ class LedgerlineAccessibilityService : AccessibilityService() {
     companion object {
         const val DEBOUNCE_MS = 450L
         const val MAX_WAIT_MS = 1_000L
+        const val LOOK_MS = 4_000L
+        /** This many failed tries in a row and the page is taken to be hidden, not slow. */
+        const val HIDDEN_AFTER = 5
         const val WINDOW_RETRY_MS = 700L
         const val MAX_WINDOW_TRIES = 15
     }

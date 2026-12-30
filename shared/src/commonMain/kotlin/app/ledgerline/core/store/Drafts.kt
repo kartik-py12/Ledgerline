@@ -43,6 +43,8 @@ data class AccountDraft(
     val last4: String? = null,
     val aliases: List<String> = emptyList(),
     val spendable: Boolean? = null,
+    /** The owner states the balance as of now, so it counts even when it equals the one worked out here. */
+    val balanceStated: Boolean = false,
 )
 
 /** Expected income. [nextDate] is when it next lands; the cadence's day is taken from it. */

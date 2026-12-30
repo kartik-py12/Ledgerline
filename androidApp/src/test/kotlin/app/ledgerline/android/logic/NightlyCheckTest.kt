@@ -41,6 +41,8 @@ class NightlyCheckTest {
         override fun block() = blocked
         override fun sliceInstalled() = slice
         override fun readerNote() = reader
+        var hidden = false
+        override fun pageHidden() = hidden
         override fun allowReading(until: Long?) { allowed = until }
         override fun show(note: NightlyCheck.Note?) { this.note = note; shown++ }
     }
@@ -158,6 +160,21 @@ class NightlyCheckTest {
         port.facts = facts("a" to port.clock, "b" to port.clock)
         c.balances(setOf("b"), emptySet())
         assertEquals("a clearer look settles it", "Read: Slice, Test Bank. Left: Jar.", port.note!!.text)
+    }
+
+    @Test fun aHiddenPageIsSaidAndATypedBalanceCounts() = runBlocking {
+        val c = check()
+        c.tapped()
+        port.facts = NightlyCheck.Facts(accounts.map { it.copy(openingAt = port.clock - 3_600_000) }, emptyMap(), emptySet()); c.changed()
+        assertEquals("accounts added earlier today aren't read by that", "Left: Slice, Test Bank, Jar.", port.note!!.text)
+        port.hidden = true; c.changed()
+        assertTrue(port.note!!.text, "I can't read this Slice page" in port.note!!.text)
+        assertEquals("the tap goes where the balance can be typed", Target.ACCOUNTS, c.tapped())
+        port.facts = NightlyCheck.Facts(accounts.map { if (it.id == "a") it.copy(openingAt = port.clock) else it }, emptyMap(), emptySet()); c.changed()
+        assertTrue(port.note!!.text, port.note!!.text.startsWith("Read: Slice. Left: Test Bank, Jar."))
+        port.hidden = false; c.changed()
+        assertEquals("Read: Slice. Left: Test Bank, Jar.", port.note!!.text)
+        assertEquals(Target.SLICE, c.tapped())
     }
 
     @Test fun theWindowEndsEvenAfterARestart() = runBlocking {
