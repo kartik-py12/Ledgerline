@@ -48,7 +48,7 @@ android-wear-minSdk = "30"
 android-targetSdk = "36"
 
 [libraries]
-mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version.ref = "mlkit-text-recognition" }
+mlkit-text-recognition = { module = "com.google.mlkit:text-recognition-devanagari", version.ref = "mlkit-text-recognition" }
 # Gradle plugins (root buildscript classpath, so KGP and AGP share one classloader)
 gradleplugin-kotlin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 gradleplugin-kotlin-serialization = { module = "org.jetbrains.kotlin:kotlin-serialization", version.ref = "kotlin" }

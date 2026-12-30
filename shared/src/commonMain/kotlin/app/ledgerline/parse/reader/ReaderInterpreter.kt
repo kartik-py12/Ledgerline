@@ -83,10 +83,9 @@ class ReaderInterpreter(private val accounts: List<Account>) {
         }
 
         fun balance(i: ReadItem, q: Quotes): BalanceReading? {
-            if (!q.sure) return null // never overwrite a balance with a guess
             val a = account(q.account, i.accountKind, ownWhenUnnamed = i.accountKind == "main") ?: return null
             if (a.kind == AccountKind.CARD) return null // what a card shows may be its limit or its due
-            return BalanceReading(a.id, q.paise, q.decimals, at(q) ?: u.at, source.app)
+            return BalanceReading(a.id, q.paise, q.decimals, at(q) ?: u.at, source.app, q.sure)
         }
 
         fun payment(i: ReadItem, q: Quotes): List<ParsedEvidence> {

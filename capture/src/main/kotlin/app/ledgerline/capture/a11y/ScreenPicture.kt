@@ -11,13 +11,14 @@ import app.ledgerline.capture.core.PictureText
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import java.util.concurrent.Executor
 
 /**
  * Reads the text of one window from a picture of it, on the phone. The picture exists only in
  * memory, is recycled as soon as the text is out, and is never written, logged or sent. Text
- * recognition is ML Kit's bundled model, which works offline.
+ * recognition is ML Kit's bundled model, which works offline. The rupee sign may still come out as
+ * nothing or as another character; ReaderInterpreter calls every amount without it unsure.
  *
  * Only the window itself is captured (Android 14+), never the whole display: a display picture
  * would also hold the status bar and another app's pop-up notification. A window the app marked
@@ -25,7 +26,7 @@ import java.util.concurrent.Executor
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class ScreenPicture(private val service: AccessibilityService, private val executor: Executor) {
-    private val recognizer: TextRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.Builder().setExecutor(executor).build()) }
+    private val recognizer: TextRecognizer by lazy { TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().setExecutor(executor).build()) }
 
     /**
      * [stillAllowed] is asked again after the picture was taken and before it is read, because the

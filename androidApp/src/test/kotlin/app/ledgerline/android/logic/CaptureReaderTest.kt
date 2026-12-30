@@ -150,7 +150,7 @@ class CaptureReaderTest {
         }
         TestRig(book, now).use { rig ->
             val read = mutableListOf<String>()
-            val results = ReaderResults(rig.writer) { read += it.map { b -> b.accountId } }
+            val results = ReaderResults(rig.writer) { taken, _ -> read += taken }
             val u = UnreadText.screen("indwin.c3.shareapp", "Savings\n₹500\nTest Bank xx1234\nBalance: ₹850.00", now)!!
             val msg = Json.parseToJsonElement("""{"items":[
                 {"type":"balance","amount":"₹500","basis":"₹500","account":"Savings","accountKind":"main","sure":true},

@@ -219,7 +219,7 @@ class LedgerBook(
      * Takes a balance the bank's app showed. It is right about how much is there, so the account is
      * set to it, except that a rounded reading (whole rupees) which agrees with the balance worked out
      * here leaves the more exact one alone. False when it says nothing new: an older reading than one
-     * already taken, or an account that isn't there or is a card.
+     * already taken, an unsure one that doesn't agree, or an account that isn't there or is a card.
      */
     fun applyBalanceReading(r: BalanceReading): Boolean = store.inTransaction {
         val a = store.accounts().firstOrNull { it.id == r.accountId && !it.archived && it.kind != AccountKind.CARD } ?: return@inTransaction false
@@ -227,14 +227,27 @@ class LedgerBook(
         if (r.at < a.openingAt || (last != null && r.at <= last.at)) return@inTransaction false
         val inputs = moneyInputs()
         val expected = model.balances(inputs, r.at)[a.id] ?: return@inTransaction false
+        if (!r.sure) {
+            // The same figure from two sides is right, however unclear the picture was. Any other figure proves nothing.
+            if (isGap(r.paise - expected)) return@inTransaction false
+            return@inTransaction confirmBalance(a, last, expected, r.at, inputs)
+        }
         val next = BalanceCheck(a.id, last?.basePaise ?: a.openingBalancePaise, last?.baseAt ?: a.openingAt, r.paise, r.at, r.exact)
         val agrees = !isGap(r.paise - expected)
         if (r.exact || !agrees) writeAccount(a.copy(openingBalancePaise = r.paise, openingAt = r.at))
         val settled = !isGap(gapOf(next, inputs))
         val holds = if (r.exact || !agrees) r.paise else expected
-        store.setBalanceChecks(store.balanceChecks().filterNot { it.accountId == a.id } + if (settled) next.copy(basePaise = holds, baseAt = r.at) else next)
+        saveCheck(if (settled) next.copy(basePaise = holds, baseAt = r.at) else next)
         true
     }
+
+    private fun confirmBalance(a: Account, last: BalanceCheck?, expected: Long, at: Long, inputs: MoneyInputs): Boolean {
+        val next = BalanceCheck(a.id, last?.basePaise ?: a.openingBalancePaise, last?.baseAt ?: a.openingAt, expected, at, exact = false)
+        saveCheck(if (isGap(gapOf(next, inputs))) next else next.copy(basePaise = expected, baseAt = at))
+        return true
+    }
+
+    private fun saveCheck(c: BalanceCheck) = store.setBalanceChecks(store.balanceChecks().filterNot { it.accountId == c.accountId } + c)
 
     /** The latest reading of each account that has one. */
     fun balanceChecks(): Map<String, BalanceCheck> = store.balanceChecks().associateBy { it.accountId }

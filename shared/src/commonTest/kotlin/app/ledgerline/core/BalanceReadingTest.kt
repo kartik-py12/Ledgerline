@@ -56,6 +56,19 @@ class BalanceReadingTest {
         assertEquals(t0 + 53 * h, b.balanceChecks()[acc]!!.baseAt, "settled: the next gap is measured from here")
     }
 
+    @Test fun anUnclearReadingCanConfirmABalanceButNeverChangeIt() {
+        fun unsure(paise: Long, at: Long, exact: Boolean = true) = b.applyBalanceReading(BalanceReading(acc, paise, exact, at, "test", sure = false))
+        assertFalse(unsure(21_000_50, t0 + h), "the rupee sign became a 2")
+        assertEquals(null, gap()); assertTrue(b.balanceChecks().isEmpty())
+        assertTrue(unsure(1_000_00, t0 + 2 * h, exact = false))
+        assertEquals(1_000_50, balance())
+        assertEquals(t0 + 2 * h, b.balanceChecks()[acc]!!.at)
+        // It doesn't close a gap a clear reading opened.
+        read(950_50, t0 + 3 * h)
+        assertTrue(unsure(950_50, t0 + 4 * h))
+        assertEquals(-50_00, gap())
+    }
+
     @Test fun savingTheAccountSettlesAGap() {
         read(950_50, t0 + 5 * h)
         b.updateAccount(acc, AccountDraft("Test Bank", AccountKind.BANK, 950_50, last4 = "1234"), t0 + 6 * h).getOrThrow()

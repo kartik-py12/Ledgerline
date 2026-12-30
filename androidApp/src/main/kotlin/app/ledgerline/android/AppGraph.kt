@@ -126,7 +126,7 @@ class AppGraph(
         scope, PrefsReadQueueStore(SecurePrefs(context, "ledgerline_reader", sealer)), System::currentTimeMillis,
         enabled = { !settings.macAiOff },
         ask = { u, r -> HubBridge.readReply(hub.readCapture(u.id, u.kind.wire, u.app, r.text, u.at)) },
-        apply = { u, r, items -> ReaderResults(writer, countCapture = ::countCapture, onBalances = { scope.launch { nightly.changed() } }).apply(u, r, items) },
+        apply = { u, r, items -> ReaderResults(writer, countCapture = ::countCapture, onBalances = { taken, unclear -> scope.launch { nightly.balances(taken, unclear) } }).apply(u, r, items) },
         log = { Log.i(TAG, it) },
     )
 

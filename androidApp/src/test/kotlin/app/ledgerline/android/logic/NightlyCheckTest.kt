@@ -149,6 +149,17 @@ class NightlyCheckTest {
         assertNull(port.windowFrom); assertNull(port.allowed)
     }
 
+    @Test fun anUnclearFigureIsHandedToTheOwner() = runBlocking {
+        val c = check()
+        c.tapped()
+        port.facts = facts("a" to port.clock)
+        c.balances(setOf("a"), setOf("b"))
+        assertEquals("Read: Slice. Left: Test Bank, Jar. I saw a different figure for Test Bank but couldn't read it clearly, so check it in Accounts.", port.note!!.text)
+        port.facts = facts("a" to port.clock, "b" to port.clock)
+        c.balances(setOf("b"), emptySet())
+        assertEquals("a clearer look settles it", "Read: Slice, Test Bank. Left: Jar.", port.note!!.text)
+    }
+
     @Test fun theWindowEndsEvenAfterARestart() = runBlocking {
         check().tapped()
         port.facts = facts("a" to port.clock)
@@ -192,7 +203,7 @@ class NightlyCheckTest {
     @Test fun noNoteHoldsAnAmountAndTheLockScreenNamesNoAccount() {
         val real = NightlyCheck.toRead(accounts)
         val notes = listOf(null, *Block.entries.toTypedArray()).flatMap { b ->
-            listOf(NightlyCheck.reminder(real, b, true), NightlyCheck.progress(real.take(1), real.drop(1), b, null), NightlyCheck.ended(real, real, real, b, null), NightlyCheck.ended(real, emptyList(), real, b, null))
+            listOf(NightlyCheck.reminder(real, b, true), NightlyCheck.progress(real.take(1), real.drop(1), real, b, null), NightlyCheck.ended(real, real, real, real, b, null), NightlyCheck.ended(real, emptyList(), real, real, b, null))
         }
         for (n in notes) {
             assertFalse(n.text, "₹" in n.title + n.text + n.public || "123" in n.text)

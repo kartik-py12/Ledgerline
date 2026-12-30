@@ -55,6 +55,8 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
     private val lock = Mutex()
     private var timer: Job? = null
     @Volatile private var reminding = false
+    /** Accounts whose balance was seen in this window but not clearly enough to take. */
+    private val unclear = LinkedHashSet<String>()
 
     /**
      * Sets the alarm for the next reminder and gives the one that is due. Call it on every start,
@@ -100,6 +102,12 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
         return Target.SLICE
     }
 
+    /** What the reader made of a balance page. */
+    suspend fun balances(taken: Set<String>, unclear: Set<String>) {
+        lock.withLock { if (port.windowFrom != null) { this.unclear += unclear; this.unclear -= taken } }
+        changed()
+    }
+
     /** A balance arrived, capture was paused or resumed, or the reader stopped or went on. */
     suspend fun changed() = lock.withLock {
         val from = port.windowFrom
@@ -119,7 +127,7 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
         val all = f?.let { toRead(it.accounts) }.orEmpty()
         val left = f?.let { left(all, it.checks, startOfDay(from)) } ?: all
         if (f != null && all.isNotEmpty() && left.isEmpty()) return finish()
-        port.show(progress(all - left.toSet(), left, port.block(), port.readerNote()))
+        port.show(progress(all - left.toSet(), left, left.filter { it.id in unclear }, port.block(), port.readerNote()))
         timer?.cancel()
         timer = scope.launch { delay((from + WINDOW_MS - port.now()).coerceAtLeast(0) + 500); changed() }
     }
@@ -131,7 +139,8 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
         port.allowReading(null)
         val f = port.facts()
         val all = f?.let { toRead(it.accounts) }.orEmpty()
-        port.show(ended(all, f?.let { left(all, it.checks, startOfDay(from)) } ?: all, all.filter { it.id in f?.gaps.orEmpty() }, port.block(), port.readerNote()))
+        port.show(ended(all, f?.let { left(all, it.checks, startOfDay(from)) } ?: all, all.filter { it.id in f?.gaps.orEmpty() }, all.filter { it.id in unclear }, port.block(), port.readerNote()))
+        unclear.clear()
     }
 
     private fun startOfDay(at: Long): Long = port.zone().let { z -> Instant.ofEpochMilli(at).atZone(z).toLocalDate().atStartOfDay(z).toInstant().toEpochMilli() }
@@ -160,6 +169,9 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
 
         private fun names(a: List<Account>) = a.joinToString(", ") { it.name }
 
+        /** The figure on the page and the balance here differ, and the picture may be to blame: only the owner can tell. */
+        private fun notClear(a: List<Account>): String? = if (a.isEmpty()) null else "I saw a different figure for ${names(a)} but couldn't read it clearly, so check it in Accounts."
+
         private fun why(b: Block): String = when (b) {
             Block.PAUSED -> "Capture is paused, so I can't read your balances. Tap to resume it first."
             Block.BANK_MODE -> "Bank mode is on, so I can't read your balances. Tap to turn screen reading on first."
@@ -180,20 +192,21 @@ class NightlyCheck(private val scope: CoroutineScope, private val port: Port) {
             PUBLIC,
         )
 
-        fun progress(done: List<Account>, left: List<Account>, block: Block?, readerNote: String?): Note = Note(
+        fun progress(done: List<Account>, left: List<Account>, unclear: List<Account>, block: Block?, readerNote: String?): Note = Note(
             "Checking balances",
             listOfNotNull(
                 if (done.isNotEmpty()) "Read: ${names(done)}." else null,
                 if (left.isNotEmpty()) "Left: ${names(left)}." else null,
+                notClear(unclear),
                 block?.let(::why) ?: readerNote,
             ).joinToString(" "),
             PUBLIC, ongoing = true,
         )
 
-        fun ended(all: List<Account>, left: List<Account>, gaps: List<Account>, block: Block?, readerNote: String?): Note {
+        fun ended(all: List<Account>, left: List<Account>, gaps: List<Account>, unclear: List<Account>, block: Block?, readerNote: String?): Note {
             val gap = if (gaps.isEmpty()) null else "Something may be missing in ${names(gaps)}. Tap to look."
             return if (left.isEmpty()) Note("All balances read", gap ?: "They match the payments I saw.", PUBLIC, over = true)
-            else Note("Balance check ended", listOfNotNull("Not read: ${names(left)}.", block?.let(::why) ?: readerNote, gap).joinToString(" "), PUBLIC, over = true)
+            else Note("Balance check ended", listOfNotNull("Not read: ${names(left)}.", notClear(unclear.filter { it in left }), block?.let(::why) ?: readerNote, gap).joinToString(" "), PUBLIC, over = true)
         }
     }
 }

@@ -69,9 +69,13 @@ data class ReadItem(
     val sure: Boolean = false,
 )
 
-/** What an account was seen to hold. [exact] is false when the screen showed whole rupees only. */
+/**
+ * What an account was seen to hold. [exact] is false when the screen showed whole rupees only. A
+ * reading that isn't [sure] (a picture lost the rupee sign, or may have made a digit of it) can only
+ * confirm the balance worked out here, never change it.
+ */
 @Serializable
-data class BalanceReading(val accountId: String, val paise: Long, val exact: Boolean, val at: Long, val app: String)
+data class BalanceReading(val accountId: String, val paise: Long, val exact: Boolean, val at: Long, val app: String, val sure: Boolean = true)
 
 /** The reader answer turned into facts the ledger takes. */
 data class Reading(
