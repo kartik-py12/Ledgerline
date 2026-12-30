@@ -181,6 +181,9 @@ class LedgerBook(
             spendable = d.spendable ?: (d.kind != AccountKind.CARD),
         ).let { if (balance != current) it.copy(openingBalancePaise = balance, openingAt = now) else it }
         writeAccount(a)
+        // A payment from an unknown account never lands on money set aside.
+        val settings = store.moneySettings()
+        if (!a.spendable && settings.defaultAccountId == id) store.setMoneySettings(settings.copy(defaultAccountId = firstSpendable()))
         SaveResult.Ok(a)
     }
 
@@ -201,11 +204,12 @@ class LedgerBook(
         store.applyChanges(ledger.drainChanges())
         val settings = store.moneySettings()
         if (settings.defaultAccountId == id) {
-            val next = store.accounts().firstOrNull { !it.archived && it.spendable }?.id
-            store.setMoneySettings(settings.copy(defaultAccountId = next))
+            store.setMoneySettings(settings.copy(defaultAccountId = firstSpendable()))
         }
         SaveResult.Ok(Unit)
     }
+
+    private fun firstSpendable(): String? = store.accounts().firstOrNull { !it.archived && it.spendable }?.id
 
     private fun writeAccount(a: Account) {
         store.upsertAccount(a)

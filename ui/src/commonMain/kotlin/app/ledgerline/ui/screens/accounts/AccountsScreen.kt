@@ -52,6 +52,8 @@ data class AccountRow(
     val line: String,
     val balancePaise: Long?,
     val spendable: Boolean,
+    /** A card: its balance is what is owed. */
+    val due: Boolean,
     /** Source letter to: seen in the last 7 days (true) / seen before (false) / never (absent). */
     val coverage: Map<Char, Boolean>,
     val note: String?,
@@ -119,9 +121,10 @@ class AccountsPresenter(repo: LedgerRepository, scope: CoroutineScope, private v
                 a.id, if (a.kind == AccountKind.CASH) "₹" else a.name.split(' ').let { w -> if (w.size > 1) (w[0].take(1) + w[1].take(1)) else a.name.take(2) }.uppercase(),
                 a.name,
                 listOfNotNull(a.last4?.let { "XX$it" }, words.joinToString(", ").ifEmpty { null }).joinToString(" · "),
-                balances[a.id], a.spendable, cov,
+                balances[a.id], a.spendable, a.kind == AccountKind.CARD, cov,
                 when {
-                    !a.spendable -> "Card dues · not counted as spendable"
+                    a.kind == AccountKind.CARD -> "Card dues · not counted as spendable"
+                    !a.spendable -> "Set aside · not counted as spendable"
                     a.kind == AccountKind.CASH -> "Cash · add spends by voice or quick add"
                     'B' !in cov -> "No statement link"
                     else -> null
@@ -178,7 +181,7 @@ fun AccountsScreen(state: AccountsUiState, actions: AccountsActions) {
                         }
                         Spacer(Modifier.width(8.dp))
                         r.balancePaise?.let { b ->
-                            if (r.spendable) Text(Fmt.whole(b), style = t.num)
+                            if (!r.due) Text(Fmt.whole(b), style = if (r.spendable) t.num else t.num.copy(color = c.ink2))
                             else Column(horizontalAlignment = Alignment.End) { Text(Fmt.whole(-b), style = t.num.copy(color = c.ink2)); Text("due", style = t.label) }
                         }
                     }

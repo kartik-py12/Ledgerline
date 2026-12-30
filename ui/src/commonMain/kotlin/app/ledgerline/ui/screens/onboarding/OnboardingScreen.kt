@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
+import app.ledgerline.core.AccountKind
 import app.ledgerline.ui.components.ButtonKind
 import app.ledgerline.ui.components.HighlightText
 import app.ledgerline.ui.components.LButton
@@ -117,7 +118,7 @@ class OnboardingPresenter(
             income = incomeHost?.state as? FormState.Income,
             accounts = r?.accounts().orEmpty().filterNot { it.archived }.map { a ->
                 val bal = r?.balances()?.get(a.id) ?: 0L
-                SetupAccount(a.id, a.name, listOfNotNull(FormRules.kindLabel(a.kind.name.lowercase()).takeIf { it != a.name }, a.last4?.let { "XX$it" }, if (a.spendable) Fmt.whole(bal) else "${Fmt.whole(-bal)} due").joinToString(" · "))
+                SetupAccount(a.id, a.name, listOfNotNull(FormRules.kindLabel(a.kind.name.lowercase()).takeIf { it != a.name }, a.last4?.let { "XX$it" }, if (a.kind == AccountKind.CARD) "${Fmt.whole(-bal)} due" else Fmt.whole(bal), "Set aside".takeIf { !a.spendable && a.kind != AccountKind.CARD }).joinToString(" · "))
             },
             form = accountHost?.state,
             pair = pair, macName = macName,

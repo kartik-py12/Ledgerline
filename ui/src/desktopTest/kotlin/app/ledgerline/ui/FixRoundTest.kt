@@ -330,6 +330,49 @@ class FormsTest {
         assertTrue("link" in FormRules.check(WishDraft(name = "Lamp", price = "100", link = "shop.example")))
     }
 
+    @Test fun aSetAsideAccountIsNotSpendableAndStaysSoWhenEdited() {
+        val r = FakeRepository()
+        val p = AccountsPresenter(r, scope).also { it.refresh() }
+        val content = { p.state.value as AccountsUiState.Content }
+        val before = content().spendablePaise
+        p.addAccount()
+        p.editForm(FormState.Account(AccountDraft(name = "Test Pot", opening = "500", setAside = true)))
+        p.saveForm()
+        val pot = r.accounts().first { it.name == "Test Pot" }
+        assertFalse(pot.spendable)
+        assertEquals(before, content().spendablePaise)
+        val row = content().rows.first { it.id == pot.id }
+        assertEquals("Set aside · not counted as spendable", row.note)
+        assertFalse(row.due)
+        assertEquals("Card dues · not counted as spendable", content().rows.first { it.id == SampleData.CARD }.note)
+
+        // Another edit keeps it set aside; switching it off makes it spendable.
+        p.editAccount(pot.id)
+        val f = content().form as FormState.Account
+        assertTrue(f.d.setAside)
+        p.editForm(f.copy(d = f.d.copy(name = "Test Savings Pot")))
+        p.saveForm()
+        assertFalse(r.accounts().first { it.id == pot.id }.spendable)
+        p.editAccount(pot.id)
+        p.editForm((content().form as FormState.Account).let { it.copy(d = it.d.copy(setAside = false)) })
+        p.saveForm()
+        assertEquals(before + 500_00, content().spendablePaise)
+    }
+
+    @Test fun settingAsideTheDefaultAccountMovesTheDefault() {
+        val r = FakeRepository()
+        val p = AccountsPresenter(r, scope).also { it.refresh() }
+        p.addAccount() // the first one added becomes the default
+        p.editForm(FormState.Account(AccountDraft(name = "Test Bank", opening = "100")))
+        p.saveForm()
+        val old = r.inputs().settings.defaultAccountId!!
+        p.editAccount(old)
+        p.editForm(((p.state.value as AccountsUiState.Content).form as FormState.Account).let { it.copy(d = it.d.copy(setAside = true)) })
+        p.saveForm()
+        val now = r.inputs().settings.defaultAccountId
+        assertTrue(now != old && r.accounts().first { it.id == now }.spendable)
+    }
+
     @Test fun accountFormAddsEditsFixesAndRemoves() {
         val r = FakeRepository()
         val p = AccountsPresenter(r, scope).also { it.refresh() }

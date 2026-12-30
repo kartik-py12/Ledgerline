@@ -19,10 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -87,7 +90,26 @@ private fun BoxScope.AccountSheet(f: FormState.Account, actions: FormActions) {
             help = if (d.kind == "card") "Card dues are never counted as money to spend." else "From your bank app. Every payment seen from now moves it.")
         if (d.kind != "cash") Field("Last 4 digits (optional)", d.last4, { actions.editForm(f.copy(d = d.copy(last4 = it.filter(Char::isDigit).take(4)))) }, "1234", f.errors["last4"], digits = true,
             help = "Matches bank messages that say XX1234.")
+        if (d.kind != "card") Toggle("Set aside, don't count as spendable", d.setAside, { actions.editForm(f.copy(d = d.copy(setAside = it))) },
+            help = "For savings pots and deposits. Money moved into it is a transfer, not a spend.")
         Actions(if (d.id == null) "Add account" else "Save", actions, delete = if (d.id != null) "Remove account" else null)
+    }
+}
+
+/** One yes/no choice; the whole row is the switch. */
+@Composable
+private fun Toggle(label: String, on: Boolean, change: (Boolean) -> Unit, help: String) {
+    val c = Ledger.colors
+    Row(
+        Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change).heightIn(min = 56.dp).padding(horizontal = Space.margin, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = Ledger.type.body)
+            Text(help, style = Ledger.type.label)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(on, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = c.ink, checkedThumbColor = c.paper))
     }
 }
 
