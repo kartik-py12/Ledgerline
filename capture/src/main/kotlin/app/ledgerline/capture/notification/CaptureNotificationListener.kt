@@ -5,6 +5,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import app.ledgerline.capture.CaptureRuntime
+import app.ledgerline.capture.gmail.GmailSyncWorker
 import app.ledgerline.parse.notification.NotificationText
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -19,6 +20,9 @@ class CaptureNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val s = sbn ?: return
+        // A new mail: fetch the bank ones now. What the notification says is never read; the sync looks only at
+        // mail whose real sender address is a bank's, which a notification's display name can't prove.
+        if (s.packageName == GMAIL) { GmailSyncWorker.now(this); return }
         val processor = CaptureRuntime.processor(this)
         val now = System.currentTimeMillis()
         if (!processor.wantsNotification(s.packageName, now)) return
@@ -35,6 +39,8 @@ class CaptureNotificationListener : NotificationListenerService() {
     }
 
     companion object {
+        private const val GMAIL = "com.google.android.gm"
+
         /**
          * Pulls title/text/bigText; for messaging-style SMS notifications, the newest message.
          * [whenMillis] is Notification.when (the SMS's own time for SMS apps): it keeps the sighting's

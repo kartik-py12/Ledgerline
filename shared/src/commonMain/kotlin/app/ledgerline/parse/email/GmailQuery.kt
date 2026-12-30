@@ -7,10 +7,11 @@ package app.ledgerline.parse.email
  */
 object GmailQuery {
     /**
-     * Default senders. These are the public domains of the owner's bank, card and UPI apps; the
-     * exact alert addresses must be checked against the owner's inbox (Settings lets them edit).
+     * Default senders: every bank in India at once, and the UPI and card apps. "bank.in" is the domain the
+     * Reserve Bank moved all banks to; only a licensed bank can hold a name under it (slice.bank.in,
+     * sbi.bank.in), so a bank that is added or moves there is read without a change here.
      */
-    val DEFAULT_SENDERS: List<String> = listOf("sbi.co.in", "sbicard.com", "sliceit.com", "phonepe.com", "paytm.com")
+    val DEFAULT_SENDERS: List<String> = listOf("bank.in", "sbi.co.in", "sbicard.com", "sliceit.com", "phonepe.com", "paytm.com")
 
     private val validToken = Regex("""^[A-Za-z0-9._%+\-]+(?:@[A-Za-z0-9.\-]+)?$""")
     private val addressInAngles = Regex("""<([^<>\s]+@[^<>\s]+)>""")

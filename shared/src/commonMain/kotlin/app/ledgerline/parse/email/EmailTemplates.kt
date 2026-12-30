@@ -27,12 +27,20 @@ internal const val EMAIL_SBI_ALERT = """
 
 internal const val EMAIL_SLICE = """
 {
-  "id": "email.slice", "app": "slice", "version": 1, "channel": "EMAIL", "confidence": 0.9,
+  "id": "email.slice", "app": "slice", "version": 2, "channel": "EMAIL", "confidence": 0.9,
   "senders": ["slice"], "accountDefault": "Slice", "creditWords": "received",
   "patterns": [
-    "You\\s+(?<dir>paid|received)\\s+(?:₹|Rs\\.?)\\s*(?<amount>[0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+(?:to|from)\\s+(?<payee>[^(]+?)\\s*(?:\\((?<vpa>[^)]+)\\))?\\s+(?:using|via|on|in)\\s+(?:your\\s+)?slice[^.]*?(?:\\s+on\\s+(?<time>[0-9]{1,2}\\s+[A-Za-z]{3}\\s+[0-9]{4},?\\s+[0-9]{1,2}:[0-9]{2}\\s*[AaPp][Mm]))?\\.(?:.*?UPI\\s+Ref(?:erence)?\\s*No\\.?:?\\s*(?<utr>[0-9]{12}))?"
+    "You\\s+(?<dir>paid|received)\\s+(?:₹|Rs\\.?)\\s*(?<amount>[0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+(?:to|from)\\s+(?<payee>[^(]+?)\\s*(?:\\((?<vpa>[^)]+)\\))?\\s+(?:using|via|on|in)\\s+(?:your\\s+)?slice[^.]*?(?:\\s+on\\s+(?<time>[0-9]{1,2}\\s+[A-Za-z]{3}\\s+[0-9]{4},?\\s+[0-9]{1,2}:[0-9]{2}\\s*[AaPp][Mm]))?\\.(?:.*?UPI\\s+Ref(?:erence)?\\s*No\\.?:?\\s*(?<utr>[0-9]{12}))?",
+    "(?:₹|Rs\\.?)\\s*(?<amount>[0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+(?<dir>debited)\\s+from\\s+your\\s+slice.{0,80}?Transaction\\s+date\\s+(?<time>[0-9]{1,2}-[A-Za-z]{3}-[0-9]{2,4})\\s+To\\s+(?<payee>.{1,80}?)\\s+RRN\\s+(?<utr>[0-9]{12})",
+    "(?<dir>received)\\s+(?:₹|Rs\\.?)\\s*(?<amount>[0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+via\\s+UPI\\s+in\\s+your\\s+slice.{0,120}?Transaction\\s+date\\s+(?<time>[0-9]{1,2}-[A-Za-z]{3}-[0-9]{2,4})\\s+From\\s+(?<payee>.{1,80}?)\\s+RRN\\s+(?<utr>[0-9]{12})"
   ],
   "fixtures": [
+    {"name": "bank_debit", "input": {"sender": "slice <noreply@slice.bank.example>", "subject": "Your UPI debit transactions on 28-December-2026",
+       "body": "Hi ASHA,\n₹250 debited from your slice account xx1234 via UPI.\nTransaction date\n28-Dec-26\nTo\nChai Wala\nRRN\n412345678901\nBest,\nTeam slice"},
+     "expect": {"outcome": "MATCH", "direction": "DEBIT", "amountPaise": 25000, "payee": "Chai Wala", "utr": "412345678901", "occurredAt": "SEEN"}},
+    {"name": "bank_credit", "input": {"sender": "slice <noreply@slice.bank.example>", "subject": "Your UPI credit transactions on 27-December-2026",
+       "body": "Hi ASHA,\nYou have received ₹1,500 via UPI in your slice bank account xx1234. Avl. Bal. ₹2,300.48\nTransaction date\n27-Dec-26\nFrom\nRavi Kumar\nRRN\n412345678902\nBest,\nTeam slice"},
+     "expect": {"outcome": "MATCH", "direction": "CREDIT", "amountPaise": 150000, "payee": "Ravi Kumar", "utr": "412345678902"}},
     {"name": "paid", "input": {"sender": "slice <no-reply@sliceit.example>", "subject": "Payment successful",
        "body": "Hi Asha, You paid ₹250 to Chai Wala (chai.wala@okaxis) using slice UPI on 28 Dec 2026, 10:42 AM. UPI Ref No: 412345678901. Team slice"},
      "expect": {"outcome": "MATCH", "direction": "DEBIT", "amountPaise": 25000, "payee": "Chai Wala", "vpa": "chai.wala@okaxis", "utr": "412345678901", "account": "Slice", "occurredAt": "2026-12-28T10:42"}},

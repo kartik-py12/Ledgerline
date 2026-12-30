@@ -24,6 +24,8 @@ data class GmailSyncState(
      * its fetch cap. They are fetched first next run, so a busy inbox never loses a message.
      */
     val backlog: List<String> = emptyList(),
+    /** The senders mail was accepted from so far. When the list changes, mail skipped under the old one is searched again. */
+    val senders: List<String>? = null,
 ) {
     companion object {
         const val MAX_RECENT = 1000
@@ -48,6 +50,12 @@ sealed interface SyncPlan {
 
 object GmailSyncPlanner {
     private const val DAY_MS = 86_400_000L
+
+    /** [state], or a fresh start when the sender list isn't the one it was built with. Mail read twice is one sighting. */
+    fun forSenders(state: GmailSyncState, config: GmailSyncConfig): GmailSyncState {
+        val senders = GmailQuery.sanitise(config.senders)
+        return if (state.senders == senders) state else GmailSyncState(senders = senders, consecutiveFailures = state.consecutiveFailures)
+    }
 
     fun plan(state: GmailSyncState, now: Long, config: GmailSyncConfig = GmailSyncConfig()): SyncPlan {
         if (GmailQuery.sanitise(config.senders).isEmpty()) return SyncPlan.Disabled

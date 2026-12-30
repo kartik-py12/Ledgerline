@@ -105,7 +105,7 @@ class GmailBacklogTest {
     }
 
     @Test fun messagesBeyondTheFetchCapAreFetchedOnLaterRuns() = runBlocking {
-        val st = MemoryCaptureStore(CaptureState(gmailEnabled = true), g = GmailSyncState(historyId = "1000"))
+        val st = MemoryCaptureStore(CaptureState(gmailEnabled = true), g = GmailSyncState(senders = cfg.senders, historyId = "1000"))
         val api = ManyApi(5)
         val runner = GmailSyncRunner(api, Tokens(), st, EvidenceSink { got += it }, config = { cfg }, maxFetchPerRun = 2)
         val first = runner.run(now)
@@ -120,7 +120,7 @@ class GmailBacklogTest {
 
     @Test fun historyLongerThanThePageCapFallsBackToASearchSinceTheLastGoodRun() = runBlocking {
         val lastGood = now - 3 * 86_400_000L
-        val st = MemoryCaptureStore(CaptureState(gmailEnabled = true), g = GmailSyncState(historyId = "1000", lastSuccessAt = lastGood))
+        val st = MemoryCaptureStore(CaptureState(gmailEnabled = true), g = GmailSyncState(senders = cfg.senders, historyId = "1000", lastSuccessAt = lastGood))
         val api = ManyApi(25, pageSize = 5)
         val runner = GmailSyncRunner(api, Tokens(), st, EvidenceSink { got += it }, config = { cfg }, maxPages = 3)
         runner.run(now)
