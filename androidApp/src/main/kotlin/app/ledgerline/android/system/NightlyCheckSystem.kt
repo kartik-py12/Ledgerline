@@ -42,10 +42,22 @@ class NightlyCheckSystem(
     override var dueAt: Long? by settings::balanceCheckDueAt
     override var windowFrom: Long? by settings::balanceCheckFrom
 
+    /**
+     * Two alarms for one reminder. The window alarm comes within ten minutes but not while the phone
+     * is dozing; the other one also comes while dozing, though Android may hold it for up to an hour.
+     * Whichever comes first sets both for the next night.
+     */
     override fun alarm(at: Long?) {
-        val pi = PendingIntent.getBroadcast(context, 0, Intent(context, NightlyCheckReceiver::class.java).setAction(ACTION_DUE), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        if (at == null) alarms?.cancel(pi) else alarms?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        val inWindow = dueIntent(0)
+        val whileDozing = dueIntent(1)
+        if (at == null) { alarms?.cancel(inWindow); alarms?.cancel(whileDozing); return }
+        alarms?.setWindow(AlarmManager.RTC_WAKEUP, at, SPREAD_MS, inWindow)
+        alarms?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, whileDozing)
     }
+
+    private fun dueIntent(code: Int): PendingIntent = PendingIntent.getBroadcast(
+        context, code, Intent(context, NightlyCheckReceiver::class.java).setAction(ACTION_DUE), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     override suspend fun facts(): NightlyCheck.Facts? = try {
         writer.read { b -> NightlyCheck.Facts(b.store.accounts(), b.balanceChecks(), b.balanceGaps().keys) }
@@ -93,6 +105,8 @@ class NightlyCheckSystem(
         private const val CHANNEL = "ledgerline-balance-check"
         private const val TAG = "ledgerline-balance-check"
         private const val ID = 7401
+        /** The narrowest spread Android gives without the exact-alarm permission. */
+        private const val SPREAD_MS = 10 * 60_000L
 
         fun sliceIntent(context: Context): Intent? = context.packageManager.getLaunchIntentForPackage(SLICE)
     }
