@@ -12,6 +12,7 @@
 import type { GateDecision, ToolGate } from "./runtime.js";
 import { MCP_SERVER, mcpName } from "./runtime.js";
 import { normaliseUrl, type TurnRef } from "./turn.js";
+import { redactIdentifiers } from "../util/text.js";
 
 export const BUILTIN_ALLOWED = ["WebSearch", "WebFetch"] as const;
 export const MAX_FETCH_QUERY = 200;
@@ -52,6 +53,9 @@ export class ToolGateImpl implements ToolGate {
     if (turn.toolRounds > this.limits.maxToolRounds) return { allow: false, reason: "step limit for this question reached; call respond now" };
     if (toolName === "WebSearch") {
       if (turn.webSearches >= this.limits.webSearchesPerTurn) return { allow: false, reason: `at most ${this.limits.webSearchesPerTurn} web searches per question` };
+      // The assistant knows UPI ids, references and account digits; a search engine must never get one.
+      const query = (input as { query?: unknown } | null)?.query;
+      if (typeof query === "string" && redactIdentifiers(query) !== query) return { allow: false, reason: "a web search can't contain a UPI id, account, phone or reference number" };
       turn.webSearches++;
       return { allow: true };
     }

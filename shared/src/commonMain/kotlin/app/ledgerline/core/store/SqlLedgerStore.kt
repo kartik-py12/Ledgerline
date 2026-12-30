@@ -25,6 +25,8 @@ import app.ledgerline.db.LedgerDb
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -223,8 +225,16 @@ class SqlLedgerStore(private val db: LedgerDb) : LedgerStore {
         db.settingQueries.putSetting(KEY_CHECKS, json.encodeToString(ListSerializer(BalanceCheck.serializer()), all))
     }
 
+    override fun suggestedCategories(): Map<String, String> =
+        db.settingQueries.getSetting(KEY_SUGGESTED).executeAsOneOrNull()?.let { json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), it) } ?: emptyMap()
+
+    override fun setSuggestedCategories(all: Map<String, String>) {
+        db.settingQueries.putSetting(KEY_SUGGESTED, json.encodeToString(MapSerializer(String.serializer(), String.serializer()), all))
+    }
+
     companion object {
         const val KEY_MONEY = "money_settings"
         const val KEY_CHECKS = "balance_checks"
+        const val KEY_SUGGESTED = "suggested_categories"
     }
 }

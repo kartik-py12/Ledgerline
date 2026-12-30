@@ -9,6 +9,7 @@ import app.ledgerline.core.store.LedgerBook
 import app.ledgerline.hub.WhatIfResult
 import app.ledgerline.hub.replica.PlanBill
 import app.ledgerline.hub.replica.ReplicaAccount
+import app.ledgerline.hub.replica.ReplicaCategory
 import app.ledgerline.hub.replica.ReplicaGoal
 import app.ledgerline.hub.replica.ReplicaMonthAgg
 import app.ledgerline.hub.replica.ReplicaPlan
@@ -23,19 +24,13 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Builds the minimised replica (hub-architecture.md section 9) from the phone's ledger.
+ * Builds the Mac's replica (hub-architecture.md section 9) from the phone's ledger: everything the owner
+ * has, so their assistant can answer anything about it.
  *
- * - Transaction ids are replaced by keyed hashes. The ledger's own ids derive from evidence
- *   fingerprints, which can be brute-forced back to a UTR; the Mac gets HMAC(installKey, id)
- *   instead, stable across syncs so updates and deletes line up. [ReplicaResult.txnIdOf] maps them
- *   back when an insight card refers to a transaction.
- * - The payee shown is a display name built from the counterparty after identifiers were removed
- *   (a raw "chai.wala@okaxis" would otherwise turn into the words "Chai Wala Okaxis"), by
- *   [Payees.scrub], the same scrub the watch and the payment notification use. A person (a friend
- *   paid over UPI) never goes by name: only a stable pseudonym in personLabel ([Payees.forMac]).
- * - Nothing from Transaction.vpa, utr, accountId (beyond the account's nickname), evidenceIds or
- *   note is read.
- * - 18 months in detail; older months go as per-category monthly totals.
+ * - Transaction ids are keyed hashes, the same ones the watch gets, stable across syncs so updates and
+ *   deletes line up. [ReplicaResult.txnIdOf] maps them back when the Mac refers to a transaction.
+ * - The payee is the readable name; the UPI id, bank reference and the owner's note travel in fields of their own.
+ * - Ten years in detail; anything older goes as per-category monthly totals.
  */
 class ReplicaMapper(
     /**
@@ -44,9 +39,9 @@ class ReplicaMapper(
      */
     installKey: () -> ByteArray,
     private val zone: TimeZone = TimeZone.of(app.ledgerline.core.time.Days.DEFAULT_ZONE),
-    private val detailDays: Int = 548,
+    private val detailDays: Int = 3650,
 ) {
-    constructor(installKey: ByteArray, zone: TimeZone = TimeZone.of(app.ledgerline.core.time.Days.DEFAULT_ZONE), detailDays: Int = 548) :
+    constructor(installKey: ByteArray, zone: TimeZone = TimeZone.of(app.ledgerline.core.time.Days.DEFAULT_ZONE), detailDays: Int = 3650) :
         this({ installKey }, zone, detailDays)
 
     // lazy rethrows and tries again on the next use when the provider throws.
@@ -79,7 +74,6 @@ class ReplicaMapper(
             if (t.occurredAt < cutoff) { old += t; continue }
             val id = opaqueTxnId(t.id)
             back[id] = t.id
-            val payee = Payees.forMac(t, t.categoryId?.let { categories[it] }, ::opaqueTxnId)
             recent += ReplicaTransaction(
                 id = id,
                 ts = t.occurredAt,
@@ -92,11 +86,16 @@ class ReplicaMapper(
                 },
                 accountAlias = t.accountId?.let { accountNames[it] },
                 category = t.categoryId?.let { categories[it]?.name },
-                merchant = payee.merchant,
-                personLabel = payee.personLabel,
+                merchant = Payees.scrub(t.counterparty) ?: t.counterparty,
                 method = if (t.vpa != null) "upi" else null,
                 confidence = t.confidence,
                 splitId = t.splitId,
+                goalId = t.goalId,
+                upiId = t.vpa,
+                reference = t.utr,
+                note = t.note,
+                seenIn = book.ledger.evidenceOf(t.id).map { it.source.name }.distinct().sorted(),
+                needsReview = t.needsReview,
             )
         }
 
@@ -124,9 +123,10 @@ class ReplicaMapper(
                 ReplicaAccount(
                     id = a.id, alias = a.name,
                     kind = when (a.kind) { AccountKind.BANK -> "bank"; AccountKind.CARD -> "card"; AccountKind.WALLET -> "wallet"; AccountKind.CASH -> "cash" },
-                    balancePaise = balances[a.id], asOf = now,
+                    balancePaise = balances[a.id], asOf = now, last4 = a.last4,
                 )
             },
+            categories = inputs.categories.map { ReplicaCategory(it.id, it.name, it.kind.name, it.monthlyBudgetPaise) },
             monthAggs = monthAggs(old, categories.mapValues { it.value.name }),
             plan = ReplicaPlan(
                 asOf = now,

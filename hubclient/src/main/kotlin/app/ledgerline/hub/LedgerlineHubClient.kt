@@ -401,7 +401,7 @@ class LedgerlineHubClient(
             is LedgerIn.CaptureReadFailed -> complete(ev.id, ev)
             is LedgerIn.WhatIfRequest -> scope.launch { answerWhatIf(ev) }
             is LedgerIn.HubError -> onHubError(ev)
-            is LedgerIn.Other -> Unit
+            is LedgerIn.Categories, is LedgerIn.Other -> Unit
         }
     }
 
@@ -531,6 +531,7 @@ class LedgerlineHubClient(
         if (!ensureConnected()) return SyncOutcome.Failed(offlineCode())
         while (syncReplies.tryReceive().isSuccess) Unit
         syncActive = true
+        var sent = false
         try {
             syncEngine.sync(snapshot, object : SyncTransport {
                 override suspend fun exchange(message: JsonObject): LedgerIn.SyncState {
@@ -538,14 +539,15 @@ class LedgerlineHubClient(
                     return withTimeoutOrNull(syncReplyTimeoutMs) { syncReplies.receive() }
                         ?: LedgerIn.SyncState(null, ok = false, haveSeq = -1, error = "timeout")
                 }
-            }, forceSnapshot, anomalies)
+            }, forceSnapshot, anomalies).also { sent = it is SyncOutcome.Done && it.opsSent > 0 }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             SyncOutcome.Failed(e.message ?: "sync failed")
         } finally {
             syncActive = false
-            lingerUntil = maxOf(lingerUntil, now() + 10_000)
+            // The worker goes through new payments right after a sync; stay for what it finds.
+            lingerUntil = maxOf(lingerUntil, now() + if (sent) lingerMs else 10_000)
         }
     }
 

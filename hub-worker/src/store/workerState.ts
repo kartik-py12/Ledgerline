@@ -25,6 +25,8 @@ export interface DailyUsage {
   day: string;
   asks: number;
   jobs: number;
+  /** Background runs over new payments ({@link PersistedState.reviewed}). */
+  reviews: number;
   eventCards: number;
   /** Payment texts read (the only trace a read leaves). */
   reads: number;
@@ -44,12 +46,16 @@ export interface PersistedState {
   budgetPausedUntil: number | null;
   lastRun: Record<string, number>;
   lastTickAt: number | null;
+  /** Payments the assistant has gone through (a payment whose payee became known counts as new). */
+  reviewed: string[];
+  /** Categories it chose, by payment, until the phone's ledger shows one. */
+  assigned: Record<string, string>;
 }
 
 export function initialState(): PersistedState {
   return {
     epoch: { epoch: 0, sessionId: null, startedAt: 0, systemPrompt: null, model: null, lastContextTokens: 0, costUsd: 0, compacted: false, previous: [] },
-    usage: { day: "", asks: 0, jobs: 0, eventCards: 0, reads: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    usage: { day: "", asks: 0, jobs: 0, reviews: 0, eventCards: 0, reads: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
     limitedUntil: null,
     limitKind: null,
     authNeeded: false,
@@ -57,6 +63,8 @@ export function initialState(): PersistedState {
     budgetPausedUntil: null,
     lastRun: {},
     lastTickAt: null,
+    reviewed: [],
+    assigned: {},
   };
 }
 
@@ -95,7 +103,7 @@ export class WorkerStateStore {
   /** Daily counters for local day `day`, reset when the day changes. */
   usageFor(day: string): DailyUsage {
     const s = this.get();
-    if (s.usage.day !== day) s.usage = { day, asks: 0, jobs: 0, eventCards: 0, reads: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+    if (s.usage.day !== day) s.usage = { day, asks: 0, jobs: 0, reviews: 0, eventCards: 0, reads: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
     return s.usage;
   }
 

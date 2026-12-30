@@ -14,6 +14,7 @@ import app.ledgerline.hub.AskMode
 import app.ledgerline.hub.HubStatus
 import app.ledgerline.hub.HubUiState
 import app.ledgerline.hub.InsightCard
+import app.ledgerline.hub.LedgerIn
 import app.ledgerline.hub.LedgerlineHubClient
 import app.ledgerline.hub.WhatIfResult
 import app.ledgerline.hub.replica.SyncOutcome
@@ -85,9 +86,9 @@ interface AppModel {
 
 /**
  * Glue between the ledger writer, the hub client and the watch: after each burst of writes it
- * refreshes the UI snapshot, pushes changed payloads to the watch, and syncs the Mac replica when
- * enough has changed (section 5: after >= [syncEveryTxns] new transactions; WorkManager covers the
- * 2-hourly sync, and the app syncs on open).
+ * refreshes the UI snapshot, pushes changed payloads to the watch, and syncs what changed to the Mac,
+ * so the assistant hears of a payment within seconds (WorkManager covers a Mac that was away).
+ * Categories the assistant chose come back the same way and fill the blanks here.
  */
 @OptIn(FlowPreview::class)
 class AppController(
@@ -100,11 +101,12 @@ class AppController(
     private val now: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
     private val debounceMs: Long = 1_200,
-    private val syncEveryTxns: Int = 10,
     /** Where answers to held asks go once the Mac is back (a phone notification). */
     private val onHeldAnswer: (HeldAsks.Held, AskEvent) -> Unit = { _, _ -> },
     /** New captured payments for the phone notification that bridges to the watch. */
     private val onPayments: (PaymentAlerts.Batch) -> Unit = {},
+    /** Something the assistant wants the owner to know (a phone notification). */
+    private val onInsights: (List<InsightCard>) -> Unit = {},
     /** Wait this long past a pause's end before republishing (clock skew between timers). */
     private val pauseSlackMs: Long = 1_000,
     private val days: app.ledgerline.core.time.Days = app.ledgerline.core.time.Days(),
@@ -117,8 +119,7 @@ class AppController(
 
     private val sent = HashMap<String, String>() // watch path -> hash of last payload
     private val publishLock = Mutex()
-    @Volatile private var txnsAtLastSync = -1
-    @Volatile private var lastTxnCount = 0
+    @Volatile private var syncedVersion = -1L
 
     fun start() {
         scope.launch { writer.version.debounce(debounceMs).collect { refresh() } }
@@ -127,6 +128,15 @@ class AppController(
                 _snapshot.value = _snapshot.value.copy(hub = s, insights = i)
                 publishWatch(only = setOf(WatchPaths.TODAY, WatchPaths.INSIGHTS))
                 if (s.state.canAsk && s.live) drainHeld()
+            }
+        }
+        scope.launch {
+            hub.events.collect { ev ->
+                when (ev) {
+                    is LedgerIn.Categories -> takeCategories(ev.items)
+                    is LedgerIn.InsightsPush -> if (ev.cards.isNotEmpty()) onInsights(ev.cards)
+                    else -> Unit
+                }
             }
         }
         capture.onChange { scope.launch { onCaptureChanged() } }
@@ -184,22 +194,39 @@ class AppController(
                 needsReview = txns.count { it.needsReview },
                 goals = b.store.goals(),
                 wishPlans = b.wishlistPlan(t),
-            ) to txns.size
+            )
         }
-        lastTxnCount = s.second
-        _snapshot.value = s.first.copy(hub = hub.status.value, insights = hub.insights.value, capture = capture.state(t), lastSync = _snapshot.value.lastSync)
+        _snapshot.value = s.copy(hub = hub.status.value, insights = hub.insights.value, capture = capture.state(t), lastSync = _snapshot.value.lastSync)
         publishWatch()
         maybeSync()
     }
 
     private suspend fun maybeSync() {
         if (!hub.isPaired) return
-        if (txnsAtLastSync >= 0 && lastTxnCount - txnsAtLastSync < syncEveryTxns) return
+        if (syncedVersion == writer.version.value) return
         if (!hub.status.value.state.canAsk && hub.status.value.live) return
         scope.launch { syncNow() }
     }
 
+    /** [items]: replica id to category name. Unknown ids and names are skipped; the owner's choices are never touched. */
+    private suspend fun takeCategories(items: Map<String, String>) {
+        try {
+            val changed = writer.write { b ->
+                val ids = b.store.categories().associate { it.name to it.id }
+                b.suggestCategories(
+                    b.ledger.transactions().mapNotNull { t -> items[mapper.opaqueTxnId(t.id)]?.let(ids::get)?.let { t.id to it } }.toMap(),
+                )
+            }
+            log("assistant sorted $changed payments")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("categories not saved (${e::class.simpleName}); the Mac sends them again")
+        }
+    }
+
     override suspend fun syncNow(force: Boolean): SyncOutcome {
+        val version = writer.version.value
         val result = try {
             val r = writer.read { mapper.map(it, now()) }
             hub.sync(r.snapshot, forceSnapshot = force)
@@ -208,7 +235,7 @@ class AppController(
         } catch (e: Exception) {
             SyncOutcome.Failed(e.message ?: "sync failed")
         }
-        if (result is SyncOutcome.Done) txnsAtLastSync = lastTxnCount
+        if (result is SyncOutcome.Done) syncedVersion = version
         log("hub sync: ${result::class.simpleName}")
         _snapshot.value = _snapshot.value.copy(lastSync = result)
         return result

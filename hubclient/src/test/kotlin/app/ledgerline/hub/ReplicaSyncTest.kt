@@ -152,7 +152,7 @@ class ReplicaSyncTest {
         assertFalse(store.state.needsEnable)
     }
 
-    @Test fun nothingIdentifierShapedLeavesThePhone() = runBlocking {
+    @Test fun textsAreSentWholeOnOneCleanLine() = runBlocking {
         val fake = FakeReplica()
         val t = Transport(fake)
         val nasty = ReplicaSnapshot(
@@ -166,11 +166,11 @@ class ReplicaSyncTest {
         )
         ReplicaSyncEngine(MemoryReplicaStateStore(), now = { base }).sync(nasty, t)
         val all = fake.rows.values.joinToString("\n") { it.toString() }
-        assertFalse(all, all.contains("@okaxis"))
-        assertFalse(all, all.contains("123456789012"))
-        assertFalse(all, all.contains("XX1234"))
-        assertFalse(all, all.contains("9876543210"))
-        assertFalse(all, all.contains("bike.shop@"))
+        assertTrue(all, all.contains("@okaxis"))
+        assertTrue(all, all.contains("123456789012"))
+        assertTrue(all, all.contains("XX1234"))
+        assertTrue(all, all.contains("9876543210"))
+        assertTrue(all, all.contains("bike.shop@"))
         assertFalse(all, all.contains("\u202e"))
         assertEquals(0, fake.forbiddenSeen)
         assertEquals("Rent to landlord", fake.rows["transaction/t4"]!!["merchant"]!!.jsonPrimitive.content)
@@ -183,7 +183,7 @@ class ReplicaSyncTest {
     @Test fun minimiserRefusesForbiddenKeys() {
         val bad = kotlinx.serialization.json.buildJsonObject {
             put("id", kotlinx.serialization.json.JsonPrimitive("x"))
-            put("nested", kotlinx.serialization.json.buildJsonObject { put("utr", kotlinx.serialization.json.JsonPrimitive("1")) })
+            put("nested", kotlinx.serialization.json.buildJsonObject { put("upiPin", kotlinx.serialization.json.JsonPrimitive("1")) })
         }
         assertTrue(runCatching { Minimiser.assertClean(bad) }.isFailure)
         assertEquals("ok", Minimiser.line("  ok  ", 10))

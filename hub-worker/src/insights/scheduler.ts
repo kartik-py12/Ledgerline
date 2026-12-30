@@ -79,6 +79,9 @@ export interface SchedulerDeps {
   seq(): number;
   /** False while Mac AI is off or not ready; ticks then do nothing. */
   enabled(): boolean;
+  hasPayments(): boolean;
+  /** Goes through new payments that a failed or skipped run left behind. */
+  review?(): void;
 }
 
 export class Scheduler {
@@ -121,7 +124,8 @@ export class Scheduler {
   }
 
   private async tickInner(): Promise<string[]> {
-    if (!this.d.enabled()) return [];
+    // Before the first payments arrive a brief could only say that there is nothing to say.
+    if (!this.d.enabled() || !this.d.hasPayments()) return [];
     const ran: string[] = [];
     const now = this.d.clock.now();
     for (const job of JOBS) {
@@ -140,6 +144,7 @@ export class Scheduler {
       if (out && !isNothingNew(out)) await this.emit(cardFromOutcome(job.kind, out, this.d.clock.now(), this.d.seq(), {}, job.ttlHours));
     }
     await this.d.state.update((s) => void (s.lastTickAt = now));
+    this.d.review?.();
     return ran;
   }
 

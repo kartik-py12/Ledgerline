@@ -41,38 +41,12 @@ import org.junit.Test
 import java.util.concurrent.Executors
 
 /**
- * Review findings 16 and 17: one payee minimiser for the Mac, the watch and the notification. Friends
- * never reach the Mac by name (a stable pseudonym instead), and the watch gets scrubbed payees and
- * opaque ids, never ledger ids derived from a UTR.
+ * The Mac's copy carries everything about a payment; the watch and the notification get scrubbed payees
+ * and opaque ids, never ledger ids derived from a UTR.
  */
 class PayeesTest {
     private val now = 1_798_436_700_000L
     private val mapper = ReplicaMapper(ByteArray(32) { 5 })
-    private fun txn(cp: String?, vpa: String?, cat: String?, dir: Direction = Direction.DEBIT) =
-        Transaction("txn_1", dir, 500_00, null, cp, vpa, cat, now, null, TxnStatus.CONFIRMED, 0.7, listOf("e1"), false)
-    private fun cat(id: String?) = Categories.defaults.firstOrNull { it.id == id }
-
-    @Test fun friendsGoToTheMacAsAStablePseudonym() {
-        val asha = txn("Asha Verma", "asha.verma@okicici", Categories.PEOPLE)
-        val a = Payees.forMac(asha, cat(asha.categoryId), mapper::opaqueTxnId)
-        assertNull(a.merchant)
-        assertTrue(a.personLabel!!.matches(Regex("Person [0-9a-f]{4}")))
-        assertEquals("stable across syncs", a, Payees.forMac(asha.copy(id = "txn_2"), cat(asha.categoryId), mapper::opaqueTxnId))
-        // The same friend paying back gets the same label.
-        assertEquals(a.personLabel, Payees.forMac(txn("ASHA VERMA", "asha.verma@okicici", null, Direction.CREDIT), null, mapper::opaqueTxnId).personLabel)
-        // Uncategorised UPI to a personal-looking name: a person too.
-        assertNull(Payees.forMac(txn("Ravi Nair", "ravi.nair@okhdfcbank", null), null, mapper::opaqueTxnId).merchant)
-        // A bare UPI id: no name to show, and a person label, not the handle.
-        val bare = Payees.forMac(txn("ravi.k@okicici", "ravi.k@okicici", null), null, mapper::opaqueTxnId)
-        assertNull(bare.merchant); assertTrue(bare.personLabel!!.startsWith("Person "))
-    }
-
-    @Test fun businessesKeepTheirNames() {
-        assertEquals(Payees.ForMac("Chai Point", null), Payees.forMac(txn("CHAI POINT", "chaipoint@okaxis", Categories.FOOD), cat(Categories.FOOD), mapper::opaqueTxnId))
-        assertEquals("Campus Canteen", Payees.forMac(txn("Campus Canteen", "campus.canteen@okaxis", null), null, mapper::opaqueTxnId).merchant)
-        assertEquals("Fresh Mart", Payees.forMac(txn("Fresh Mart", "paytmqr28100505@paytm", null), null, mapper::opaqueTxnId).merchant)
-        assertEquals("Netflix", Payees.forMac(txn("Netflix", null, null), null, mapper::opaqueTxnId).merchant)
-    }
 
     @Test fun oneScrubEverywhere() {
         assertEquals("Beach Shack", Payees.scrub("BEACH SHACK chai.wala@okaxis"))
@@ -93,12 +67,15 @@ class PayeesTest {
         return b
     }
 
-    @Test fun theReplicaNeverCarriesAFriendsName() {
-        val snap = mapper.map(book(), now).snapshot
-        val json = snap.toString() // every field of every row
-        assertFalse(json, json.contains("Asha") || json.contains("Verma", ignoreCase = true))
-        assertFalse(json.contains("612345678901"))
-        assertTrue(snap.transactions.any { it.personLabel?.startsWith("Person ") == true })
+    @Test fun theMacGetsEverythingAboutAPayment() {
+        val b = book()
+        val asha = b.ledger.transactionForEvidence("e1")!!
+        b.edit(asha.id, mapOf(TxnFields.NOTE to "Concert tickets"), now)
+        val snap = mapper.map(b, now).snapshot
+        val t = snap.transactions.single { it.id == mapper.opaqueTxnId(asha.id) }
+        assertEquals(listOf("Asha Verma", "asha.verma@okicici", "612345678901", "Concert tickets", "People"), listOf(t.merchant, t.upiId, t.reference, t.note, t.category))
+        assertEquals(listOf("NOTIFICATION"), t.seenIn)
+        assertTrue(snap.categories.any { it.name == "Own transfers" && it.kind == "TRANSFER" })
     }
 
     @Test fun theWatchGetsOpaqueIdsAndScrubbedPayees() = runBlocking {

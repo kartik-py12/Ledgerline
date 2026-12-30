@@ -1,7 +1,7 @@
 {
   "name": "ledgerline-hub-worker",
   "version": "0.1.0",
-  "description": "Ledgerline worker for the Wristline hub: minimised replica, single money assistant, insights.",
+  "description": "Ledgerline worker for the Wristline hub: encrypted ledger copy, single money assistant, insights.",
   "type": "module",
   "private": true,
   "license": "UNLICENSED",

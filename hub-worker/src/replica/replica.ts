@@ -1,5 +1,5 @@
 /**
- * The minimised replica of the phone's ledger (hub-architecture.md §4, §9).
+ * The replica of the phone's ledger (hub-architecture.md §4, §9).
  *
  * At rest: a node:sqlite file whose rows are AES-GCM sealed with the DEK (one blob per entity
  * row). node:sqlite has no SQLCipher, so encryption is per row rather than per page; only the
@@ -20,7 +20,7 @@ import { MASKED_ACCOUNT_RE, VPA_RE } from "../util/text.js";
 import { monthKey } from "../util/tz.js";
 import {
   ENTITY_SCHEMAS, PlanSchema, REPLICA_SCHEMA, forbiddenKeysIn, isEntity,
-  type Account, type EntityName, type Goal, type MonthAgg, type Plan, type Pocket, type SplitBalance, type Txn, type Wish,
+  type Account, type Category, type EntityName, type Goal, type MonthAgg, type Plan, type Pocket, type SplitBalance, type Txn, type Wish,
 } from "./schema.js";
 import { resolvePeriod, type PeriodInput } from "./period.js";
 
@@ -74,7 +74,7 @@ export function idLooksLikeIdentifier(id: string): boolean {
 }
 
 /** Row context for the blob's AAD. */
-const rowContext = (entity: string, id: string) => `${entity}:${id}`;
+export const rowContext = (entity: string, id: string) => `${entity}:${id}`;
 const metaContext = (k: string) => `meta:${k}`;
 
 export class SyncError extends Error {
@@ -93,6 +93,7 @@ export class Replica {
     pocket: new Map<string, Pocket>(),
     split_balance: new Map<string, SplitBalance>(),
     month_agg: new Map<string, MonthAgg>(),
+    category: new Map<string, Category>(),
   };
   private plan: Plan | null = null;
   private state: SyncState = { haveSeq: 0, schema: REPLICA_SCHEMA, sessionFrom: null, snapshot: false, lastSyncAt: null };
@@ -138,7 +139,9 @@ export class Replica {
       if (data?.id !== r.id) throw new SealError(`replica row ${r.entity} does not match its entity and id`);
       const clean = this.withSafeIds(r.entity, data);
       if (legacy || clean.replaced) reseal.push({ entity: r.entity, oldId: r.id, data });
-      this.putMem(r.entity, clean.data as never);
+      // Saved by a build with fewer fields: the schema fills in what it didn't know.
+      const full = ENTITY_SCHEMAS[r.entity].safeParse(clean.data);
+      this.putMem(r.entity, (full.success ? full.data : clean.data) as never);
     }
     const st = this.disk.prepare("SELECT blob FROM meta WHERE k = 'state'").get() as { blob: string } | undefined;
     if (st) this.state = { ...this.state, ...this.openMeta<SyncState>("state", st.blob), sessionFrom: null };
@@ -385,7 +388,7 @@ export class Replica {
     return { transaction: n, ...Object.fromEntries(Object.entries(this.maps).map(([k, m]) => [k, m.size])) };
   }
 
-  summary(period: PeriodInput, groupBy: GroupBy, now: number): { range: { from: number; to: number; label: string }; rows: SummaryRow[]; totals: SummaryRow; pendingPaise: number; failedCount: number } {
+  summary(period: PeriodInput, groupBy: GroupBy, now: number): { range: { from: number; to: number; label: string }; rows: SummaryRow[]; totals: SummaryRow; pendingPaise: number; failedCount: number; spentPaise: number; incomePaise: number } {
     const range = resolvePeriod(period, now, this.zone);
     const rows = this.mem
       .prepare("SELECT data FROM txn WHERE ts >= ? AND ts < ?")
@@ -394,6 +397,8 @@ export class Replica {
     const totals: SummaryRow = { key: "total", debitPaise: 0, creditPaise: 0, count: 0 };
     let pendingPaise = 0;
     let failedCount = 0;
+    let spentPaise = 0;
+    let incomePaise = 0;
     for (const r of rows) {
       const t = JSON.parse(r.data) as Txn;
       if (t.status === "failed") {
@@ -406,6 +411,8 @@ export class Replica {
       }
       const key = this.groupKey(t, groupBy);
       const g = groups.get(key) ?? { key, debitPaise: 0, creditPaise: 0, count: 0 };
+      if (this.isSpending(t)) spentPaise += t.amountPaise;
+      if (this.isIncome(t)) incomePaise += t.amountPaise;
       if (t.direction === "debit") {
         g.debitPaise += t.amountPaise;
         totals.debitPaise += t.amountPaise;
@@ -435,7 +442,21 @@ export class Replica {
       }
     }
     const out = [...groups.values()].sort((a, b) => b.debitPaise - a.debitPaise || b.creditPaise - a.creditPaise || a.key.localeCompare(b.key));
-    return { range, rows: out, totals, pendingPaise, failedCount };
+    return { range, rows: out, totals, pendingPaise, failedCount, spentPaise, incomePaise };
+  }
+
+  private kindOf(t: Txn): Category["kind"] | null {
+    return t.category ? ([...this.maps.category.values()].find((c) => c.name === t.category)?.kind ?? null) : null;
+  }
+
+  /** Money that left for good: not a move between the owner's own accounts, not savings. */
+  isSpending(t: Txn): boolean {
+    const k = this.kindOf(t);
+    return t.status === "success" && t.direction === "debit" && k !== "TRANSFER" && k !== "SAVING";
+  }
+
+  isIncome(t: Txn): boolean {
+    return t.status === "success" && t.direction === "credit" && this.kindOf(t) !== "TRANSFER";
   }
 
   private groupKey(t: Txn, g: GroupBy): string {
@@ -479,7 +500,7 @@ export class Replica {
     maxPaise?: number;
     limit?: number;
   }, now: number): Txn[] {
-    const range = resolvePeriod(f.period ?? "last_30d", now, this.zone);
+    const range = resolvePeriod(f.period ?? "all", now, this.zone);
     const where: string[] = ["ts >= ?", "ts < ?"];
     const args: Array<string | number> = [range.from, range.to];
     if (f.category) {
@@ -487,7 +508,8 @@ export class Replica {
       args.push(f.category);
     }
     if (f.merchantContains) {
-      where.push("instr(lower(merchant), lower(?)) > 0");
+      // Anything the owner might call it: the shop or person, the UPI id, the reference or their own note.
+      where.push("instr(lower(ifnull(merchant,'') || ' ' || ifnull(person,'') || ' ' || ifnull(json_extract(data,'$.upiId'),'') || ' ' || ifnull(json_extract(data,'$.reference'),'') || ' ' || ifnull(json_extract(data,'$.note'),'')), lower(?)) > 0");
       args.push(f.merchantContains);
     }
     if (f.direction) {
@@ -506,9 +528,24 @@ export class Replica {
       where.push("amount <= ?");
       args.push(f.maxPaise);
     }
-    const limit = Math.min(Math.max(f.limit ?? 20, 1), 50);
+    const limit = Math.min(Math.max(f.limit ?? 20, 1), 200);
     const rows = this.mem.prepare(`SELECT data FROM txn WHERE ${where.join(" AND ")} ORDER BY ts DESC LIMIT ${limit}`).all(...args) as Array<{ data: string }>;
     return rows.map((r) => JSON.parse(r.data) as Txn);
+  }
+
+  /** Every payment, oldest first. */
+  allTransactions(): Txn[] {
+    const rows = this.mem.prepare("SELECT data FROM txn ORDER BY ts").all() as Array<{ data: string }>;
+    return rows.map((r) => JSON.parse(r.data) as Txn);
+  }
+
+  transaction(id: string): Txn | null {
+    const r = this.mem.prepare("SELECT data FROM txn WHERE id = ?").get(id) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as Txn) : null;
+  }
+
+  categoryList(): Category[] {
+    return [...this.maps.category.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
   goals(): Goal[] {

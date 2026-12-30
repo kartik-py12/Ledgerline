@@ -162,7 +162,7 @@ test("device connect gets state, sync position and pending insights; ack, log pa
     const o = h.worker.internals!;
     const card = cardFromOutcome("digest", { card: { speech: "Fine day.", display: { title: "Morning", lines: [], numbers: [] }, followUp: null, sources: [], proposals: [], unverified: false }, proposals: [], durationMs: 1, tools: [] }, T0, 15);
     await o.insights.add(card, T0);
-    await o.notes.append("Saving for a trip in March", T0);
+    await o.notes.write("Saving for a trip in March", T0);
     h.connect(PHONE);
     const push = await h.waitFor((m) => m.msg.t === "insights.push");
     assert.equal(push.msg.cards[0].id, card.id);
@@ -230,7 +230,7 @@ test("no token → auth_needed; set-token + admin.reload → working", async () 
 test("off switch: wipes the Mac copy and Keychain items, gives a receipt, stays off; re-enable resyncs from zero", async () => {
   const rt = new FakeRuntime();
   rt.fallback = async (c) => {
-    await c.ledger("notes_append", { text: "Prefers short answers" });
+    await c.ledger("memory_write", { markdown: "Prefers short answers" });
     await c.respond({ speech: "Okay.", display: { title: "Okay", lines: [], numbers: [] } });
   };
   const h = await harness(rt);

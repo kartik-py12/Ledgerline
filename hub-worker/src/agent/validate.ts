@@ -22,7 +22,7 @@ export const RESPOND_MAX_ATTEMPTS = 3;
 export const UNVERIFIED_SPEECH = "I couldn't double-check the numbers for that, so I've left them off. The card shows what I could verify.";
 
 export const RespondShape = {
-  speech: z.string().min(1).max(400).describe("What the watch or phone says aloud: at most 2 sentences and 35 words, amounts rounded (₹30k, ₹420), no lists, no links, no markdown."),
+  speech: z.string().min(1).max(600).describe("What the watch or phone says aloud: at most 3 sentences and 60 words, no lists, no links, no markdown."),
   display: z
     .object({
       title: z.string().min(1).max(40),
@@ -33,7 +33,7 @@ export const RespondShape = {
             .object({
               label: z.string().min(1).max(30),
               paise: z.number().int(),
-              source: z.string().min(1).max(64).describe("resultId (res_N) or tool_use id of the tool result in THIS turn that contains this exact paise value"),
+              source: z.string().min(1).max(64).describe("\"now\" for a figure from the briefing, or the resultId (res_N) of the tool result in THIS turn that contains this exact paise value"),
             })
             .strict(),
         )
@@ -78,6 +78,7 @@ function leadIn(folded: string, index: number): string {
 /** Problems with the amounts in one piece of text (speech, title, a line, the follow-up). */
 function textProblems(text: string, cited: readonly Cited[], ledgerValues: Set<number>): string[] {
   const problems = numberWordProblems(text);
+  if (/\b(million|billion|mn|bn)s?\b/i.test(text)) problems.push("amounts use thousand, lakh and crore, never million or billion");
   const folded = foldText(text);
   const untraced: string[] = [];
   const asOwnMoney: string[] = [];
@@ -171,7 +172,7 @@ export function validateRespond(raw: unknown, turn: TurnContext, attempt: number
 
 function toCard(r: RespondInput, unverified: boolean): AnswerCard {
   return {
-    speech: cleanLine(r.speech, 400),
+    speech: cleanLine(r.speech, 600),
     display: {
       title: cleanLine(r.display.title, 40),
       lines: r.display.lines.map((l) => cleanLine(l, 60)).filter(Boolean),

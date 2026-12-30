@@ -1,27 +1,27 @@
 /**
- * Entities of the minimised replica (hub-architecture.md §9 "Sent"). Anything else the phone
- * might send is dropped by the schema (zod strips unknown keys); identifier-shaped text inside
- * allowed fields (VPAs, long digit runs, masked account numbers) is redacted on the way in.
+ * What the phone sends (hub-architecture.md §9 "Sent"): the owner's whole ledger, names, UPI ids and
+ * references included, because the assistant is theirs and answers only them. Secrets that open an
+ * account (a PIN, password, one-time code, CVV) and raw screen, mail or location data have no field
+ * here and are dropped (zod strips unknown keys) and counted if they ever arrive.
  * Money is integer paise; time is epoch millis UTC.
  */
 import { z } from "zod";
-import { cleanLine, redactIdentifiers } from "../util/text.js";
+import { cleanLine } from "../util/text.js";
 
 export const REPLICA_SCHEMA = 1;
 
-/** Field names that §9 says never leave the phone. Their presence is counted and reported. */
+/** Field names that never leave the phone. Their presence is counted and reported. */
 export const FORBIDDEN_KEYS = new Set([
-  "utr", "vpa", "upiId", "accountNumber", "account_number", "accountNo", "last4", "accountLast4", "ifsc",
-  "phone", "phoneNumber", "mobile", "email", "rawExcerpt", "raw", "rawText", "notificationText", "screenText",
-  "evidence", "evidenceIds", "sourceRef", "gmail", "location", "lat", "lng", "contactId",
+  "pin", "upiPin", "password", "otp", "cvv", "rawExcerpt", "raw", "rawText", "notificationText", "screenText",
+  "location", "lat", "lng",
 ]);
 
 const paise = z.number().int().min(-1e13).max(1e13);
 const posPaise = z.number().int().min(0).max(1e13);
 const ms = z.number().int().min(0).max(8.64e15);
 
-/** Text from the phone that might carry payee-chosen content: one line, capped, identifiers redacted. */
-const text = (max: number) => z.preprocess((v) => (typeof v === "string" ? cleanLine(redactIdentifiers(v), max) : v), z.string().max(max + 1));
+/** Text from the phone that might carry payee-chosen content: one line, capped. */
+const text = (max: number) => z.preprocess((v) => (typeof v === "string" ? cleanLine(v, max) : v), z.string().max(max + 1));
 const optText = (max: number) => text(max).nullish().transform((v) => (v ? v : null));
 
 export const TransactionSchema = z.object({
@@ -40,6 +40,15 @@ export const TransactionSchema = z.object({
   tags: z.array(text(24)).max(8).default([]),
   confidence: z.number().min(0).max(1).default(0.7),
   splitId: z.string().max(64).nullish().transform((v) => v ?? null),
+  goalId: z.string().max(64).nullish().transform((v) => v ?? null),
+  /** The other side's UPI id and the bank's reference (UTR), as the bank gave them. */
+  upiId: optText(80),
+  reference: optText(40),
+  note: optText(200),
+  /** Where it was seen: SMS, EMAIL, SCREEN, NOTIFICATION, MANUAL... */
+  seenIn: z.array(text(24)).max(12).default([]),
+  /** Ledgerline isn't sure about this one yet. */
+  needsReview: z.boolean().default(false),
 });
 export type Txn = z.infer<typeof TransactionSchema>;
 
@@ -80,6 +89,7 @@ export const AccountSchema = z.object({
   kind: z.enum(["bank", "card", "wallet", "credit_line", "cash"]).default("bank"),
   balancePaise: paise.nullish().transform((v) => v ?? null),
   asOf: ms.nullish().transform((v) => v ?? null),
+  last4: optText(8),
 });
 export type Account = z.infer<typeof AccountSchema>;
 
@@ -108,6 +118,15 @@ export const MonthAggSchema = z.object({
 });
 export type MonthAgg = z.infer<typeof MonthAggSchema>;
 
+/** Every category the owner has. SPEND counts as spending; INCOME, TRANSFER and SAVING don't. */
+export const CategorySchema = z.object({
+  id: z.string().min(1).max(64),
+  name: text(32),
+  kind: z.enum(["SPEND", "INCOME", "TRANSFER", "SAVING"]).default("SPEND"),
+  monthlyBudgetPaise: posPaise.nullish().transform((v) => v ?? null),
+});
+export type Category = z.infer<typeof CategorySchema>;
+
 export const ENTITY_SCHEMAS = {
   transaction: TransactionSchema,
   goal: GoalSchema,
@@ -116,6 +135,7 @@ export const ENTITY_SCHEMAS = {
   pocket: PocketSchema,
   split_balance: SplitBalanceSchema,
   month_agg: MonthAggSchema,
+  category: CategorySchema,
 } as const;
 export type EntityName = keyof typeof ENTITY_SCHEMAS;
 

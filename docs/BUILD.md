@@ -165,7 +165,7 @@ runs again in `testDebugUnitTest`.
 
 `:appCheck` (`tools/app-check`) does the same for `androidApp/src/main/kotlin` against `android.jar`,
 `:shared`, `:ui`, `:hubclient` and `:androidCheck`'s capture classes, and also **runs `androidApp/src/test`**
-(pure-JVM tests of the ledger writer, replica minimisation, the watch contract on the phone side, the
+(pure-JVM tests of the ledger writer, the replica, the watch contract on the phone side, the
 UI repository with real presenters, split-this and settle-up against a fake sharing server, payment
 notifications, held asks, and `EndToEndTest`: SMS + bank email through parsers, ledger, UI, watch DTOs
 and the Mac replica checked against the hub worker's own rules read from `hub-worker/src`; CI runs the
@@ -210,7 +210,7 @@ Pure Kotlin/JVM, always built. `app.ledgerline.hub.protocol` is the Wristline pr
 vendored under MIT (see `hubclient/NOTICE.md`: source commit, the one added parameter, how to update);
 `testvectors/vectors.json` are Wristline's Node-computed vectors and must keep passing. On top of it:
 `LedgerlineHubClient` (QR pairing, `hub.hello` negotiation, LAN first via mDNS, relay only when the
-owner allows it, asks, insights, what-if answers, off switch, unpair/revoke), the minimised replica
+owner allows it, asks, insights, what-if answers, off switch, unpair/revoke), the replica
 DTOs and sync engine (`replica/`), and the section 10 state machine (`HubState.kt`). It does not
 depend on `:shared` (a JVM module next to the app's Android variant of `:shared` would duplicate
 classes); the app maps its ledger to the replica DTOs (`androidApp/.../logic/ReplicaMapper.kt`).

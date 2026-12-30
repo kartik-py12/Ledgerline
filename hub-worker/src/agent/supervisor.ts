@@ -6,7 +6,7 @@
  *   same question from phone and watch within 10 s, cancel → interrupt().
  * - The main session is one long-lived streaming query, resumed from the encrypted store after a
  *   crash and rotated into a new *epoch* weekly, near the compaction threshold, after a compaction
- *   or a model change. A new epoch is seeded with notes + log digest + plan snapshot.
+ *   or a model change. Every question carries the current briefing and memory.
  * - Scheduled jobs run in separate ephemeral sessions (nothing persisted) with the same locked
  *   configuration.
  * - Guardrails: per-ask step limit, per-run timeout, daily ask/job caps, per-epoch budget,
@@ -26,7 +26,8 @@ import type { AgentEvent, AgentRuntime, AgentSession, SessionSpec, ToolDef } fro
 import { mcpName } from "./runtime.js";
 import { assertToolset, BUILTIN_ALLOWED, ToolsetError, type ToolGateImpl } from "./gate.js";
 import { TurnContext, type AnswerCard, type Proposal, type TurnRef } from "./turn.js";
-import { askMessage, epochSystemPrompt, JOB_RULES, type JobKind } from "./prompt.js";
+import { askMessage, epochSystemPrompt, JOB_RULES, RULES, withContext, type JobKind } from "./prompt.js";
+import { briefing, BRIEFING_ID } from "./briefing.js";
 import { isAuthText, isUsageLimitText } from "./limits.js";
 
 export type Priority = 0 | 1 | 2 | 3;
@@ -108,6 +109,8 @@ interface QueueItem {
   req?: AskRequest;
   requesters: Requester[];
   job?: { kind: JobKind; prompt: string; resolve: (v: Outcome | null) => void };
+  /** Already asked again once, in a new conversation. */
+  retried?: boolean;
 }
 
 interface Run {
@@ -117,6 +120,7 @@ interface Run {
   session: AgentSession;
   isMain: boolean;
   cancelled: boolean;
+  retry?: boolean;
   failure: { code: FailCode; detail?: { until?: number; message?: string } } | null;
   toolNames: Map<string, string>;
   done: (e: Extract<AgentEvent, { type: "result" }> | null) => void;
@@ -146,6 +150,10 @@ export class Supervisor {
    * what that session spent since (review B3).
    */
   private sessionCost = new WeakMap<AgentSession, number>();
+  /** The briefing and memory each session last saw, so an unchanged one isn't repeated. */
+  private told = new WeakMap<AgentSession, { briefing: string; memory: string }>();
+  /** Sessions opened from an earlier conversation that haven't come up yet. */
+  private resuming = new WeakSet<AgentSession>();
   private stopped = false;
   readonly required: string[];
 
@@ -225,6 +233,11 @@ export class Supervisor {
     const item: QueueItem = { seq: ++this.seq, priority, enqueuedAt: now, norm, req, requesters: [rq] };
     this.insert(item);
     this.d.hooks.stateChanged();
+    // The owner is waiting: going through new payments can wait (the reviewer tries again).
+    if (this.running?.item.job?.kind === "review" && !this.running.cancelled) {
+      this.running.cancelled = true;
+      void this.running.session.interrupt().catch(() => {});
+    }
     void this.pump();
     return this.positionOf(item);
   }
@@ -268,7 +281,7 @@ export class Supervisor {
   /** Runs a scheduled job in an ephemeral session when no ask is waiting. Null when skipped or failed. */
   runJob(kind: JobKind, prompt: string): Promise<Outcome | null> {
     const now = this.d.clock.now();
-    if (this.blocked(now, "job")) return Promise.resolve(null);
+    if (this.blocked(now, kind === "review" ? "review" : "job")) return Promise.resolve(null);
     return new Promise((resolve) => {
       this.insert({ seq: ++this.seq, priority: 3, enqueuedAt: now, norm: "", requesters: [], job: { kind, prompt, resolve } });
       void this.pump();
@@ -313,7 +326,7 @@ export class Supervisor {
 
   // ---------- internals ----------
 
-  private blocked(now: number, what: "ask" | "job"): { code: FailCode; detail?: { until?: number; message?: string } } | null {
+  private blocked(now: number, what: "ask" | "job" | "review"): { code: FailCode; detail?: { until?: number; message?: string } } | null {
     const s = this.d.state.get();
     if (this.stopped) return { code: "agent_restarting" };
     if (this.fatal) return { code: "agent_error", detail: { message: this.fatal } };
@@ -323,6 +336,7 @@ export class Supervisor {
     const u = this.d.state.usageFor(dayKey(now, this.d.cfg.zone));
     if (what === "ask" && u.asks >= this.d.cfg.caps.asksPerDay) return { code: "budget_paused", detail: { until: this.nextLocalMidnight(now) } };
     if (what === "job" && u.jobs >= this.d.cfg.caps.jobsPerDay) return { code: "budget_paused", detail: { until: this.nextLocalMidnight(now) } };
+    if (what === "review" && u.reviews >= this.d.cfg.caps.reviewsPerDay) return { code: "budget_paused", detail: { until: this.nextLocalMidnight(now) } };
     return null;
   }
 
@@ -350,7 +364,7 @@ export class Supervisor {
       while (!this.stopped && !this.running && this.queue.length) {
         const item = this.queue.shift()!;
         const now = this.d.clock.now();
-        const block = this.blocked(now, item.job ? "job" : "ask");
+        const block = this.blocked(now, item.job ? (item.job.kind === "review" ? "review" : "job") : "ask");
         if (block) {
           if (item.job) item.job.resolve(null);
           else this.d.hooks.failed(item.requesters, block.code, block.detail);
@@ -391,11 +405,21 @@ export class Supervisor {
     const day = dayKey(now, this.d.cfg.zone);
     await this.d.state.update((s) => {
       const u = this.d.state.usageFor(day);
-      if (item.job) u.jobs++;
+      if (item.job?.kind === "review") u.reviews++;
+      else if (item.job) u.jobs++;
       else u.asks++;
       void s;
     });
     if (!item.job) await this.d.log.append({ ts: now, kind: "ask", device: item.requesters[0]?.from, text: item.req!.text, askId: item.req!.id });
+
+    const facts = briefing(this.d.replica, now, this.d.cfg.zone);
+    turn.recordGiven(BRIEFING_ID, facts);
+    const memory = await this.d.notes.markdown();
+    const { now: at, ...lasting } = facts;
+    const cur = { briefing: JSON.stringify(lasting), memory };
+    const seen = this.told.get(session);
+    this.told.set(session, cur);
+    const context = { briefing: seen?.briefing === cur.briefing ? null : JSON.stringify({ now: at, ...lasting }), memory: seen?.memory === memory ? null : memory };
 
     this.d.turns.current = turn;
     this.d.gate.ready = this.verified.has(session);
@@ -425,11 +449,11 @@ export class Supervisor {
           }
         }, 5000).unref?.();
       }, this.d.runTimeoutMs ?? 120_000);
-      const text = item.job
+      const message = item.job
         ? item.job.prompt
         : askMessage({ text: item.req!.text, mode: item.req!.mode, from: item.req!.from, lang: item.req!.lang, now, zone: this.d.cfg.zone, kind: item.req!.kind });
       if (!isMain) void this.consume(session, false);
-      session.send({ uuid: turn.uuid, text });
+      session.send({ uuid: turn.uuid, text: withContext(message, context) });
     });
     const run = this.running!;
     this.running = null;
@@ -446,6 +470,7 @@ export class Supervisor {
   }
 
   private async finish(run: Run, e: Extract<AgentEvent, { type: "result" }> | null): Promise<void> {
+    if (run.retry && !run.cancelled) return this.insert(run.item);
     const now = this.d.clock.now();
     const durationMs = now - run.turn.startedAt;
     if (e) await this.recordUsage(run, e);
@@ -545,6 +570,7 @@ export class Supervisor {
           try {
             assertToolset(ev.tools, this.d.gate.allowed, this.required);
             this.verified.add(session);
+            this.resuming.delete(session);
             if (run) this.d.gate.ready = true;
             if (isMain && this.main?.session === session) this.main.asserted = true;
           } catch (err) {
@@ -598,11 +624,20 @@ export class Supervisor {
           if (isMain) await this.d.state.update((s) => void (s.epoch.compacted = true));
           break;
         case "result":
+          // An error before the session ever came up: the earlier conversation could not be opened.
+          if (isMain && ev.isError && this.resuming.has(session) && !this.isAccountProblem(ev)) {
+            this.resuming.delete(session);
+            await this.replaceLostConversation(run);
+            this.closeMain();
+            run?.done(null);
+            return;
+          }
           if (run && (ev.uuids.length === 0 || ev.uuids.includes(run.uuid))) run.done(ev);
           break;
         case "closed":
           if (isMain && this.main?.session === session) {
             this.main = null;
+            if (ev.error && this.resuming.has(session)) await this.replaceLostConversation(run);
             if (ev.error) this.noteCrash(ev.error);
           }
           if (run) {
@@ -614,6 +649,19 @@ export class Supervisor {
           break;
       }
     }
+  }
+
+  /**
+   * The old conversation can't be opened any more: start a new one (it is told the memory and the recent
+   * log) and ask the same question there, instead of failing every question from now on.
+   */
+  private async replaceLostConversation(run: Run | null): Promise<void> {
+    await this.d.state.update((s) => void (s.epoch.sessionId = null));
+    if (run && !run.item.retried) run.retry = run.item.retried = true;
+  }
+
+  private isAccountProblem(e: Extract<AgentEvent, { type: "result" }>): boolean {
+    return [e.text, ...e.errors].some((t) => isUsageLimitText(t) || isAuthText(t));
   }
 
   private noteCrash(error: string): void {
@@ -654,6 +702,8 @@ export class Supervisor {
     if (ep.lastContextTokens >= this.d.cfg.epochContextTokens) return "context";
     if (ep.compacted) return "compacted";
     if (ep.model && ep.model !== this.d.cfg.model) return "model";
+    // An update changed how the assistant works: a conversation started under the old rules would keep them.
+    if (ep.sessionId && ep.systemPrompt && !ep.systemPrompt.startsWith(RULES)) return "rules";
     if (ep.sessionId && this.budgetSpent(ep.costUsd)) return "budget";
     return null;
   }
@@ -701,9 +751,9 @@ export class Supervisor {
       let systemPrompt = st.epoch.systemPrompt;
       if (!resume || !systemPrompt) {
         resume = undefined;
-        const [notes, log] = await Promise.all([this.d.notes.list(), this.d.log.recent(40)]);
+        const log = await this.d.log.recent(40);
         const epoch = st.epoch.epoch + 1;
-        systemPrompt = epochSystemPrompt({ notes, log, plan: this.d.replica.getPlan(), zone: this.d.cfg.zone, epoch });
+        systemPrompt = epochSystemPrompt({ log, zone: this.d.cfg.zone, epoch });
         await this.d.state.update((s) => {
           s.epoch.epoch = epoch;
           s.epoch.startedAt = now;
@@ -728,6 +778,7 @@ export class Supervisor {
         effort: this.d.cfg.askEffort,
         maxBudgetUsd: Math.max(0.01, Math.round(left * 1e4) / 1e4),
       });
+      if (resume) this.resuming.add(session);
       this.sessionCost.set(session, 0);
       const holder = { session, asserted: false, pump: Promise.resolve() };
       this.main = holder;

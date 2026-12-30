@@ -10,13 +10,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 /**
- * The minimised replica the Mac's worker keeps (hub-architecture.md section 9 "Sent"; worker
- * `src/replica/schema.ts`). Field names and limits match the worker's zod schemas exactly.
+ * The replica the Mac's worker keeps (hub-architecture.md section 9 "Sent"; worker
+ * `src/replica/schema.ts`): the owner's whole ledger, with names, UPI ids, references and notes, because
+ * the assistant that reads it is theirs alone. Field names and limits match the worker's zod schemas.
  *
- * Never sent, and impossible to express here: UTR, VPA, account numbers (not even the last 4),
- * phone, email, raw notification/screen/mail text, evidence ids, location. On top of that, every
- * text field goes through [Minimiser], which redacts identifier-shaped text a payee may have put in
- * a name, and [Minimiser.assertClean] refuses to emit a forbidden key, belt and braces.
+ * Never sent, and impossible to express here: PINs, passwords, one-time codes, and raw notification,
+ * screen or mail text. [Minimiser] keeps every text to one capped line, and [Minimiser.assertClean]
+ * refuses to emit a forbidden key, belt and braces.
  *
  * Money is integer paise; time is epoch millis UTC (transactions at minute precision).
  */
@@ -28,12 +28,13 @@ object ReplicaEntity {
     const val POCKET = "pocket"
     const val SPLIT_BALANCE = "split_balance"
     const val MONTH_AGG = "month_agg"
-    val ALL = listOf(ACCOUNT, POCKET, GOAL, WISH, SPLIT_BALANCE, MONTH_AGG, TRANSACTION)
+    const val CATEGORY = "category"
+    val ALL = listOf(ACCOUNT, POCKET, GOAL, WISH, SPLIT_BALANCE, MONTH_AGG, CATEGORY, TRANSACTION)
 }
 
 @Serializable
 data class ReplicaTransaction(
-    /** Random id from the phone's ledger, never the UTR. */
+    /** Keyed hash of the ledger's id. */
     val id: String,
     val ts: Long,
     val amountPaise: Long,
@@ -50,6 +51,14 @@ data class ReplicaTransaction(
     val tags: List<String> = emptyList(),
     val confidence: Double = 0.7,
     val splitId: String? = null,
+    val goalId: String? = null,
+    val upiId: String? = null,
+    /** The bank's reference (UTR/RRN). */
+    val reference: String? = null,
+    val note: String? = null,
+    /** Where it was seen: "SMS", "GMAIL", "ACCESSIBILITY", ... */
+    val seenIn: List<String> = emptyList(),
+    val needsReview: Boolean = false,
 )
 
 @Serializable
@@ -88,7 +97,11 @@ data class ReplicaAccount(
     val kind: String = "bank",
     val balancePaise: Long? = null,
     val asOf: Long? = null,
+    val last4: String? = null,
 )
+
+/** [kind]: SPEND, INCOME, TRANSFER or SAVING. */
+@Serializable data class ReplicaCategory(val id: String, val name: String, val kind: String = "SPEND", val monthlyBudgetPaise: Long? = null)
 
 @Serializable data class ReplicaPocket(val id: String, val name: String, val balancePaise: Long)
 
@@ -136,6 +149,7 @@ data class ReplicaSnapshot(
     val splitBalances: List<ReplicaSplitBalance> = emptyList(),
     val monthAggs: List<ReplicaMonthAgg> = emptyList(),
     val plan: ReplicaPlan? = null,
+    val categories: List<ReplicaCategory> = emptyList(),
 ) {
     /** entity -> (id -> minimised JSON), in a stable order. */
     fun entities(): Map<String, Map<String, JsonObject>> {
@@ -148,6 +162,7 @@ data class ReplicaSnapshot(
             ReplicaEntity.WISH to enc(ReplicaWish.serializer(), wishes, Minimiser::clean) { it.id },
             ReplicaEntity.SPLIT_BALANCE to enc(ReplicaSplitBalance.serializer(), splitBalances, Minimiser::clean) { it.id },
             ReplicaEntity.MONTH_AGG to enc(ReplicaMonthAgg.serializer(), monthAggs, Minimiser::clean) { it.id },
+            ReplicaEntity.CATEGORY to enc(ReplicaCategory.serializer(), categories, Minimiser::clean) { it.id },
             ReplicaEntity.TRANSACTION to enc(ReplicaTransaction.serializer(), transactions, Minimiser::clean) { it.id },
         )
     }
@@ -156,30 +171,24 @@ data class ReplicaSnapshot(
 }
 
 /**
- * Phone-side minimisation, mirroring the worker's `redactIdentifiers` and `cleanLine` so nothing
- * identifier-shaped leaves the phone even inside a merchant name or a goal reason.
+ * Keeps what is sent well-formed: one capped line per text without control characters (the worker's
+ * `cleanLine`), sane ranges, and no forbidden key.
  */
 object Minimiser {
     private const val MINUTE = 60_000L
     private val CONTROL = Regex("[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]")
-    private val VPA = Regex("[a-z0-9._-]{2,}@[a-z][a-z0-9]+", RegexOption.IGNORE_CASE)
-    private val MASKED_ACCOUNT = Regex("(?:x{2,}|\\*{2,})\\s?\\d{3,}", RegexOption.IGNORE_CASE)
-    private val LONG_DIGITS = Regex("\\d(?:[\\s-]?\\d){5,}")
     private val HTTPS_LINK = Regex("^https://[^\\s@]+$", RegexOption.IGNORE_CASE)
 
     /** Keys that must never appear anywhere in a replica payload (worker `FORBIDDEN_KEYS`). */
     val FORBIDDEN_KEYS = setOf(
-        "utr", "vpa", "upiId", "accountNumber", "account_number", "accountNo", "last4", "accountLast4", "ifsc",
-        "phone", "phoneNumber", "mobile", "email", "rawExcerpt", "raw", "rawText", "notificationText", "screenText",
-        "evidence", "evidenceIds", "sourceRef", "gmail", "location", "lat", "lng", "contactId",
+        "pin", "upiPin", "password", "otp", "cvv", "rawExcerpt", "raw", "rawText", "notificationText", "screenText",
+        "location", "lat", "lng",
     )
 
-    fun redact(s: String): String = s.replace(VPA, "[redacted]").replace(MASKED_ACCOUNT, "[redacted]").replace(LONG_DIGITS, "[redacted]")
-
-    /** One line, identifiers redacted, control characters removed, at most [max] characters. */
+    /** One line, control characters removed, at most [max] characters. */
     fun line(s: String?, max: Int): String? {
         if (s == null) return null
-        val t = redact(s).replace(CONTROL, " ").replace(Regex("\\s+"), " ").trim()
+        val t = s.replace(CONTROL, " ").replace(Regex("\\s+"), " ").trim()
         if (t.isEmpty()) return null
         return if (t.length > max) t.take(max - 1).trimEnd() + "…" else t
     }
@@ -201,6 +210,10 @@ object Minimiser {
         method = line(t.method, 16),
         tags = t.tags.mapNotNull { line(it, 24) }.take(8),
         confidence = t.confidence.coerceIn(0.0, 1.0),
+        upiId = line(t.upiId, 80),
+        reference = line(t.reference, 40),
+        note = line(t.note, 200),
+        seenIn = t.seenIn.take(12),
     )
 
     fun clean(g: ReplicaGoal) = g.copy(name = req(g.name, 40), reason = line(g.reason, 120), priority = g.priority.coerceIn(0, 100))
@@ -214,6 +227,7 @@ object Minimiser {
         alias = req(a.alias, 24),
         kind = a.kind.takeIf { it in setOf("bank", "card", "wallet", "credit_line", "cash") } ?: "bank",
     )
+    fun clean(c: ReplicaCategory) = c.copy(name = req(c.name, 32))
     fun clean(p: ReplicaPocket) = p.copy(name = req(p.name, 32))
     fun clean(s: ReplicaSplitBalance) = s.copy(personLabel = req(s.personLabel, 40))
     fun clean(m: ReplicaMonthAgg) = m.copy(category = req(m.category, 32))

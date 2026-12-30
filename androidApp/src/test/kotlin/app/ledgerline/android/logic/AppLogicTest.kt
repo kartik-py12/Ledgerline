@@ -66,28 +66,15 @@ class AppLogicTest {
         assertEquals(after, app.ledgerline.core.store.LedgerBook(book.store).ledger.transactions().size)
     }
 
-    @Test fun replicaIsMinimisedAndCarriesThePlan() {
+    @Test fun replicaCarriesEveryPaymentAndThePlan() {
         val r = mapper.map(book, now)
         val s = r.snapshot
         assertTrue(s.transactions.isNotEmpty())
         val all = s.entities().values.flatMap { it.values }.joinToString("\n") + s.planJson()
-        // No ledger ids, VPAs, UTR-like digit runs or masked accounts from the sample month.
         val ledgerIds = book.ledger.transactions().map { it.id }
         ledgerIds.forEach { assertFalse("leaks ledger id $it", all.contains(it)) }
-        book.ledger.transactions().mapNotNull { it.vpa }.forEach { assertFalse("leaks $it", all.contains(it)) }
-        book.ledger.transactions().mapNotNull { it.utr }.forEach { assertFalse("leaks $it", all.contains(it)) }
-        assertFalse(all.contains("@ok"))
-        // No text value carries a long digit run (numbers are amounts and times, never inside strings).
-        val strings = mutableListOf<String>()
-        fun walk(e: kotlinx.serialization.json.JsonElement) {
-            when (e) {
-                is kotlinx.serialization.json.JsonObject -> e.filterKeys { !it.endsWith("id", ignoreCase = true) }.values.forEach(::walk) // ids are opaque hex
-                is kotlinx.serialization.json.JsonArray -> e.forEach(::walk)
-                is kotlinx.serialization.json.JsonPrimitive -> if (e.isString) strings += e.content
-            }
-        }
-        (s.entities().values.flatMap { it.values } + listOfNotNull(s.planJson())).forEach(::walk)
-        strings.forEach { assertFalse(it, Regex("\\d{6,}").containsMatchIn(it)) }
+        assertEquals(ledgerIds.size, s.transactions.size)
+        book.ledger.transactions().mapNotNull { it.vpa }.forEach { assertTrue("misses $it", all.contains(it)) }
         // Stable keyed ids that map back for insight cards.
         val t0 = s.transactions.first()
         assertEquals(t0.id, mapper.map(book, now).snapshot.transactions.first().id)
