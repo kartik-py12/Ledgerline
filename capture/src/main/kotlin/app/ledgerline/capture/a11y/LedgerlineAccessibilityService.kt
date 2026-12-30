@@ -3,12 +3,14 @@ package app.ledgerline.capture.a11y
 import android.accessibilityservice.AccessibilityService
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import app.ledgerline.capture.CaptureRuntime
 import app.ledgerline.capture.core.CaptureProcessor
 import app.ledgerline.capture.core.NodeFlattener
 import app.ledgerline.capture.core.NodeSource
+import app.ledgerline.capture.core.Settle
 import app.ledgerline.capture.core.UnreadScreens
 import app.ledgerline.capture.core.hasPassword
 
@@ -17,7 +19,8 @@ import app.ledgerline.capture.core.hasPassword
  * - listens only to window-state / window-content events from packages in
  *   res/xml/accessibility_service_config.xml (and re-checks the package here);
  * - honours the pause and the owner's quiet list before touching the window;
- * - waits [DEBOUNCE_MS] after the last event (screens render in bursts), then flattens the active
+ * - waits [DEBOUNCE_MS] after the last event (screens render in bursts), at most [MAX_WAIT_MS] in
+ *   all because some result pages never stop animating, then flattens the active
  *   window on a background thread, skipping password nodes without reading them;
  * - hands the tree to the rule engine and any Evidence to the app's sink;
  * - for a screen no rule read, takes its text from the tree or, when the app puts none there, from
@@ -29,7 +32,8 @@ class LedgerlineAccessibilityService : AccessibilityService() {
     private lateinit var worker: Handler
     @Volatile private var processor: CaptureProcessor? = null
     private val pendingPackage = java.util.concurrent.atomic.AtomicReference<String?>(null)
-    private val captureRunnable = Runnable { captureNow() }
+    private val settle = Settle(DEBOUNCE_MS, MAX_WAIT_MS)
+    private val captureRunnable = Runnable { synchronized(settle) { settle.looked() }; captureNow() }
     /** The activity each package last opened, to recognise the UPI PIN page. */
     private val activities = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var picture: WindowTextReader? = null
@@ -61,8 +65,9 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         if (!p.wantsScreen(pkg, System.currentTimeMillis())) return
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) e.className?.toString()?.takeIf(UnreadScreens::isActivity)?.let { activities[pkg] = it }
         pendingPackage.set(pkg)
+        val delay = synchronized(settle) { settle.changed(android.os.SystemClock.uptimeMillis()) }
         worker.removeCallbacks(captureRunnable)
-        worker.postDelayed(captureRunnable, DEBOUNCE_MS)
+        worker.postDelayed(captureRunnable, delay)
     }
 
     private fun captureNow() {
@@ -73,23 +78,33 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         val wait = p.screenDelay(pkg, now)
         if (wait > 0) { worker.removeCallbacks(captureRunnable); worker.postDelayed(captureRunnable, wait); return }
         pendingPackage.compareAndSet(pkg, null)
-        val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() != pkg) return
+        val root = rootInActiveWindow ?: return why(pkg, "no window")
+        if (root.packageName?.toString() != pkg) return why(pkg, "another app is in front")
         if (!p.wantsScreen(pkg, now)) return
         val tree = NodeFlattener.flatten(root, AndroidNodes)
         val res = p.onScreen(pkg, tree, now)
         val screens = p.unreadScreens
-        when (screens.source(res, tree, typing(root), activities[pkg])) {
+        val source = screens.source(res, tree, typing(root), activities[pkg])
+        why(pkg, "${res?.javaClass?.simpleName} -> $source" + (if (typing(root)) ", typing" else "") + (if (UnreadScreens.isPinPage(activities[pkg])) ", PIN page" else ""))
+        when (source) {
             UnreadScreens.Source.NONE -> Unit
             UnreadScreens.Source.TREE -> afterLook(pkg, screens.look(pkg, screens.treeText(tree), now))
             UnreadScreens.Source.PICTURE -> {
                 val window = root.windowId
                 picture?.read(window, stillAllowed = { mayRead(p, pkg, window) }) { text ->
-                    if (text != null) afterLook(pkg, screens.look(pkg, text, System.currentTimeMillis()))
+                    if (text == null) why(pkg, "no text from the picture")
+                    else {
+                        val next = screens.look(pkg, text, System.currentTimeMillis())
+                        why(pkg, "picture read, ${text.length} characters, $next")
+                        afterLook(pkg, next)
+                    }
                 }
             }
         }
     }
+
+    /** One line on what was decided and why, for `adb logcat`. Never what the screen says. */
+    private fun why(pkg: String, what: String) { Log.i("LedgerlineScreen", "$pkg: $what") }
 
     /** The owner is typing: an amount being entered, a search, or a code. */
     private fun typing(root: AccessibilityNodeInfo): Boolean = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true
@@ -134,5 +149,6 @@ class LedgerlineAccessibilityService : AccessibilityService() {
 
     companion object {
         const val DEBOUNCE_MS = 450L
+        const val MAX_WAIT_MS = 1_000L
     }
 }
