@@ -195,7 +195,7 @@ class LedgerBook(
         val a = old.copy(
             name = d.name.trim(), kind = d.kind, last4 = d.last4?.trim()?.ifEmpty { null }, aliases = Validate.cleanAliases(d.aliases),
             spendable = d.spendable ?: (d.kind != AccountKind.CARD),
-        ).let { if (balance != current) it.copy(openingBalancePaise = balance, openingAt = now) else it }
+        ).let { if (d.balanceStated || balance != current) it.copy(openingBalancePaise = balance, openingAt = now) else it }
         writeAccount(a)
         // The owner looked at this account and saved it: a gap found before is settled.
         dropCheck(id)

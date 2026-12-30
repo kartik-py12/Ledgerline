@@ -365,7 +365,7 @@ class FormHost(
             val a = repo.accounts().first { it.id == id }
             val says = FormRules.parseAmount(f.d.says, allowNegative = true)!!
             // The ledger reads a changed balance as "this is the balance now": no payment is added or changed.
-            repo.updateAccount(a.id, CoreAccountDraft(a.name, a.kind, says, a.last4, a.aliases, a.spendable)) to "${a.name} now shows ${Fmt.money(says)}"
+            repo.updateAccount(a.id, CoreAccountDraft(a.name, a.kind, says, a.last4, a.aliases, a.spendable, balanceStated = true)) to "${a.name} now shows ${Fmt.money(says)}"
         }
     }
 

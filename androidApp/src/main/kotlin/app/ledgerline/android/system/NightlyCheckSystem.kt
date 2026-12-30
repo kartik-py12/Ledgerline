@@ -77,7 +77,8 @@ class NightlyCheckSystem(
 
     override fun sliceInstalled(): Boolean = sliceIntent(context) != null
     override fun readerNote(): String? = readerStatus().takeIf { it.waiting > 0 }?.let(CaptureReader::note)
-    override fun allowReading(until: Long?) { CaptureRuntime.store(context).updateState { it.copy(balanceCheckUntil = until) } }
+    override fun allowReading(until: Long?) { CaptureRuntime.store(context).updateState { it.copy(balanceCheckUntil = until, balancePageHidden = false) } }
+    override fun pageHidden(): Boolean = CaptureRuntime.store(context).state().balancePageHidden
 
     override fun show(note: NightlyCheck.Note?) {
         val manager = nm ?: return
