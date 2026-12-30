@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>androidx.lifecycle</groupId><artifactId>lifecycle-runtime-desktop</artifactId><version>ledgerline-shim-1</version><packaging>jar</packaging>
+  <description>Ledgerline local shim built from AOSP androidx-main (34b658429029eba802803637f4054fb67fbaadf9 / f7a1379af164b9e6f321a56f45c4f95a7bd37180, Apache-2.0)</description>
+  <dependencies><dependency><groupId>androidx.lifecycle</groupId><artifactId>lifecycle-common-jvm</artifactId><version>ledgerline-shim-1</version></dependency><dependency><groupId>androidx.arch.core</groupId><artifactId>core-common</artifactId><version>ledgerline-shim-1</version></dependency><dependency><groupId>org.jetbrains.kotlinx</groupId><artifactId>kotlinx-coroutines-core</artifactId><version>1.8.0</version></dependency></dependencies>
+</project>
