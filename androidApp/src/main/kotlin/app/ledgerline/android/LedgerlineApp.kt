@@ -70,6 +70,8 @@ class LedgerlineApp : Application(), CaptureHost, HasGraph {
 
     override val evidenceSink: EvidenceSink = EvidenceSink { parsed -> graphRef.writer.submit(parsed) }
     override val unreadTextSink: UnreadTextSink = UnreadTextSink { graphRef.reader.submit(it) }
+    override fun windowTextReader(service: android.accessibilityservice.AccessibilityService, executor: java.util.concurrent.Executor): app.ledgerline.capture.a11y.WindowTextReader? =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) app.ledgerline.capture.a11y.ScreenPicture(service, executor) else null
     override val captureStore: CaptureStore get() = CaptureStateStore.get(this)
     override val gmailTokenProvider: GmailTokenProvider? get() = if (::gmailAuth.isInitialized) gmailAuth else null
 }

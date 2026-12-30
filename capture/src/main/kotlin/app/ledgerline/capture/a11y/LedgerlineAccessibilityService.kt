@@ -1,7 +1,6 @@
 package app.ledgerline.capture.a11y
 
 import android.accessibilityservice.AccessibilityService
-import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.accessibility.AccessibilityEvent
@@ -22,7 +21,7 @@ import app.ledgerline.capture.core.hasPassword
  *   window on a background thread, skipping password nodes without reading them;
  * - hands the tree to the rule engine and any Evidence to the app's sink;
  * - for a screen no rule read, takes its text from the tree or, when the app puts none there, from
- *   a picture of that window ([ScreenPicture]), and passes it on for the reader ([UnreadScreens]).
+ *   a picture of that window ([WindowTextReader]), and passes it on for the reader ([UnreadScreens]).
  * It never performs actions, gestures or global actions, and keeps no screen text or picture itself.
  */
 class LedgerlineAccessibilityService : AccessibilityService() {
@@ -33,7 +32,7 @@ class LedgerlineAccessibilityService : AccessibilityService() {
     private val captureRunnable = Runnable { captureNow() }
     /** The activity each package last opened, to recognise the UPI PIN page. */
     private val activities = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private var picture: ScreenPicture? = null
+    private var picture: WindowTextReader? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -41,7 +40,7 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         worker = Handler(thread.looper)
         // Rules (JSON) load on the worker thread, not the main thread (review finding 18).
         val main = Handler(mainLooper)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) picture = ScreenPicture(this) { worker.post(it) }
+        picture = CaptureRuntime.host(this)?.windowTextReader(this) { worker.post(it) }
         worker.post {
             BankMode.started(this)
             val p = CaptureRuntime.processor(this)
@@ -83,7 +82,7 @@ class LedgerlineAccessibilityService : AccessibilityService() {
         when (screens.source(res, tree, typing(root), activities[pkg])) {
             UnreadScreens.Source.NONE -> Unit
             UnreadScreens.Source.TREE -> afterLook(pkg, screens.look(pkg, screens.treeText(tree), now))
-            UnreadScreens.Source.PICTURE -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            UnreadScreens.Source.PICTURE -> {
                 val window = root.windowId
                 picture?.read(window, stillAllowed = { mayRead(p, pkg, window) }) { text ->
                     if (text != null) afterLook(pkg, screens.look(pkg, text, System.currentTimeMillis()))
@@ -117,7 +116,7 @@ class LedgerlineAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         processor?.flushHealth()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) picture?.close()
+        picture?.close()
         if (::thread.isInitialized) thread.quitSafely()
         super.onDestroy()
     }
