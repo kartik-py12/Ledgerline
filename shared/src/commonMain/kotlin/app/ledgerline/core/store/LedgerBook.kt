@@ -25,6 +25,7 @@ import app.ledgerline.core.money.Income
 import app.ledgerline.core.money.MoneyInputs
 import app.ledgerline.core.money.MoneyModel
 import app.ledgerline.core.money.TodayView
+import app.ledgerline.parse.reader.BalanceReading
 import kotlinx.datetime.TimeZone
 
 /**
@@ -181,6 +182,8 @@ class LedgerBook(
             spendable = d.spendable ?: (d.kind != AccountKind.CARD),
         ).let { if (balance != current) it.copy(openingBalancePaise = balance, openingAt = now) else it }
         writeAccount(a)
+        // The owner looked at this account and saved it: a gap found before is settled.
+        dropCheck(id)
         // A payment from an unknown account never lands on money set aside.
         val settings = store.moneySettings()
         if (!a.spendable && settings.defaultAccountId == id) store.setMoneySettings(settings.copy(defaultAccountId = firstSpendable()))
@@ -194,6 +197,7 @@ class LedgerBook(
     fun deleteAccount(id: String): SaveResult<Unit> = store.inTransaction {
         val old = store.accounts().firstOrNull { it.id == id }
             ?: return@inTransaction SaveResult.Invalid(listOf(Problem("id", "That account no longer exists.")))
+        dropCheck(id)
         val used = ledger.transactions().any { it.accountId == id } || store.bills().any { it.accountId == id } || store.incomes().any { it.accountId == id }
         if (used) {
             store.upsertAccount(old.copy(archived = true))
@@ -208,6 +212,53 @@ class LedgerBook(
         }
         SaveResult.Ok(Unit)
     }
+
+    // ---- balances read from the bank's own app -----------------------------------------------
+
+    /**
+     * Takes a balance the bank's app showed. It is right about how much is there, so the account is
+     * set to it, except that a rounded reading (whole rupees) which agrees with the balance worked out
+     * here leaves the more exact one alone. False when it says nothing new: an older reading than one
+     * already taken, or an account that isn't there or is a card.
+     */
+    fun applyBalanceReading(r: BalanceReading): Boolean = store.inTransaction {
+        val a = store.accounts().firstOrNull { it.id == r.accountId && !it.archived && it.kind != AccountKind.CARD } ?: return@inTransaction false
+        val last = store.balanceChecks().firstOrNull { it.accountId == a.id }
+        if (r.at < a.openingAt || (last != null && r.at <= last.at)) return@inTransaction false
+        val inputs = moneyInputs()
+        val expected = model.balances(inputs, r.at)[a.id] ?: return@inTransaction false
+        val next = BalanceCheck(a.id, last?.basePaise ?: a.openingBalancePaise, last?.baseAt ?: a.openingAt, r.paise, r.at, r.exact)
+        val agrees = !isGap(r.paise - expected)
+        if (r.exact || !agrees) writeAccount(a.copy(openingBalancePaise = r.paise, openingAt = r.at))
+        val settled = !isGap(gapOf(next, inputs))
+        val holds = if (r.exact || !agrees) r.paise else expected
+        store.setBalanceChecks(store.balanceChecks().filterNot { it.accountId == a.id } + if (settled) next.copy(basePaise = holds, baseAt = r.at) else next)
+        true
+    }
+
+    /** The latest reading of each account that has one. */
+    fun balanceChecks(): Map<String, BalanceCheck> = store.balanceChecks().associateBy { it.accountId }
+
+    /**
+     * Accounts whose bank showed a different balance than the payments seen add up to: reading minus
+     * expected, so negative means money left that no payment here explains. Worked out from the
+     * payments known now, so a late one closes its gap.
+     */
+    fun balanceGaps(): Map<String, Long> {
+        val checks = store.balanceChecks()
+        if (checks.isEmpty()) return emptyMap()
+        val inputs = moneyInputs()
+        return checks.associate { it.accountId to gapOf(it, inputs) }.filterValues(::isGap)
+    }
+
+    private fun isGap(paise: Long) = kotlin.math.abs(paise) >= BalanceCheck.SLACK_PAISE
+
+    private fun gapOf(c: BalanceCheck, inputs: MoneyInputs): Long {
+        val fromBase = inputs.copy(accounts = inputs.accounts.map { if (it.id == c.accountId) it.copy(openingBalancePaise = c.basePaise, openingAt = c.baseAt) else it })
+        return c.paise - (model.balances(fromBase, c.at)[c.accountId] ?: c.paise)
+    }
+
+    private fun dropCheck(id: String) = store.balanceChecks().let { all -> if (all.any { it.accountId == id }) store.setBalanceChecks(all.filterNot { it.accountId == id }) }
 
     private fun firstSpendable(): String? = store.accounts().firstOrNull { !it.archived && it.spendable }?.id
 

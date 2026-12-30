@@ -665,3 +665,21 @@ class UnsureReadingTest {
         }
     }
 }
+
+class BalanceGapTest {
+    @Test fun aGapSaysWhichAccountAndIsGoneOnceTheOwnerFixesIt() {
+        val r = FakeRepository()
+        val have = r.balances()[SampleData.SBI]!!
+        r.simulateBalance(app.ledgerline.parse.reader.BalanceReading(SampleData.SBI, have - 45_000, true, r.now(), "slice"))
+        val p = AccountsPresenter(r, scope).also { it.refresh() }
+        val s = p.state.value as AccountsUiState.Content
+        assertEquals("Something may be missing. SBI Savings holds ₹450 less than the payments I saw add up to.", s.mismatch)
+        assertTrue("balance read" in s.rows.first { it.id == SampleData.SBI }.line)
+        p.fixBalance()
+        val f = (p.state.value as AccountsUiState.Content).form as FormState.Balance
+        assertEquals(SampleData.SBI, f.d.accountId)
+        p.editForm(f.copy(d = f.d.copy(says = "2,000")))
+        p.saveForm()
+        assertNull((p.state.value as AccountsUiState.Content).mismatch)
+    }
+}

@@ -121,7 +121,7 @@ class CaptureReaderTest {
         val book = LedgerBook(InMemoryLedgerStore()).apply { upsertAccount(Account("a1", "Slice")); upsertAccount(Account("a2", "Jar", spendable = false)) }
         TestRig(book, now).use { rig ->
             var counted = 0
-            val results = ReaderResults(rig.writer) { counted++ }
+            val results = ReaderResults(rig.writer, countCapture = { counted++ })
             suspend fun feed(u: UnreadText, items: String) {
                 val red: RedactedText = ReaderRedactor.redact(u.text)
                 val msg = Json.parseToJsonElement("""{"items":$items}""") as JsonObject
@@ -142,4 +142,23 @@ class CaptureReaderTest {
         }
     }
 
+    @Test fun balancePagesSetTheBalanceAndShowAGap() = runBlocking {
+        val since = IstTime.parseIso("2026-12-30T09:00")!!
+        val book = LedgerBook(InMemoryLedgerStore()).apply {
+            upsertAccount(Account("a1", "Slice", openingBalancePaise = 500_25, openingAt = since))
+            upsertAccount(Account("a2", "Test Bank", last4 = "1234", openingBalancePaise = 900_00, openingAt = since))
+        }
+        TestRig(book, now).use { rig ->
+            val read = mutableListOf<String>()
+            val results = ReaderResults(rig.writer) { read += it.map { b -> b.accountId } }
+            val u = UnreadText.screen("indwin.c3.shareapp", "Savings\n₹500\nTest Bank xx1234\nBalance: ₹850.00", now)!!
+            val msg = Json.parseToJsonElement("""{"items":[
+                {"type":"balance","amount":"₹500","basis":"₹500","account":"Savings","accountKind":"main","sure":true},
+                {"type":"balance","amount":"₹850.00","basis":"Balance: ₹850.00","account":"Test Bank xx1234","accountKind":"linked","sure":true}]}""") as JsonObject
+            results.apply(u, ReaderRedactor.redact(u.text), (HubBridge.readReply(LedgerIn.decode("capture.read.result", msg)) as ReadReply.Items).items)
+            assertEquals(listOf("a1", "a2"), read)
+            assertEquals(mapOf("a1" to 500_25L, "a2" to 850_00L), rig.writer.read { it.model.balances(it.moneyInputs(), now + 1) })
+            assertEquals(mapOf("a2" to -50_00L), rig.writer.read { it.balanceGaps() })
+        }
+    }
 }

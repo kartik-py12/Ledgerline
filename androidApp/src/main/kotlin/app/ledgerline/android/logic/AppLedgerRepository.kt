@@ -20,6 +20,7 @@ import app.ledgerline.core.money.MoneyInputs
 import app.ledgerline.core.money.MoneyModel
 import app.ledgerline.core.money.TodayView
 import app.ledgerline.core.store.AccountDraft
+import app.ledgerline.core.store.BalanceCheck
 import app.ledgerline.core.store.BillDraft
 import app.ledgerline.core.store.GoalDraft
 import app.ledgerline.core.store.IncomeDraft
@@ -116,6 +117,8 @@ class AppLedgerRepository(
         val loaded: Boolean,
         /** Kept ids (contributions, bought wishes) whose payment merged into another: old id to the id now. */
         val kept: Map<String, String> = emptyMap(),
+        val balanceChecks: Map<String, BalanceCheck> = emptyMap(),
+        val balanceGaps: Map<String, Long> = emptyMap(),
     ) {
         companion object {
             val EMPTY = Snapshot(MoneyInputs(emptyList(), emptyList()), emptyMap(), emptyMap(), emptyList(), loaded = false)
@@ -161,6 +164,8 @@ class AppLedgerRepository(
                     wishes = b.store.wishes(),
                     loaded = true,
                     kept = kept,
+                    balanceChecks = b.balanceChecks(),
+                    balanceGaps = b.balanceGaps(),
                 )
             }
             snap = s
@@ -183,6 +188,8 @@ class AppLedgerRepository(
     override fun evidenceOf(txnId: String): List<Evidence> = snap.evidenceByTxn[txnId] ?: emptyList()
     override fun accounts(): List<Account> = snap.inputs.accounts
     override fun balances(): Map<String, Long> = model.balances(snap.inputs, now() + 1)
+    override fun balanceChecks(): Map<String, BalanceCheck> = snap.balanceChecks
+    override fun balanceGaps(): Map<String, Long> = snap.balanceGaps
     override fun categories(): List<Category> = snap.inputs.categories.ifEmpty { Categories.defaults }
     override fun goals(): List<Goal> = snap.inputs.goals.filterNot { it.archived }.sortedWith(compareBy({ it.priority }, { it.id }))
 

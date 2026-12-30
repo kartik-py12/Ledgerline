@@ -85,6 +85,10 @@ interface LedgerStore {
     // settings (the capture switch lives in the capture module, not in the ledger)
     fun moneySettings(): MoneySettings
     fun setMoneySettings(s: MoneySettings)
+
+    // what each account was last seen to hold
+    fun balanceChecks(): List<BalanceCheck>
+    fun setBalanceChecks(all: List<BalanceCheck>)
 }
 
 /** A plain in-memory store for tests, previews and the desktop app. Not thread-safe. */
@@ -172,6 +176,10 @@ class InMemoryLedgerStore : LedgerStore {
 
     override fun moneySettings(): MoneySettings = settings
     override fun setMoneySettings(s: MoneySettings) { settings = s }
+
+    private var checks: List<BalanceCheck> = emptyList()
+    override fun balanceChecks(): List<BalanceCheck> = checks
+    override fun setBalanceChecks(all: List<BalanceCheck>) { checks = all.toList() }
 
     companion object {
         val NEWEST_FIRST: Comparator<Transaction> = compareByDescending<Transaction> { it.occurredAt }.thenBy { it.id }

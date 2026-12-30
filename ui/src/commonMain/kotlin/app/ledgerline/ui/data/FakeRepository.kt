@@ -107,6 +107,9 @@ class FakeRepository(
     /** Archived (deleted) accounts are kept so old payments still name them; pickers filter them out. */
     override fun accounts(): List<Account> = book.store.accounts()
     override fun balances(): Map<String, Long> = book.model.balances(inputs(), clock + 1)
+    override fun balanceChecks() = book.balanceChecks()
+    override fun balanceGaps() = book.balanceGaps()
+    fun simulateBalance(r: app.ledgerline.parse.reader.BalanceReading) { book.applyBalanceReading(r); bump() }
     override fun categories(): List<Category> = book.store.categories().ifEmpty { Categories.defaults }
     override fun goals(): List<Goal> = book.store.goals().filterNot { it.archived }.sortedWith(compareBy({ it.priority }, { it.id }))
     override fun wishPlans(): List<WishPlan> = book.wishlistPlan(clock)
