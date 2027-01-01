@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Frames the rendered screens (synthetic data) for the README. Needs Pillow.
 
-    ./gradlew :desktopPreview:renderScreens && python3 scripts/brand/make-readme-images.py
+    ./gradlew :desktopPreview:renderScreens :wearPreview:renderWatchScreens && python3 scripts/brand/make-readme-images.py
+
+It frames phone shots from docs/screenshots/phone and watch shots from docs/screenshots/watch, so both
+renders have to be current.
 """
 from pathlib import Path
 from PIL import Image, ImageDraw

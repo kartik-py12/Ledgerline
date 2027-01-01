@@ -79,7 +79,7 @@ flowchart LR
 - **The matcher** joins sightings by the bank's reference number first, then by amount, time and payee. Close calls go to you.
 - **The watch** gets a small summary from the phone.
 - **The Mac** is optional. Ledgerline runs as a worker on the [Wristline](https://github.com/kartik-py12/wristline) hub and answers questions with your own Claude Code login.
-- **The sharing server** is optional too, and only knows about groups, splits and settlements.
+- **The sharing server** is optional too. It holds your profile (name, the email Google has verified, an optional photo link and, only if you add it, a UPI ID for settling up) and the groups, splits and settlements you share. Your personal ledger never goes there.
 
 ## Security
 
